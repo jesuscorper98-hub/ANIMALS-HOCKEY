@@ -1,0 +1,555 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Sparkles, RotateCcw, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ANIMAL_BY_ID, DEFAULT_LINEUP, RARITY_META } from '../data/animals';
+import type {
+  AnimalPlayer,
+  LineupReviewResult,
+  LineupSlot,
+  Rarity,
+} from '../types/game';
+import { drawAnimalHockeySprite } from '../game/pixelSpriteEngine';
+import { soundEngine } from '../game/soundEngine';
+import { PixelAnimalCanvas } from './PixelAnimalCanvas';
+
+interface LineupScreenProps {
+  lineup: LineupSlot[];
+  unlockedIds: string[];
+  difficulty: Rarity;
+  onChangeLineup: (next: LineupSlot[]) => void;
+}
+
+const STYLE_LABELS: Record<string, string> = {
+  blitz_ofensivo: 'Blitz Ofensivo',
+  muralla_glacial: 'Muralla Glacial',
+  contraataque_veloz: 'Contraataque Veloz',
+  presion_fisica: 'Presión Física',
+  equilibrado_clasico: 'Equilibrado Clásico',
+};
+
+export function LineupScreen({
+  lineup,
+  unlockedIds,
+  difficulty,
+  onChangeLineup,
+}: LineupScreenProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+  const [lookingSlotIdx, setLookingSlotIdx] = useState<number | null>(null);
+  const [activeSwapSlot, setActiveSwapSlot] = useState<number>(0);
+
+  // Gemini Decision 2 Tactical Lineup Review state
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewResult, setReviewResult] = useState<LineupReviewResult | null>(null);
+
+  const lookTimeoutRef = useRef<number | null>(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const lineupPlayers = useMemo(
+    () =>
+      lineup
+        .map((slot) => ({ slot, player: ANIMAL_BY_ID[slot.playerId] }))
+        .filter((x): x is { slot: LineupSlot; player: AnimalPlayer } => Boolean(x.player)),
+    [lineup],
+  );
+
+  const unlockedPlayers = useMemo(
+    () => unlockedIds.map((id) => ANIMAL_BY_ID[id]).filter(Boolean) as AnimalPlayer[],
+    [unlockedIds],
+  );
+
+  const lineupIds = useMemo(() => new Set(lineup.map((s) => s.playerId)), [lineup]);
+
+  // Live 2D Pixel-Art Half Hockey Rink Canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const W = 560;
+    const H = 360;
+    canvas.width = W;
+    canvas.height = H;
+
+    let rafId = 0;
+
+    const drawRink = (now: number) => {
+      const t = now / 1000;
+      ctx.imageSmoothingEnabled = false;
+
+      // Dark arena frame
+      ctx.fillStyle = '#071324';
+      ctx.fillRect(0, 0, W, H);
+
+      // Rink boards
+      const rx = 18;
+      const ry = 18;
+      const rw = W - 36;
+      const rh = H - 36;
+
+      ctx.fillStyle = '#1E40AF';
+      ctx.fillRect(rx - 4, ry - 4, rw + 8, rh + 8);
+      ctx.fillStyle = '#E2F1FC';
+      ctx.fillRect(rx, ry, rw, rh);
+
+      // Ice surface (half rink: left = own goal, right = midfield center line)
+      const ix = rx + 6;
+      const iy = ry + 6;
+      const iw = rw - 12;
+      const ih = rh - 12;
+      ctx.fillStyle = '#CFEBFF';
+      ctx.fillRect(ix, iy, iw, ih);
+
+      // Ice gloss bands
+      ctx.fillStyle = '#DEF3FF';
+      ctx.fillRect(ix + 34, iy, 60, ih);
+      ctx.fillRect(ix + 210, iy, 80, ih);
+      ctx.fillRect(ix + 390, iy, 54, ih);
+
+      // Subtle tactical zone grid lines
+      ctx.strokeStyle = 'rgba(14, 116, 144, 0.14)';
+      ctx.lineWidth = 1;
+      for (let gx = 1; gx <= 3; gx++) {
+        const x = ix + Math.round((iw * gx) / 4);
+        ctx.beginPath();
+        ctx.moveTo(x, iy);
+        ctx.lineTo(x, iy + ih);
+        ctx.stroke();
+      }
+
+      // Own goal line (red)
+      ctx.fillStyle = '#DC2626';
+      ctx.fillRect(ix + 44, iy, 3, ih);
+
+      // Blue defensive line
+      ctx.fillStyle = '#2563EB';
+      ctx.fillRect(ix + Math.round(iw * 0.62), iy, 6, ih);
+
+      // Center red line on right edge
+      ctx.fillStyle = '#EF4444';
+      for (let y = iy; y < iy + ih; y += 10) {
+        ctx.fillRect(ix + iw - 5, y, 5, 6);
+      }
+
+      // Half center circle on right edge
+      ctx.strokeStyle = '#2563EB';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(ix + iw - 2, iy + ih / 2, 52, Math.PI / 2, (Math.PI * 3) / 2);
+      ctx.stroke();
+
+      // Defensive faceoff circles
+      ctx.strokeStyle = '#DC2626';
+      ctx.lineWidth = 2;
+      for (const cy of [iy + 84, iy + ih - 84]) {
+        ctx.beginPath();
+        ctx.arc(ix + 148, cy, 38, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#DC2626';
+        ctx.fillRect(ix + 145, cy - 3, 6, 6);
+      }
+
+      // Goal crease & pixel net
+      const midY = iy + ih / 2;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.beginPath();
+      ctx.arc(ix + 46, midY, 32, -Math.PI / 2, Math.PI / 2);
+      ctx.fill();
+      ctx.strokeStyle = '#DC2626';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Goal frame
+      ctx.fillStyle = '#991B1B';
+      ctx.fillRect(ix + 14, midY - 34, 30, 68);
+      ctx.fillStyle = '#F1F5F9';
+      ctx.fillRect(ix + 18, midY - 30, 24, 60);
+      // Net mesh lines
+      ctx.fillStyle = '#CBD5E1';
+      for (let ny = midY - 26; ny < midY + 28; ny += 8) {
+        ctx.fillRect(ix + 18, ny, 24, 1);
+      }
+      ctx.fillStyle = '#EF4444';
+      ctx.fillRect(ix + 42, midY - 34, 4, 68);
+
+      // Zone labels (subtle on ice)
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.font = 'bold 10px "Silkscreen", monospace';
+      ctx.fillText('TU PORTERÍA', ix + 56, iy + 18);
+      ctx.fillText('MEDIO CAMPO →', ix + iw - 124, iy + 18);
+
+      // Draw all 5 players sorted by Y for crisp overlap depth
+      const sorted = lineupPlayers
+        .map((item, idx) => ({ ...item, idx }))
+        .sort((a, b) => a.slot.y - b.slot.y);
+
+      for (const { slot, player, idx } of sorted) {
+        const px = ix + slot.x * iw;
+        const py = iy + slot.y * ih;
+        const isSelected = idx === activeSwapSlot;
+        const isLooking = idx === lookingSlotIdx;
+        const isDragging = idx === draggingIdx;
+
+        // Selection ring on ice
+        ctx.save();
+        ctx.strokeStyle = isDragging
+          ? '#FBBF24'
+          : isSelected
+            ? '#0284C7'
+            : 'rgba(14, 116, 144, 0.4)';
+        ctx.lineWidth = isSelected || isDragging ? 3 : 1.5;
+        ctx.beginPath();
+        ctx.ellipse(px, py + 20, 22, 9, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Draw animated high-res pixel sprite!
+        drawAnimalHockeySprite(ctx, player, px, py - 4, isDragging ? 2.15 : 1.95, t, {
+          action: isDragging ? 'skate' : isLooking ? 'look_at_user' : 'idle',
+          facing: 1,
+        });
+
+        // Name plate underneath
+        const tag = `${player.name}`;
+        ctx.font = 'bold 10px "Plus Jakarta Sans", sans-serif';
+        const tw = ctx.measureText(tag).width + 10;
+        ctx.fillStyle = isSelected ? '#0284C7' : 'rgba(8, 19, 34, 0.85)';
+        ctx.fillRect(Math.round(px - tw / 2), Math.round(py + 24), Math.round(tw), 16);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.fillText(tag, Math.round(px), Math.round(py + 35));
+        ctx.textAlign = 'left';
+
+        // Speech bubble when tapped & looking at user!
+        if (isLooking) {
+          const msg = player.animation.greeting;
+          ctx.font = 'bold 10px "Silkscreen", monospace';
+          const mw = ctx.measureText(msg).width + 14;
+          const bx = Math.max(ix + 6, Math.min(ix + iw - mw - 6, Math.round(px - mw / 2)));
+          const by = Math.max(iy + 6, Math.round(py - 56));
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(bx, by, mw, 20);
+          ctx.strokeStyle = '#09111E';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(bx, by, mw, 20);
+          ctx.fillStyle = '#09111E';
+          ctx.textAlign = 'center';
+          ctx.fillText(msg, bx + mw / 2, by + 13);
+          ctx.textAlign = 'left';
+        }
+      }
+
+      rafId = requestAnimationFrame(drawRink);
+    };
+
+    rafId = requestAnimationFrame(drawRink);
+    return () => cancelAnimationFrame(rafId);
+  }, [lineupPlayers, activeSwapSlot, lookingSlotIdx, draggingIdx]);
+
+  // Convert pointer coordinates to normalized half-rink coordinates
+  const getNormalizedCoords = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { nx: 0.5, ny: 0.5 };
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const cx = (clientX - rect.left) * scaleX;
+    const cy = (clientY - rect.top) * scaleY;
+    const ix = 24;
+    const iy = 24;
+    const iw = canvas.width - 48;
+    const ih = canvas.height - 48;
+    return {
+      nx: Math.max(0.08, Math.min(0.92, (cx - ix) / iw)),
+      ny: Math.max(0.12, Math.min(0.88, (cy - iy) / ih)),
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+    let bestIdx = -1;
+    let bestDist = 0.13;
+    lineup.forEach((slot, idx) => {
+      const d = Math.hypot(slot.x - nx, slot.y - ny);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = idx;
+      }
+    });
+
+    if (bestIdx !== -1) {
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      setDraggingIdx(bestIdx);
+      setActiveSwapSlot(bestIdx);
+      pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+      // Immediately trigger look-at-user animation & greeting sound!
+      soundEngine.playGreet();
+      setLookingSlotIdx(bestIdx);
+      if (lookTimeoutRef.current) window.clearTimeout(lookTimeoutRef.current);
+      lookTimeoutRef.current = window.setTimeout(() => setLookingSlotIdx(null), 1900);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (draggingIdx === null) return;
+    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+    const updated = lineup.map((slot, i) =>
+      i === draggingIdx ? { ...slot, x: nx, y: ny } : slot,
+    );
+    onChangeLineup(updated);
+  };
+
+  const handlePointerUp = () => {
+    setDraggingIdx(null);
+    pointerDownPosRef.current = null;
+  };
+
+  const handleSwapPlayer = (newPlayerId: string) => {
+    soundEngine.playClick();
+    if (lineupIds.has(newPlayerId)) return;
+    const next = lineup.map((slot, idx) =>
+      idx === activeSwapSlot ? { ...slot, playerId: newPlayerId } : slot,
+    );
+    onChangeLineup(next);
+    setLookingSlotIdx(activeSwapSlot);
+    if (lookTimeoutRef.current) window.clearTimeout(lookTimeoutRef.current);
+    lookTimeoutRef.current = window.setTimeout(() => setLookingSlotIdx(null), 1600);
+  };
+
+  const handleResetFormation = () => {
+    soundEngine.playClick();
+    const next = lineup.map((slot, idx) => ({
+      ...slot,
+      x: DEFAULT_LINEUP[idx]?.x ?? 0.5,
+      y: DEFAULT_LINEUP[idx]?.y ?? 0.5,
+    }));
+    onChangeLineup(next);
+  };
+
+  const handleAnalyzeTactics = async () => {
+    soundEngine.playClick();
+    setReviewLoading(true);
+    setReviewError(null);
+    try {
+      const payload = {
+        difficulty,
+        players: lineupPlayers.map(({ slot, player }) => ({
+          name: player.name,
+          species: player.species,
+          rarity: player.rarity,
+          strength: player.stats.strength,
+          speed: player.stats.speed,
+          shooting: player.stats.shooting,
+          abilityName: player.ability.name,
+          x: Number(slot.x.toFixed(2)),
+          y: Number(slot.y.toFixed(2)),
+        })),
+      };
+      const res = await fetch('/api/decisions/lineup-review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudo analizar la estrategia.');
+      }
+      setReviewResult(data as LineupReviewResult);
+      soundEngine.playAbility();
+    } catch (err) {
+      setReviewError(
+        err instanceof Error ? err.message : 'Error al conectar con el analista táctico.',
+      );
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const selectedSlotPlayer = lineupPlayers[activeSwapSlot]?.player;
+
+  return (
+    <div className="relative z-10 flex flex-col h-full w-full max-w-6xl mx-auto px-4 pt-3 pb-4 overflow-hidden">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-sky-400/20 shrink-0">
+        <div>
+          <h1 className="font-pixel text-lg sm:text-xl text-sky-50">
+            ALINEACIÓN TÁCTICA (5 TITULARES)
+          </h1>
+          <p className="text-xs sm:text-sm text-sky-200/80">
+            Arrastra tus jugadores sobre el medio campo para posicionarlos · Tócalos para que te miren
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleResetFormation}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#132946] hover:bg-[#1B3960] text-sky-100 border border-sky-400/30 rounded-sm cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Resetear Posiciones</span>
+          </button>
+          <button
+            onClick={handleAnalyzeTactics}
+            disabled={reviewLoading || lineupPlayers.length !== 5}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-pixel bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 border-2 border-sky-200 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{reviewLoading ? 'EVALUANDO...' : 'ANALIZAR TÁCTICA'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main split layout: Half-rink canvas left, Bench & Gemini Decision 2 review right */}
+      <div className="flex-1 grid grid-cols-12 gap-3 sm:gap-4 pt-2.5 overflow-hidden">
+        {/* Half-Rink Interactive Board */}
+        <div className="col-span-7 flex flex-col gap-2 min-h-0 overflow-y-auto">
+          <div className="relative w-full aspect-[14/9] max-h-[68vh] bg-[#071324] border-2 border-sky-400/35 rounded-sm overflow-hidden shadow-lg shrink-0">
+            <canvas
+              ref={canvasRef}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              className="pixel-art w-full h-full touch-none cursor-grab active:cursor-grabbing"
+            />
+          </div>
+
+          {/* Gemini Decision 2 Tactical Analysis Panel */}
+          {reviewError && (
+            <div className="flex items-center gap-2 p-3 bg-rose-950/70 border border-rose-400/50 text-rose-200 text-xs rounded-sm">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{reviewError}</span>
+            </div>
+          )}
+
+          {reviewResult && (
+            <div className="bg-[#0F233C]/95 border border-sky-400/35 p-3.5 rounded-sm space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-pixel text-sky-300">
+                  INFORME TÁCTICO · {STYLE_LABELS[reviewResult.tacticalStyle] ?? reviewResult.tacticalStyle}
+                </span>
+                <span className="font-mono text-sky-200/80 tabular-nums">
+                  Certeza {Math.round(reviewResult.styleConfidence * 100)}% · Sinergia{' '}
+                  {reviewResult.synergyScore.toFixed(1)}/{reviewResult.synergyMax}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div className="flex items-center gap-2 bg-[#091627] px-2.5 py-2 rounded-sm">
+                  {reviewResult.goalProtected ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                  <span className="text-sky-100">
+                    Portería protegida:{' '}
+                    <strong className="tabular-nums">
+                      {reviewResult.goalProtected ? 'Sí' : 'Expuesta'} ({Math.round(reviewResult.goalProtectedProb * 100)}%)
+                    </strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 bg-[#091627] px-2.5 py-2 rounded-sm">
+                  {reviewResult.readyForDifficulty ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  )}
+                  <span className="text-sky-100">
+                    Listo vs IA {RARITY_META[difficulty].label}:{' '}
+                    <strong className="tabular-nums">
+                      {reviewResult.readyForDifficulty ? 'Sí' : 'Desafío alto'} ({Math.round(reviewResult.readyForDifficultyProb * 100)}%)
+                    </strong>
+                  </span>
+                </div>
+              </div>
+
+              <div className="text-xs text-sky-200/90">
+                {reviewResult.synergyLegend[Math.round(reviewResult.synergyScore)] ?? ''}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Column: Active 5 slots & Bench swap */}
+        <div className="col-span-5 flex flex-col bg-[#0D1E34]/95 border border-sky-400/25 rounded-sm p-3 min-h-0 overflow-hidden">
+          <div className="text-xs font-pixel text-sky-300 mb-2">
+            TITULARES EN PISTA (ELIGE UNO PARA CAMBIAR)
+          </div>
+          <div className="grid grid-cols-5 gap-1.5 mb-3 shrink-0">
+            {lineupPlayers.map(({ player }, idx) => (
+              <button
+                key={player.id}
+                onClick={() => {
+                  soundEngine.playClick();
+                  setActiveSwapSlot(idx);
+                  setLookingSlotIdx(idx);
+                }}
+                className={`flex flex-col items-center p-1.5 rounded-sm border transition-colors cursor-pointer ${
+                  activeSwapSlot === idx
+                    ? 'bg-sky-500/20 border-sky-400'
+                    : 'bg-[#091526] border-sky-400/15 hover:border-sky-400/40'
+                }`}
+              >
+                <PixelAnimalCanvas player={player} size={42} animate={false} />
+                <span className="text-[10px] text-white truncate w-full text-center mt-0.5">
+                  {player.name.split(' ')[0]}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {selectedSlotPlayer && (
+            <div className="text-xs text-sky-200/85 pb-2 mb-2 border-b border-sky-400/15 shrink-0">
+              Cambiando a <strong className="text-white">{selectedSlotPlayer.name}</strong> ({selectedSlotPlayer.role}) · FUE{' '}
+              <span className="font-mono text-amber-300">{selectedSlotPlayer.stats.strength}</span> · VEL{' '}
+              <span className="font-mono text-sky-300">{selectedSlotPlayer.stats.speed}</span> · TIR{' '}
+              <span className="font-mono text-rose-300">{selectedSlotPlayer.stats.shooting}</span>
+            </div>
+          )}
+
+          <div className="text-xs font-semibold text-sky-200/75 mb-1.5 shrink-0">
+            Banquillo desbloqueado ({unlockedPlayers.length})
+          </div>
+          <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+            {unlockedPlayers.map((p) => {
+              const inTeam = lineupIds.has(p.id);
+              const meta = RARITY_META[p.rarity];
+              return (
+                <button
+                  key={p.id}
+                  disabled={inTeam}
+                  onClick={() => handleSwapPlayer(p.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm border text-left transition-colors ${
+                    inTeam
+                      ? 'bg-[#081220]/70 border-sky-400/10 opacity-55 cursor-default'
+                      : 'bg-[#10243E] border-sky-400/20 hover:border-sky-400 cursor-pointer'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <PixelAnimalCanvas player={p} size={36} animate={false} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">
+                        {p.name}
+                      </div>
+                      <div className="text-[11px] truncate" style={{ color: meta.text }}>
+                        {meta.label} · {p.role}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums shrink-0">
+                    <span className="text-amber-300">{p.stats.strength}</span>
+                    <span className="text-sky-300">{p.stats.speed}</span>
+                    <span className="text-rose-300">{p.stats.shooting}</span>
+                    <span className="text-[10px] font-sans font-bold text-sky-300 ml-1">
+                      {inTeam ? 'TITULAR' : 'ELEGIR'}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

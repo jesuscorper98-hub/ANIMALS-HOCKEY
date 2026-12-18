@@ -1,0 +1,6 @@
+{
+  "name": "ANIMALS HOCKEY",
+  "description": "Juego retro 2D pixel art de hockey sobre hielo 5v5 con 50 animales coleccionables, habilidades únicas, alineación táctica y árbitro inteligente.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

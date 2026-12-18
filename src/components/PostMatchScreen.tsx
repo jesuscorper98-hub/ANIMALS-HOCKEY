@@ -1,0 +1,259 @@
+import { useEffect, useState } from 'react';
+import { Trophy, RotateCcw, Home, Award, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { RARITY_META } from '../data/animals';
+import type { MatchGradeResult, MatchSummaryData } from '../types/game';
+import { PixelAnimalCanvas } from './PixelAnimalCanvas';
+import { soundEngine } from '../game/soundEngine';
+
+interface PostMatchScreenProps {
+  summary: MatchSummaryData;
+  onPlayAgain: () => void;
+  onReturnMenu: () => void;
+}
+
+const AWARD_LABELS: Record<string, string> = {
+  francotirador_polar: 'Francotirador Polar',
+  muro_invencible: 'Muro Invencible',
+  maestro_tactico: 'Maestro Táctico',
+  guerrero_imparable: 'Guerrero Imparable',
+  espiritu_deportivo: 'Espíritu Deportivo',
+};
+
+export function PostMatchScreen({
+  summary,
+  onPlayAgain,
+  onReturnMenu,
+}: PostMatchScreenProps) {
+  const won = summary.playerGoals > summary.aiGoals;
+  const draw = summary.playerGoals === summary.aiGoals;
+
+  const [grade, setGrade] = useState<MatchGradeResult | null>(null);
+  const [gradeLoading, setGradeLoading] = useState(true);
+  const [gradeError, setGradeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (won) soundEngine.playVictory();
+    else soundEngine.playDefeat();
+  }, [won]);
+
+  // Request calibrated post-match performance grade via Gemini Decision 2
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchGrade() {
+      setGradeLoading(true);
+      setGradeError(null);
+      try {
+        const res = await fetch('/api/decisions/match-grade', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            playerGoals: summary.playerGoals,
+            aiGoals: summary.aiGoals,
+            difficulty: summary.difficulty,
+            shotsTaken: summary.shotsTaken,
+            cleanTackles: summary.cleanTackles,
+            foulsCommitted: summary.foulsCommitted,
+            abilitiesUsed: summary.abilitiesUsed,
+            possessionPct: summary.possessionPct,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'No se pudo obtener la calificación del comisario.');
+        }
+        if (!cancelled) setGrade(data as MatchGradeResult);
+      } catch (err) {
+        if (!cancelled) {
+          setGradeError(
+            err instanceof Error ? err.message : 'Error al evaluar el partido.',
+          );
+        }
+      } finally {
+        if (!cancelled) setGradeLoading(false);
+      }
+    }
+    fetchGrade();
+    return () => {
+      cancelled = true;
+    };
+  }, [summary]);
+
+  const title = won
+    ? '¡VICTORIA GLACIAL!'
+    : draw
+      ? '¡EMPATE EN EL HIELO!'
+      : 'DERROTA EN LA PISTA';
+
+  const subtitle = won
+    ? `Dominaste el hielo frente al equipo ${RARITY_META[summary.difficulty].label}.`
+    : draw
+      ? 'Partido igualado hasta el último segundo.'
+      : 'Ajusta tu alineación o desbloquea nuevas cartas para la revancha.';
+
+  const accentBorder = won
+    ? 'border-emerald-400'
+    : draw
+      ? 'border-sky-400'
+      : 'border-rose-400';
+
+  const heroPlayer = summary.playerTeam[summary.playerTeam.length - 1] ?? summary.playerTeam[0];
+
+  return (
+    <div className="relative z-20 flex items-center justify-center h-full w-full p-4 bg-[#061120]/90 backdrop-blur-xs overflow-y-auto">
+      <div
+        className={`w-full max-w-3xl bg-[#0D1E34] border-2 ${accentBorder} rounded-sm p-5 sm:p-7 shadow-2xl space-y-5`}
+      >
+        {/* Top Banner */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pb-4 border-b border-sky-400/20">
+          <div className="flex items-center gap-4">
+            {heroPlayer && (
+              <div className="bg-[#081526] border border-sky-400/25 p-2 rounded-sm shrink-0">
+                <PixelAnimalCanvas
+                  player={heroPlayer}
+                  size={84}
+                  animate
+                  action={won ? 'celebrate' : 'look_at_user'}
+                />
+              </div>
+            )}
+            <div>
+              <div className="flex items-center gap-2 text-xs font-mono text-sky-300 mb-1">
+                <Trophy className="w-4 h-4 text-amber-400" />
+                <span>FINAL DEL PARTIDO · IA {RARITY_META[summary.difficulty].shortLabel}</span>
+              </div>
+              <h1
+                className={`font-pixel text-2xl sm:text-3xl ${
+                  won ? 'text-emerald-300' : draw ? 'text-sky-200' : 'text-rose-300'
+                }`}
+              >
+                {title}
+              </h1>
+              <p className="text-xs sm:text-sm text-sky-200/80 mt-1">{subtitle}</p>
+            </div>
+          </div>
+
+          {/* Final Scorebox */}
+          <div className="flex items-center gap-4 bg-[#081424] border border-sky-400/30 px-5 py-3 rounded-sm shrink-0">
+            <div className="text-center">
+              <div className="text-[10px] font-mono text-sky-300">TÚ</div>
+              <div className="font-pixel text-3xl text-white tabular-nums">
+                {summary.playerGoals}
+              </div>
+            </div>
+            <div className="font-pixel text-xl text-sky-400/60">-</div>
+            <div className="text-center">
+              <div className="text-[10px] font-mono text-rose-300">IA</div>
+              <div className="font-pixel text-3xl text-white tabular-nums">
+                {summary.aiGoals}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Stats Row */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center font-mono tabular-nums">
+          {[
+            ['MONEDAS', `+${summary.coinsEarned}`, 'text-amber-300'],
+            ['TIROS', String(summary.shotsTaken), 'text-sky-200'],
+            ['ENTRADAS', String(summary.cleanTackles), 'text-emerald-300'],
+            ['FALTAS', String(summary.foulsCommitted), 'text-rose-300'],
+            ['HABILIDADES', String(summary.abilitiesUsed), 'text-violet-300'],
+          ].map(([label, val, cls]) => (
+            <div
+              key={label}
+              className="bg-[#091526] border border-sky-400/15 py-2.5 px-2 rounded-sm"
+            >
+              <div className="text-[10px] text-sky-300/65">{label}</div>
+              <div className={`text-lg font-bold mt-0.5 ${cls}`}>{val}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Calibrated Match Evaluation via Gemini Decision 2 */}
+        <div className="bg-[#091627] border border-sky-400/25 p-4 rounded-sm">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="font-pixel text-xs text-sky-300 flex items-center gap-1.5">
+              <Award className="w-4 h-4 text-amber-400" />
+              ACTA DEL COMISARIO DE PISTA
+            </span>
+            {grade && (
+              <span className="text-xs font-mono text-sky-200/75 tabular-nums">
+                Nota {grade.gradeScore.toFixed(1)}/{grade.gradeMax} · Certeza{' '}
+                {Math.round(grade.gradeConfidence * 100)}%
+              </span>
+            )}
+          </div>
+
+          {gradeLoading && (
+            <div className="text-xs text-sky-200/70">
+              Calculando evaluación calibrada del partido...
+            </div>
+          )}
+
+          {gradeError && (
+            <div className="flex items-center gap-2 text-xs text-rose-300">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{gradeError}</span>
+            </div>
+          )}
+
+          {grade && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="bg-[#0D1E34] px-3 py-2 rounded-sm border border-sky-400/15">
+                <div className="text-[10px] text-sky-300/70">RANGO DEL PARTIDO</div>
+                <div className="font-bold text-amber-300 mt-0.5">
+                  {grade.gradeLegend[Math.round(grade.gradeScore)] ?? 'Competitivo'}
+                </div>
+              </div>
+              <div className="bg-[#0D1E34] px-3 py-2 rounded-sm border border-sky-400/15">
+                <div className="text-[10px] text-sky-300/70">ESTILO DESTACADO</div>
+                <div className="font-bold text-sky-200 mt-0.5">
+                  {AWARD_LABELS[grade.playstyleAward] ?? grade.playstyleAward} (
+                  {Math.round(grade.playstyleConfidence * 100)}%)
+                </div>
+              </div>
+              <div className="bg-[#0D1E34] px-3 py-2 rounded-sm border border-sky-400/15 flex items-center gap-2">
+                {grade.fairPlay ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                <div>
+                  <div className="text-[10px] text-sky-300/70">JUEGO LIMPIO</div>
+                  <div className="font-bold text-white tabular-nums">
+                    {grade.fairPlay ? 'Distinción Fair Play' : 'Juego Agresivo'} (
+                    {Math.round(grade.fairPlayProb * 100)}%)
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex flex-col sm:flex-row items-center justify-end gap-3 pt-1">
+          <button
+            onClick={() => {
+              soundEngine.playClick();
+              onReturnMenu();
+            }}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-3 font-pixel text-xs bg-[#142B47] hover:bg-[#1C3B61] text-sky-100 border border-sky-400/35 cursor-pointer whitespace-nowrap"
+          >
+            <Home className="w-4 h-4" />
+            <span>VOLVER AL MENÚ</span>
+          </button>
+          <button
+            onClick={() => {
+              soundEngine.playClick();
+              onPlayAgain();
+            }}
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 font-pixel text-xs bg-sky-500 hover:bg-sky-400 text-slate-950 border-2 border-sky-200 cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>JUGAR OTRA VEZ</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
