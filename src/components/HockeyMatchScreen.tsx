@@ -2001,10 +2001,8 @@ export function HockeyMatchScreen({
                     );
                     const isCutbackShot = sim.puck.shotWasCutback;
                     const shotPower = sim.puck.shotPower || 0.55;
-
-                    const isClosePowerfulShot =
-                      shotOriginDist <= 360 && shotPower >= 0.55;
                     const isLongRangeShot = shotOriginDist >= 460;
+                    const isCloseRangeShot = shotOriginDist <= 380;
 
                     const interceptX = ownGoalX + inwardDir * 30;
                     const tToLine = Math.max(
@@ -2024,32 +2022,21 @@ export function HockeyMatchScreen({
                     moveX = interceptX - s.x;
                     moveY = predY - s.y;
                     wantSprint = true;
-                    // Far shots: GK reads early & tracks fast! Close blasts & cutbacks: limited reaction time!
+
+                    // Fast, alert goalkeeper tracking so the keeper gets gloves/pads on ~8-9 of 10 close shots!
                     const reactionMult = isLongRangeShot
-                      ? 1.56 + (gkStats.reflexes / 100) * 0.45
-                      : isCutbackShot || isClosePowerfulShot
-                        ? 0.78 + (gkStats.reflexes / 100) * 0.22
-                        : 1.05 + (gkStats.reflexes / 100) * 0.3;
+                      ? 1.58 + (gkStats.reflexes / 100) * 0.45
+                      : isCutbackShot
+                        ? 1.24 + (gkStats.reflexes / 100) * 0.34
+                        : 1.38 + (gkStats.reflexes / 100) * 0.38;
                     maxSpeed *= reactionMult;
 
-                    // Swept SAVE reach: huge on long shots, tight core on close powerful blasts & cutbacks!
-                    let saveReach: number;
-                    let diveReach: number;
-                    if (isLongRangeShot) {
-                      saveReach = 62 + gkStats.diving * 0.34;
-                      diveReach = saveReach + 36;
-                    } else if (isClosePowerfulShot) {
-                      saveReach = 22 + gkStats.diving * 0.12;
-                      diveReach = saveReach + 10;
-                    } else {
-                      saveReach = 38 + gkStats.diving * 0.24;
-                      diveReach = saveReach + 18;
-                    }
-                    if (isCutbackShot) {
-                      saveReach *= 0.66;
-                      diveReach *= 0.68;
-                    }
-                    const maxReachZ = isLongRangeShot ? 62 : 48 + gkStats.diving * 0.18;
+                    // Generous diving reach across the goalmouth so close shots are tested by the calibrated roll
+                    const saveReach = isLongRangeShot
+                      ? 66 + gkStats.diving * 0.34
+                      : 54 + gkStats.diving * 0.30;
+                    const diveReach = saveReach + (isLongRangeShot ? 44 : 40);
+                    const maxReachZ = isLongRangeShot ? 68 : 62;
 
                     if (
                       effectivePuckDist <= diveReach &&
@@ -2057,40 +2044,61 @@ export function HockeyMatchScreen({
                       now >= s.pickupLockUntil &&
                       (sim.puck.shotAt === 0 || s.lastMissedShotAt !== sim.puck.shotAt)
                     ) {
-                      // Calibrated GK base skill: Lv.1 (20) = 0.44, Lv.5 (55) = 0.58, Lv.10 (100) = 0.76
-                      const saveSkill =
-                        0.36 + (gkStats.diving * 0.56 + gkStats.reflexes * 0.44) / 250;
-
-                      // 1) Long-range shots (>390px): SUPER hard to score even at 100% power!
-                      const longRangeSaveBonus =
-                        shotOriginDist > 390
-                          ? Math.min(0.76, ((shotOriginDist - 390) / 190) * 0.76)
-                          : 0;
-
-                      // 2) Close-range shots (<395px) with strong power: EASY to beat the keeper!
-                      const closeFactor = Math.max(
-                        0,
-                        Math.min(1, (395 - shotOriginDist) / 245),
+                      const gkAvg = gkStats.diving * 0.55 + gkStats.reflexes * 0.45;
+                      const offCenterRatio = Math.min(
+                        1,
+                        Math.abs(closestPuckY - s.y) / Math.max(1, diveReach),
                       );
-                      const closePowerThreat =
-                        closeFactor * (0.28 + Math.pow(shotPower, 1.1) * 0.76);
+                      const gkStatShift = ((55 - gkAvg) / 100) * 0.06;
 
-                      // 3) Wing cutback / cross finish ("centro atrás y remate"): lethal boost!
-                      const cutbackThreat = isCutbackShot ? 0.48 : 0;
+                      // Calibrated Goal Probability:
+                      // - Close shots (<=380px): ~14%-18% goal rate (1-2 goals per 10 shots!), 8-9 rejected!
+                      // - Cutback shots ("centro atrás"): slightly higher (~20%-23%)
+                      // - Long-range shots (>=460px): super tough (~2%-5% even at full power)
+                      let goalChance: number;
+                      if (isLongRangeShot) {
+                        goalChance =
+                          0.02 +
+                          Math.pow(shotPower, 1.5) * 0.022 +
+                          offCenterRatio * 0.012 +
+                          gkStatShift * 0.4;
+                        goalChance = Math.max(0.015, Math.min(0.055, goalChance));
+                      } else if (isCloseRangeShot) {
+                        goalChance =
+                          0.075 +
+                          Math.pow(shotPower, 1.25) * 0.075 +
+                          offCenterRatio * 0.035 +
+                          (isCutbackShot ? 0.055 : 0) +
+                          gkStatShift;
+                        goalChance = Math.max(0.08, Math.min(isCutbackShot ? 0.24 : 0.19, goalChance));
+                      } else {
+                        // Mid-range transition (380px - 460px)
+                        const midT = (shotOriginDist - 380) / 80;
+                        const closeVal =
+                          0.075 +
+                          Math.pow(shotPower, 1.25) * 0.075 +
+                          offCenterRatio * 0.035 +
+                          (isCutbackShot ? 0.05 : 0);
+                        const farVal = 0.035 + Math.pow(shotPower, 1.4) * 0.02;
+                        goalChance = closeVal * (1 - midT) + farVal * midT + gkStatShift * 0.6;
+                        goalChance = Math.max(0.035, Math.min(0.14, goalChance));
+                      }
 
-                      const offCenterPenalty =
-                        (Math.abs(closestPuckY - s.y) / Math.max(1, diveReach)) * 0.36;
-                      const shotThreat =
-                        Math.min(1.05, puckSpd / 1050) * 0.34 +
-                        (sim.puck.z / 95) * 0.1 +
-                        offCenterPenalty +
-                        closePowerThreat +
-                        cutbackThreat;
+                      const shotBeatsKeeper = Math.random() < goalChance;
 
-                      const saveMargin = saveSkill + longRangeSaveBonus - shotThreat;
-
-                      if (effectivePuckDist <= saveReach && saveMargin > 0.22) {
-                        // CLEAN GLOVE CATCH!
+                      if (shotBeatsKeeper) {
+                        // Shot beats the goalkeeper! Mark this shot so it is not re-checked on the next frame
+                        s.lastMissedShotAt = sim.puck.shotAt;
+                        s.diveUntil = now + 420;
+                        s.pickupLockUntil = now + 360;
+                        s.vy = (closestPuckY >= s.y ? 1 : -1) * (195 + gkStats.diving);
+                      } else if (
+                        !isCloseRangeShot &&
+                        effectivePuckDist <= saveReach * 0.72 &&
+                        puckSpd < 640 &&
+                        Math.random() < 0.48
+                      ) {
+                        // CLEAN GLOVE CATCH (mostly on weaker / long-range shots)
                         sim.puck.ownerId = s.id;
                         sim.puck.z = 0;
                         sim.puck.vz = 0;
@@ -2104,31 +2112,33 @@ export function HockeyMatchScreen({
                           sim.controlledId = s.id;
                           sim.mouseAiming = false;
                         }
-                      } else if (saveMargin > 0.0) {
-                        // ATHLETIC DIVING PARRY / DEFLECTION
+                      } else {
+                        // EXPLOSIVE GOALKEEPER REJECTION / PARRY (always clears cleanly outward!)
                         s.diveUntil = now + 380;
-                        s.pickupLockUntil = now + 220;
-                        const deflectY = closestPuckY >= s.y ? 1 : -1;
-                        const deflectForward = Math.random() < 0.28 ? -0.35 : 0.78;
-                        const deflectSpd = Math.max(390, puckSpd * 0.65);
-                        const dLen = Math.hypot(inwardDir * deflectForward, deflectY * 0.88);
-                        sim.puck.x = s.x + inwardDir * 22;
+                        s.pickupLockUntil = now + 240;
+                        const deflectY =
+                          closestPuckY === s.y
+                            ? Math.random() < 0.5
+                              ? 1
+                              : -1
+                            : closestPuckY > s.y
+                              ? 1
+                              : -1;
+                        const deflectForward = 0.72 + Math.random() * 0.28;
+                        const deflectLateral = 0.55 + Math.random() * 0.45;
+                        const deflectSpd = Math.max(460, puckSpd * 0.72);
+                        const dLen = Math.hypot(inwardDir * deflectForward, deflectY * deflectLateral) || 1;
+                        sim.puck.x = s.x + inwardDir * 28;
                         sim.puck.vx = ((inwardDir * deflectForward) / dLen) * deflectSpd;
-                        sim.puck.vy = ((deflectY * 0.88) / dLen) * deflectSpd;
-                        sim.puck.vz = 70;
+                        sim.puck.vy = ((deflectY * deflectLateral) / dLen) * deflectSpd;
+                        sim.puck.vz = 65;
                         sim.puck.shotWasCutback = false;
                         sim.puck.lastTouchTeam = s.team;
                         sim.puck.lastTouchName = s.data.name;
-                        s.vx = inwardDir * 80;
-                        s.vy = deflectY * (230 + gkStats.diving * 1.4);
+                        s.vx = inwardDir * 85;
+                        s.vy = deflectY * (240 + gkStats.diving * 1.4);
                         soundEngine.playBoardHit();
-                        spawnParticles(s.x, s.y, '#FBBF24', 20, 225);
-                      } else {
-                        // Beats the keeper cleanly! Lock this shot so it isn't re-checked on the next frame
-                        s.lastMissedShotAt = sim.puck.shotAt;
-                        s.diveUntil = now + 420;
-                        s.pickupLockUntil = now + 360;
-                        s.vy = (closestPuckY >= s.y ? 1 : -1) * (190 + gkStats.diving);
+                        spawnParticles(s.x, s.y, '#FBBF24', 22, 240);
                       }
                     }
                   } else {
