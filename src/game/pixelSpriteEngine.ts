@@ -804,13 +804,19 @@ export function drawAnimalHockeySprite(
     px(cxLeft + 4, ty - 7, 3, 2, '#EF4444'); // Laser targeting lens
   }
 
-  // Broad Sculpted 3D Beveled Shoulder Deltoids / Armor Pauldrons
+  // Broad Sculpted 3D Beveled Shoulder Deltoids / Armor Pauldrons with Ice-Arena Rim Light
   const pw = bulky ? 11 : isSlim ? 6 : 8;
   const drawPauldron = (pxX: number, isLit: boolean) => {
     opx(pxX - 1, ty - 3, pw + 2, 12, INK);
     opx(pxX, ty - 2, pw, 10, sSuit.base);
-    // Beveled top specular ridge + inner crease
+    // Beveled top specular ridge + inner shadow crease
     px(pxX + 1, ty - 2, Math.max(2, pw - 3), 3, isLit ? sSuit.spec : sSuit.light);
+    if (isLit) {
+      px(pxX + 1, ty - 2, Math.max(2, pw - 5), 1, '#FFFFFF');
+    } else {
+      // Crisp cool-blue arena ice rim-light on shadow-side shoulder
+      px(pxX + pw - 1, ty, 1, 6, '#7DD3FC');
+    }
     px(pxX + 1, ty + 6, pw - 2, 2, sSuit.dark);
     px(pxX + 1, ty + 7, pw - 2, 1, sSuit.deep);
     // Heroic pauldron armor trim & rivets
@@ -819,10 +825,12 @@ export function drawAnimalHockeySprite(
       px(pxX, ty - 4, 3, 2, '#FACC15');
       px(pxX + pw - 3, ty - 4, 3, 2, '#EAB308');
       px(pxX, ty + 3, pw, 2, '#FEF08A');
+      px(pxX + 1, ty + 3, pw - 3, 1, '#FFFFFF');
     } else if (id === 'thor' || id === 'thor-stormbreaker') {
       // Asgardian silver armor discs
       px(pxX + 2, ty + 2, 3, 3, '#E2E8F0');
       px(pxX + 2, ty + 2, 2, 1, '#FFFFFF');
+      px(pxX + 1, ty + 5, pw - 2, 1, '#38BDF8');
     } else if (bulky || isGk || id === 'iron-man' || id === 'war-machine' || id === 'doctor-doom' || id === 'colossus') {
       px(pxX, ty + 3, pw, 2, aSuit.base);
       px(pxX + 1, ty + 3, Math.max(2, pw - 4), 1, aSuit.spec);
@@ -1200,10 +1208,19 @@ function drawChestEmblemHD96(
       const pulse = Math.sin(t * 7) > 0;
       const coreCol = id === 'war-machine' || id === 'ultron' ? '#EF4444' : '#38BDF8';
       const innerCol = id === 'war-machine' || id === 'ultron' ? '#FCA5A5' : '#BAE6FD';
+      const rimGlow = id === 'war-machine' || id === 'ultron' ? 'rgba(239,68,68,0.38)' : 'rgba(56,189,248,0.42)';
+      // Subtle outer energy bloom around Arc Reactor
+      opx(-6, y - 1, 12, 11, rimGlow);
       opx(-5, y, 10, 9, INK);
       opx(-4, y + 1, 8, 7, coreCol);
+      // Segmented MK-85 turbine housing ticks
+      px(-4, y + 4, 1.5, 1, INK);
+      px(2.5, y + 4, 1.5, 1, INK);
+      px(-0.5, y + 1, 1, 1.5, INK);
+      px(-0.5, y + 6.5, 1, 1.5, INK);
       px(-3, y + 2, 6, 5, innerCol);
       px(-2, y + 3, 4, 3, pulse ? '#FFFFFF' : innerCol);
+      px(-1, y + 3.5, 2, 2, '#FFFFFF');
       break;
     }
     case 'spider_logo': {
@@ -1215,68 +1232,89 @@ function drawChestEmblemHD96(
             : id === 'iron-spider'
               ? '#FACC15'
               : INK;
-      // Crisp 8-legged comic Spider emblem!
-      px(-2, y + 1, 4, 6, spCol);
-      px(-3, y + 3, 6, 3, spCol);
-      // Upper 4 legs
-      px(-6, y, 4, 1.5, spCol);
-      px(2, y, 4, 1.5, spCol);
-      px(-8, y + 2, 5, 1.5, spCol);
-      px(3, y + 2, 5, 1.5, spCol);
-      // Lower 4 legs
-      px(-8, y + 5, 5, 1.5, spCol);
-      px(3, y + 5, 5, 1.5, spCol);
-      px(-6, y + 7, 4, 1.5, spCol);
-      px(2, y + 7, 4, 1.5, spCol);
+      const spHi =
+        id === 'venom'
+          ? '#E0F2FE'
+          : id === 'miles-morales'
+            ? '#FCA5A5'
+            : id === 'iron-spider'
+              ? '#FEF08A'
+              : '#334155';
+      // Crisp 8-legged sculpted comic Spider emblem!
+      px(-1.5, y + 0.5, 3, 2, spCol); // Head
+      px(-2.5, y + 2.5, 5, 5, spCol); // Abdomen
+      px(-1, y + 3, 2, 2, spHi); // Specular highlight
+      // Upper 4 angled legs
+      px(-6, y - 0.5, 4, 1.4, spCol);
+      px(2, y - 0.5, 4, 1.4, spCol);
+      px(-8, y + 1.8, 5.5, 1.4, spCol);
+      px(2.5, y + 1.8, 5.5, 1.4, spCol);
+      // Lower 4 angled legs
+      px(-8, y + 4.8, 5.5, 1.4, spCol);
+      px(2.5, y + 4.8, 5.5, 1.4, spCol);
+      px(-6, y + 7, 4, 1.4, spCol);
+      px(2, y + 7, 4, 1.4, spCol);
       break;
     }
     case 'cap_star': {
-      // Classic red & white vertical stomach stripes + crisp 5-point white chest star
+      // Classic red & white vertical stomach stripes with crisp shadow edge
       for (let i = -3; i <= 3; i++) {
         px(i * 2 - 1, y + 8, 2, 7, Math.abs(i) % 2 === 0 ? '#F8FAFC' : '#DC2626');
+        px(i * 2, y + 8, 1, 7, Math.abs(i) % 2 === 0 ? '#CBD5E1' : '#991B1B');
       }
-      // Crisp 5-point Star
-      px(-1, y - 1, 2, 8, '#FFFFFF');
-      px(-5, y + 2, 10, 2, '#FFFFFF');
+      // Crisp beveled 5-point metallic White Star
+      px(-1, y - 1, 2, 8, '#CBD5E1');
+      px(-5, y + 2, 10, 2.2, '#CBD5E1');
+      px(-1, y - 1, 1.5, 7, '#FFFFFF');
+      px(-5, y + 2, 9, 1.5, '#FFFFFF');
       px(-3, y + 1, 6, 4, '#F8FAFC');
       px(-4, y + 5, 3, 2, '#FFFFFF');
-      px(1, y + 5, 3, 2, '#FFFFFF');
+      px(1, y + 5, 3, 2, '#E2E8F0');
+      px(-1, y + 2.5, 2, 2, '#FFFFFF');
       break;
     }
     case 'punisher_skull': {
       opx(-6, y, 12, 8, '#F8FAFC');
+      px(-5, y, 10, 2, '#FFFFFF');
       px(-4, y + 2, 3, 3, INK);
       px(1, y + 2, 3, 3, INK);
       px(-1, y + 5, 2, 2, INK);
       for (let sx = -5; sx <= 4; sx += 3) {
         px(sx, y + 7, 2, 6, '#F8FAFC');
+        px(sx + 1, y + 7, 1, 6, '#CBD5E1');
       }
       break;
     }
     case 'thor_discs': {
       for (const dy of [0, 5, 10]) {
-        opx(-7, y + dy, 4, 4, INK);
-        px(-6, y + dy + 1, 2, 2, '#E2E8F0');
-        px(-6, y + dy + 1, 1, 1, '#FFFFFF');
-        opx(3, y + dy, 4, 4, INK);
-        px(4, y + dy + 1, 2, 2, '#E2E8F0');
-        px(4, y + dy + 1, 1, 1, '#FFFFFF');
+        opx(-7.5, y + dy, 4.5, 4.5, INK);
+        px(-6.5, y + dy + 1, 2.5, 2.5, '#CBD5E1');
+        px(-6.5, y + dy + 1, 1.5, 1.5, '#FFFFFF');
+        opx(3, y + dy, 4.5, 4.5, INK);
+        px(4, y + dy + 1, 2.5, 2.5, '#CBD5E1');
+        px(4, y + dy + 1, 1.5, 1.5, '#FFFFFF');
       }
+      // Subtle electric blue Asgardian sternum trim
+      px(-1, y + 1, 2, 11, '#38BDF8');
       break;
     }
     case 'strange_eye': {
-      opx(-4, y, 8, 7, '#92400E');
-      opx(-3, y + 1, 6, 5, '#FACC15');
-      px(-2, y + 2, 4, 3, '#16A34A');
+      opx(-4.5, y, 9, 7.5, '#78350F');
+      opx(-3.5, y + 1, 7, 5.5, '#FACC15');
+      px(-2.5, y + 1, 4, 1.5, '#FEF08A');
+      px(-2, y + 2.2, 4, 3, '#16A34A');
       px(-1, y + 3, 2, 1.5, '#86EFAC');
+      px(-0.5, y + 3, 1, 1, '#FFFFFF');
       break;
     }
     case 'panther_necklace': {
+      const kGlow = Math.sin(t * 7) > 0 ? '#E9D5FF' : '#C084FC';
       for (let i = -7; i <= 7; i += 2.5) {
-        px(i, y + Math.abs(i) * 0.45, 2, 3.5, '#E2E8F0');
-        px(i, y + Math.abs(i) * 0.45, 1, 1.5, '#FFFFFF');
+        px(i, y + Math.abs(i) * 0.45, 2, 3.8, '#CBD5E1');
+        px(i, y + Math.abs(i) * 0.45, 1, 2, '#FFFFFF');
       }
-      px(-5, y + 6, 10, 1.5, '#A855F7');
+      px(-5.5, y + 6, 11, 1.5, '#9333EA');
+      px(-3.5, y + 6, 7, 1, kGlow);
       break;
     }
     case 'moon_crescent': {
@@ -1445,110 +1483,142 @@ function drawMarvelHeadHD96(
   const hw = 22;
   const hh = 21;
 
-  // Tapered Heroic Skull & Jawline Silhouette (not a boxy square!)
-  const baseHead = (ramp: ToneRamp) => {
+  // Tapered Heroic Skull & Jawline Silhouette with Ice-Arena Rim Bounce & Cheek Sculpting!
+  const baseHead = (ramp: ToneRamp, rimColor?: string) => {
+    // Subtle ear contours for realistic heroic head silhouette
+    px(hx - 2, hy + 8, 2, 5, INK);
+    px(hx + hw, hy + 8, 2, 5, INK);
+    px(hx - 1, hy + 9, 1.5, 3, ramp.base);
+    px(hx + hw, hy + 9, 1.5, 3, ramp.dark);
     // Outer ink contour with rounded crown & sculpted chin
     opx(hx - 1, hy - 1, hw + 2, hh - 3, INK);
     rpx(hx + 1, hy + hh - 6, hw - 2, 7, INK);
     // Main cranium & jaw fill
     opx(hx, hy, hw, hh - 5, ramp.base);
     rpx(hx + 2, hy + hh - 6, hw - 4, 5, ramp.base);
-    // 3D Cranial Key Light & Cheek Specular
+    // 3D Cranial Key Light & Cheekbone Specular
     px(hx + 2, hy, hw - 6, 3, ramp.light);
-    px(hx + 3, hy, 5, 2, ramp.spec);
+    px(hx + 3, hy, 6, 2, ramp.spec);
     px(hx, hy + 3, 3, hh - 9, ramp.light);
-    // Cool Right-Side Shadow & Under-Chin Shading
-    px(hx + hw - 3, hy + 3, 3, hh - 8, ramp.dark);
-    px(hx + hw - 1, hy + 5, 1, hh - 10, ramp.deep);
+    px(hx + 3, hy + 11, 3, 2, ramp.midLight); // Cheekbone bounce
+    // Cool Right-Side Shadow, Jawline & Crisp Arena Rim-Light
+    px(hx + hw - 3.5, hy + 3, 3.5, hh - 8, ramp.dark);
+    px(hx + hw - 1.5, hy + 5, 1.5, hh - 10, ramp.deep);
+    if (rimColor) {
+      px(hx + hw - 1, hy + 4, 1, hh - 10, rimColor);
+    }
     px(hx + 4, hy + hh - 3, hw - 8, 2, ramp.dark);
+    px(hx + 6, hy + hh - 2, hw - 12, 1, ramp.deep);
   };
 
-  // Comic-Book Expressive Eyes with Brow Ridge & Glint
+  // Comic-Book Expressive Eyes with Sculpted Brow Ridge, Iris & Twin Glint
   const eyes = (color: string, yOff = 9, w = 4.5, h = 3) => {
-    px(-7, hy + yOff - 1, w + 1, 1, INK); // Fierce brow
-    px(2, hy + yOff - 1, w + 1, 1, INK);
+    px(-7.5, hy + yOff - 1.2, w + 1.5, 1.2, INK); // Fierce slanted brow L
+    px(2, hy + yOff - 1.2, w + 1.5, 1.2, INK); // Fierce slanted brow R
     px(-7, hy + yOff, w, h, INK);
     px(2.5, hy + yOff, w, h, INK);
     px(-6, hy + yOff + 0.5, w - 2, h - 1, color);
     px(3.5, hy + yOff + 0.5, w - 2, h - 1, color);
     // Crisp eye specular pixel
-    px(-6, hy + yOff + 0.5, 1, 1, '#FFFFFF');
-    px(3.5, hy + yOff + 0.5, 1, 1, '#FFFFFF');
+    px(-6, hy + yOff + 0.4, 1.2, 1.1, '#FFFFFF');
+    px(3.5, hy + yOff + 0.4, 1.2, 1.1, '#FFFFFF');
   };
 
-  // Subtle heroic nose & mouth for unmasked human faces
+  // Sculpted Heroic Nose Bridge & Mouth for unmasked human faces
   const humanNoseMouth = (ramp: ToneRamp) => {
-    px(-0.5, hy + 12, 1.5, 2, ramp.dark);
-    px(-3, hy + 16, 6, 1.5, ramp.outline);
-    px(-2, hy + 16.5, 4, 1, ramp.dark);
+    px(-1, hy + 10.5, 1, 3, ramp.light);
+    px(0, hy + 11.5, 1.5, 2.2, ramp.dark);
+    px(-3.5, hy + 15.8, 7, 1.4, ramp.outline);
+    px(-2, hy + 16.4, 4, 1, ramp.dark);
+    px(-1.5, hy + 17.8, 3, 1, ramp.light); // Chin highlight
   };
 
   switch (style) {
     case 'iron_man': {
-      baseHead(pri);
-      // Iconic Sculpted Golden MK-85 Faceplate with Angular Cheekbones!
+      baseHead(pri, '#7DD3FC');
+      // Iconic Sculpted Golden MK-85 Faceplate with Angular Cheekbones & Temple Vents!
       const plate = getRamp(id === 'war-machine' ? '#94A3B8' : '#EAB308');
+      const eyeGlow = id === 'war-machine' ? 'rgba(239,68,68,0.45)' : 'rgba(56,189,248,0.45)';
       rpx(-8, hy + 3, 16, 15, plate.base);
-      px(-6, hy + 3, 12, 3, plate.spec);
+      px(-7, hy + 3, 13, 3, plate.spec);
+      px(-6, hy + 3, 6, 1.5, '#FFFFFF'); // Forehead specular gleam
       px(-8, hy + 14, 16, 4, plate.dark);
       // Iconic Red Forehead Brow Notch
-      px(-3, hy + 2, 6, 4, pri.base);
-      px(-2, hy + 2, 4, 2, pri.light);
-      // Recessed Angled Glowing Arc Eyes
-      px(-8, hy + 8, 6, 3, INK);
-      px(2, hy + 8, 6, 3, INK);
-      px(-7, hy + 8.5, 4.5, 1.8, eyeColor);
-      px(2.5, hy + 8.5, 4.5, 1.8, eyeColor);
-      px(-6, hy + 8.5, 2, 1, '#FFFFFF');
-      px(3.5, hy + 8.5, 2, 1, '#FFFFFF');
-      // Sculpted Chin Plate Slit & Cheek Armor Seams
-      px(-5, hy + 15, 10, 1.5, INK);
-      px(-8, hy + 12, 2, 5, plate.outline);
-      px(6, hy + 12, 2, 5, plate.outline);
+      px(-3.5, hy + 1.5, 7, 4.5, pri.base);
+      px(-2.5, hy + 2, 5, 2, pri.light);
+      px(-3.5, hy + 5.5, 7, 1, INK);
+      // Glowing Eye Aura + Recessed Angled Arc Eyes
+      px(-8.5, hy + 7.5, 7, 4, eyeGlow);
+      px(1.5, hy + 7.5, 7, 4, eyeGlow);
+      px(-8, hy + 8, 6, 2.8, INK);
+      px(2, hy + 8, 6, 2.8, INK);
+      px(-7.2, hy + 8.5, 4.8, 1.8, eyeColor);
+      px(2.4, hy + 8.5, 4.8, 1.8, eyeColor);
+      px(-6.2, hy + 8.5, 2.4, 1, '#FFFFFF');
+      px(3.4, hy + 8.5, 2.4, 1, '#FFFFFF');
+      // Sculpted Chin Plate Slit, Cheek Armor Seams & Side Ear Caps
+      px(-5.5, hy + 15, 11, 1.5, INK);
+      px(-3.5, hy + 16.5, 7, 1, plate.light);
+      px(-8, hy + 11.5, 2, 5.5, plate.outline);
+      px(6, hy + 11.5, 2, 5.5, plate.outline);
+      px(hx - 1, hy + 8, 2, 5, plate.base);
+      px(hx + hw - 1, hy + 8, 2, 5, plate.dark);
       break;
     }
 
     case 'spider_mask': {
-      baseHead(pri);
-      // Authentic Radial Comic-Book Mask Webbing!
-      px(0, hy, 1, hh - 1, 'rgba(6,9,18,0.42)');
-      px(-6, hy + 1, 1, hh - 3, 'rgba(6,9,18,0.3)');
-      px(5, hy + 1, 1, hh - 3, 'rgba(6,9,18,0.3)');
-      px(hx + 2, hy + 5, hw - 4, 1, 'rgba(6,9,18,0.38)');
-      px(hx + 1, hy + 11, hw - 2, 1, 'rgba(6,9,18,0.36)');
-      px(hx + 3, hy + 16, hw - 6, 1, 'rgba(6,9,18,0.36)');
+      baseHead(pri, '#7DD3FC');
+      // Authentic Radial Comic-Book Mask Webbing radiating from nose bridge!
+      px(0, hy, 1, hh - 1, 'rgba(6,9,18,0.46)');
+      px(-5.5, hy + 1, 1, hh - 3, 'rgba(6,9,18,0.34)');
+      px(5, hy + 1, 1, hh - 3, 'rgba(6,9,18,0.34)');
+      px(hx + 2, hy + 4.5, hw - 4, 1, 'rgba(6,9,18,0.42)');
+      px(hx + 1, hy + 10.5, hw - 2, 1, 'rgba(6,9,18,0.38)');
+      px(hx + 2.5, hy + 15.5, hw - 5, 1, 'rgba(6,9,18,0.38)');
+      // Nose-bridge web hub
+      px(-1.5, hy + 9.5, 3, 2, 'rgba(6,9,18,0.45)');
 
-      // Iconic Curved Angled Expressive Comic-Book Spider Lenses!
+      // Iconic Curved Angled Expressive Comic-Book Spider Lenses with glossy reflection!
       const lensRim = id === 'iron-spider' ? '#EAB308' : INK;
       const lensFill = id === 'iron-spider' ? '#BAE6FD' : '#FFFFFF';
+      const lensShade = id === 'iron-spider' ? '#38BDF8' : '#CBD5E1';
       // Left Angled Lens
-      px(-9, hy + 6, 7, 7, lensRim);
-      px(-10, hy + 5, 4, 4, lensRim);
-      px(-8, hy + 7, 5, 5, lensFill);
-      px(-9, hy + 6, 2, 2, lensFill);
-      px(-7, hy + 7, 2, 2, '#E0F2FE');
-      // Right Angled Lens (slightly narrower expressive comic squint!)
-      px(2, hy + 6, 7, 7, lensRim);
-      px(6, hy + 5, 4, 4, lensRim);
-      px(3, hy + 7, 5, 5, lensFill);
-      px(7, hy + 6, 2, 2, lensFill);
-      px(4, hy + 7, 2, 2, '#E0F2FE');
+      px(-9.5, hy + 5.5, 7.5, 7.5, lensRim);
+      px(-10.5, hy + 4.5, 4.5, 4.5, lensRim);
+      px(-8.5, hy + 6.5, 5.5, 5.5, lensFill);
+      px(-9.5, hy + 5.5, 2.5, 2.5, lensFill);
+      px(-8.5, hy + 10.5, 4.5, 1.5, lensShade);
+      px(-7.5, hy + 6.5, 2.5, 2, '#E0F2FE');
+      // Right Angled Lens (expressive comic squint!)
+      px(2, hy + 5.8, 7.5, 7.2, lensRim);
+      px(6, hy + 4.5, 4.5, 4.5, lensRim);
+      px(3, hy + 6.8, 5.5, 5.2, lensFill);
+      px(7, hy + 5.5, 2.5, 2.5, lensFill);
+      px(3.5, hy + 10.5, 4.5, 1.5, lensShade);
+      px(4, hy + 6.8, 2.5, 1.8, '#E0F2FE');
       break;
     }
 
     case 'cap_helm': {
       baseHead(skin);
-      // Tactical Blue Avengers Helmet + Cheek Guards + Chin Strap
+      // Tactical Blue Avengers Helmet + Cheek Guards + Leather Chin Strap
       opx(hx, hy, hw, 12, pri.base);
       px(hx + 2, hy, hw - 5, 3, pri.light);
-      px(hx + 3, hy, 5, 2, pri.spec);
-      px(hx, hy + 10, 3, 9, pri.dark);
-      px(hx + hw - 3, hy + 10, 3, 9, pri.dark);
-      // Iconic Raised White Helmet Wings!
-      px(hx - 4, hy + 4, 4, 3, '#FFFFFF');
-      px(hx - 5, hy + 3, 3, 2, '#E2E8F0');
-      px(hx + hw, hy + 4, 4, 3, '#FFFFFF');
-      px(hx + hw + 2, hy + 3, 3, 2, '#E2E8F0');
+      px(hx + 3, hy, 6, 2, pri.spec);
+      px(hx + 4, hy, 3, 1, '#FFFFFF');
+      px(hx, hy + 10, 3.5, 9, pri.dark);
+      px(hx + hw - 3.5, hy + 10, 3.5, 9, pri.dark);
+      // Tactical brown chin strap framing jawline
+      px(hx + 2, hy + 16, 2, 4, '#78350F');
+      px(hx + hw - 4, hy + 16, 2, 4, '#78350F');
+      px(-5, hy + 19, 10, 1.5, '#78350F');
+      // Iconic Raised Sculpted White Helmet Wings with crisp ink outline!
+      px(hx - 5.5, hy + 2.5, 5.5, 5, INK);
+      px(hx - 4.5, hy + 3.5, 4.5, 3, '#FFFFFF');
+      px(hx - 5, hy + 3, 3, 1.5, '#E2E8F0');
+      px(hx + hw, hy + 2.5, 5.5, 5, INK);
+      px(hx + hw, hy + 3.5, 4.5, 3, '#FFFFFF');
+      px(hx + hw + 2, hy + 3, 3, 1.5, '#E2E8F0');
       // Crisp Bold White "A" on Forehead
       px(-2.5, hy + 2, 5, 6, '#FFFFFF');
       px(-1, hy + 4, 2, 2, pri.base);
@@ -1559,66 +1629,90 @@ function drawMarvelHeadHD96(
     }
 
     case 'panther_mask': {
-      baseHead(pri);
-      // Razor-Sharp Vibranium Cat Ears
-      px(-9, hy - 6, 4, 7, INK);
-      px(-8, hy - 5, 2, 5, pri.light);
-      px(5, hy - 6, 4, 7, INK);
-      px(6, hy - 5, 2, 5, pri.light);
-      // Intricate Silver Wakandan Tribal Etchings
-      px(-4, hy + 3, 8, 1.5, '#CBD5E1');
-      px(-7, hy + 5, 3, 1.5, '#94A3B8');
-      px(4, hy + 5, 3, 1.5, '#94A3B8');
+      baseHead(pri, '#A855F7');
+      const vPulse = Math.sin(t * 7) > 0 ? '#E9D5FF' : '#C084FC';
+      // Razor-Sharp Vibranium Cat Ears with metallic gleam
+      px(-9.5, hy - 6.5, 4.5, 7.5, INK);
+      px(-8.5, hy - 5.5, 2.5, 5.5, pri.light);
+      px(-8, hy - 5, 1, 3, '#E2E8F0');
+      px(5, hy - 6.5, 4.5, 7.5, INK);
+      px(6, hy - 5.5, 2.5, 5.5, pri.light);
+      px(7, hy - 5, 1, 3, '#E2E8F0');
+      // Intricate Silver & Violet Wakandan Tribal Circuit Etchings
+      px(-4.5, hy + 3, 9, 1.5, '#E2E8F0');
+      px(-7.5, hy + 5, 3.5, 1.5, '#94A3B8');
+      px(4, hy + 5, 3.5, 1.5, '#94A3B8');
       px(-1, hy + 4, 2, 6, '#64748B');
+      px(-8, hy + 13, 3, 1, vPulse); // Kinetic cheek circuit L
+      px(5, hy + 13, 3, 1, vPulse); // Kinetic cheek circuit R
       // Fierce Narrow Luminous White/Violet Lenses
-      px(-8, hy + 9, 6, 2.5, '#FFFFFF');
-      px(2, hy + 9, 6, 2.5, '#FFFFFF');
-      px(-7, hy + 9.5, 3, 1, '#C084FC');
-      px(4, hy + 9.5, 3, 1, '#C084FC');
+      px(-8.5, hy + 8.5, 6.5, 2.8, INK);
+      px(2, hy + 8.5, 6.5, 2.8, INK);
+      px(-8, hy + 9, 5.5, 2, '#FFFFFF');
+      px(2.5, hy + 9, 5.5, 2, '#FFFFFF');
+      px(-6.5, hy + 9.5, 3, 1, vPulse);
+      px(3.5, hy + 9.5, 3, 1, vPulse);
       // Subtle Vibranium Chin Glow
       px(-4, hy + 16, 8, 1.5, '#A855F7');
+      px(-2, hy + 16, 4, 1, vPulse);
       break;
     }
 
     case 'wolverine_mask': {
       baseHead(skin);
-      // Iconic Yellow Cowl + Dramatic Wide Flared Black Mask Wings!
+      // Iconic Yellow Cowl + Dramatic Wide Flared Black Mask Wings with Comic Blue Specular!
       opx(hx, hy, hw, 12, pri.base);
-      px(hx + 2, hy, hw - 4, 2, pri.spec);
-      // Sweeping left & right black mask fins
-      px(-17, hy - 5, 9, 10, INK);
-      px(-15, hy - 3, 6, 7, '#1E293B');
-      px(8, hy - 5, 9, 10, INK);
-      px(9, hy - 3, 6, 7, '#1E293B');
+      px(hx + 2, hy, hw - 4, 2.5, pri.spec);
+      px(hx + 3, hy, 5, 1, '#FFFFFF');
+      // Sweeping left & right black mask fins with crisp blue comic rim-light
+      px(-17.5, hy - 6, 9.5, 11, INK);
+      px(-16, hy - 4, 6.5, 7, '#1E293B');
+      px(-15.5, hy - 4.5, 5, 1.5, '#38BDF8');
+      px(8, hy - 6, 9.5, 11, INK);
+      px(9.5, hy - 4, 6.5, 7, '#1E293B');
+      px(10.5, hy - 4.5, 5, 1.5, '#38BDF8');
       // Piercing pure white feral lenses inside the black fins
-      px(-8, hy + 8, 5, 2.5, '#FFFFFF');
-      px(3, hy + 8, 5, 2.5, '#FFFFFF');
-      // Snarling Jaw, Stubble & Bared Teeth!
-      px(-6, hy + 13, 12, 7, skin.base);
-      px(-5, hy + 15, 10, 3, INK);
-      px(-4, hy + 15.5, 8, 2, '#FFFFFF');
+      px(-8.5, hy + 7.8, 5.5, 2.5, '#FFFFFF');
+      px(3, hy + 7.8, 5.5, 2.5, '#FFFFFF');
+      // Furrowed brow + Snarling Jaw, Stubble & Bared Teeth!
+      px(-2, hy + 6.5, 4, 1.5, INK);
+      px(-6.5, hy + 12.5, 13, 7.5, skin.base);
+      px(-6, hy + 13.5, 12, 6, skin.dark); // Rugged stubble shadow
+      px(-5.5, hy + 14.8, 11, 3.2, INK);
+      px(-4.5, hy + 15.3, 9, 2.2, '#FFFFFF');
+      px(-4.5, hy + 16.3, 9, 0.8, '#CBD5E1');
       break;
     }
 
     case 'doom_hood': {
-      // Deep Pointed Latverian Emerald Hood casting Dramatic Shadow!
-      opx(hx - 3, hy - 4, hw + 6, hh + 5, INK);
-      opx(hx - 2, hy - 3, hw + 4, hh + 3, pri.base);
-      px(hx - 1, hy - 3, hw - 2, 3, pri.light);
-      px(-4, hy - 5, 8, 3, pri.base); // Hood peak
+      // Deep Pointed Latverian Emerald Hood with Layered Fabric Folds!
+      opx(hx - 3.5, hy - 4.5, hw + 7, hh + 5.5, INK);
+      opx(hx - 2.5, hy - 3.5, hw + 5, hh + 3.5, pri.base);
+      px(hx - 1.5, hy - 3.5, hw - 2, 3, pri.light);
+      px(hx - 1, hy - 3, 6, 1.5, pri.spec);
+      px(-4, hy - 5.5, 8, 3, pri.base); // Hood peak
+      px(hx + hw + 1, hy + 2, 1.5, hh - 4, pri.dark); // Fold shadow
       // Deep Recessed Shadow Frame
       rpx(hx + 2, hy + 2, hw - 4, hh - 3, INK);
-      // Sculpted Riveted Titanium-Steel Faceplate
+      // Sculpted Riveted Titanium-Steel Faceplate with vertical nose ridge
       rpx(hx + 3, hy + 3, hw - 6, hh - 5, '#94A3B8');
-      px(hx + 3, hy + 3, 4, hh - 6, '#E2E8F0');
-      px(hx + 4, hy + 4, 2, 4, '#FFFFFF');
-      px(hx + hw - 6, hy + 3, 3, hh - 6, '#475569');
-      // Menacing Deep-Set Glowing Eyes
+      px(hx + 3, hy + 3, 4.5, hh - 6, '#E2E8F0');
+      px(hx + 4, hy + 4, 2, 5, '#FFFFFF');
+      px(-0.8, hy + 6, 1.6, 7, '#F8FAFC'); // Steel nose bridge gleam
+      px(hx + hw - 6.5, hy + 3, 3.5, hh - 6, '#475569');
+      // Cheek armor rivets
+      px(-6.5, hy + 12, 1.2, 1.2, '#E2E8F0');
+      px(5.3, hy + 12, 1.2, 1.2, '#E2E8F0');
+      // Menacing Deep-Set Glowing Emerald Eyes with subtle bloom
+      px(-6.5, hy + 7.5, 5, 3, 'rgba(74,222,128,0.35)');
+      px(1.5, hy + 7.5, 5, 3, 'rgba(74,222,128,0.35)');
       px(-6, hy + 8, 4.5, 2.5, INK);
       px(1.5, hy + 8, 4.5, 2.5, INK);
-      px(-5, hy + 8.5, 2.5, 1.5, '#4ADE80');
-      px(2.5, hy + 8.5, 2.5, 1.5, '#4ADE80');
-      // Vertical Armored Mouth Grill & Cheek Rivets
+      px(-5, hy + 8.5, 2.8, 1.5, '#4ADE80');
+      px(2.3, hy + 8.5, 2.8, 1.5, '#4ADE80');
+      px(-4.5, hy + 8.5, 1.2, 1, '#FFFFFF');
+      px(2.8, hy + 8.5, 1.2, 1, '#FFFFFF');
+      // Vertical Armored Mouth Grill
       px(-5, hy + 14, 10, 4, INK);
       for (let gx = -4; gx <= 4; gx += 2) {
         px(gx, hy + 14.5, 1, 3, '#CBD5E1');
@@ -1628,41 +1722,49 @@ function drawMarvelHeadHD96(
 
     case 'thor_helm': {
       baseHead(skin);
-      // Flowing Golden Asgardian Locks + Royal Beard!
-      px(hx - 3, hy + 5, 5, 17, hair.base);
-      px(hx - 2, hy + 6, 2, 14, hair.light);
-      px(hx + hw - 2, hy + 5, 5, 17, hair.base);
-      px(-6, hy + 15, 12, 6, hair.dark);
-      px(-4, hy + 16, 8, 4, hair.base);
-      // Gleaming Silver Winged Asgardian Helmet!
-      opx(hx, hy - 2, hw, 9, '#CBD5E1');
-      px(hx + 2, hy - 2, hw - 5, 3, '#FFFFFF');
-      px(-1.5, hy + 4, 3, 5, '#94A3B8'); // Nose guard
-      // Large Swept Feathered Silver Wings!
-      px(hx - 7, hy - 7, 7, 9, INK);
-      px(hx - 6, hy - 6, 5, 7, '#F8FAFC');
-      px(hx - 5, hy - 5, 2, 4, '#FFFFFF');
-      px(hx + hw, hy - 7, 7, 9, INK);
-      px(hx + hw + 1, hy - 6, 5, 7, '#F8FAFC');
-      eyes(eyeColor, 9, 4, 2.5);
+      // Flowing Golden Asgardian Locks + Sculpted Royal Beard!
+      px(hx - 3.5, hy + 5, 5.5, 17, hair.base);
+      px(hx - 2.5, hy + 6, 2.5, 14, hair.light);
+      px(hx + hw - 2, hy + 5, 5.5, 17, hair.base);
+      px(-6.5, hy + 14.5, 13, 6.5, hair.dark);
+      px(-4.5, hy + 15.5, 9, 4.5, hair.base);
+      px(-2.5, hy + 16, 5, 2, hair.light);
+      // Gleaming Silver Winged Asgardian Helmet + Golden Band!
+      opx(hx, hy - 2.5, hw, 9.5, '#CBD5E1');
+      px(hx + 2, hy - 2.5, hw - 5, 3, '#FFFFFF');
+      px(hx, hy + 4.5, hw, 1.8, '#EAB308'); // Golden brow trim
+      px(-1.5, hy + 4.5, 3, 5.5, '#94A3B8'); // Nose guard
+      px(-1, hy + 4.5, 1, 4.5, '#FFFFFF');
+      // Large Multi-Feather Swept Silver Wings!
+      px(hx - 8, hy - 8, 8, 10, INK);
+      px(hx - 7, hy - 7, 6, 8, '#E2E8F0');
+      px(hx - 6, hy - 6, 3, 5, '#FFFFFF');
+      px(hx - 4, hy - 1, 4, 2, '#FACC15'); // Wing gold base
+      px(hx + hw, hy - 8, 8, 10, INK);
+      px(hx + hw + 1, hy - 7, 6, 8, '#E2E8F0');
+      px(hx + hw + 2, hy - 6, 3, 4, '#FFFFFF');
+      px(hx + hw, hy - 1, 4, 2, '#FACC15');
+      eyes(eyeColor, 9, 4.5, 2.6);
       break;
     }
 
     case 'loki_horns': {
       baseHead(skin);
       // Towering Iconic Swept-Back Curved Golden Asgardian Horns!
-      px(-12, hy - 14, 5, 15, INK);
-      px(-11, hy - 13, 3, 13, '#EAB308');
-      px(-11, hy - 13, 1.5, 9, '#FEF08A');
-      px(7, hy - 14, 5, 15, INK);
-      px(8, hy - 13, 3, 13, '#EAB308');
-      px(8, hy - 13, 1.5, 9, '#FEF08A');
-      // Ornate Golden Crown Band
-      px(hx, hy, hw, 5, '#EAB308');
+      px(-12.5, hy - 15, 5.5, 16, INK);
+      px(-11.5, hy - 14, 3.5, 14, '#EAB308');
+      px(-11.5, hy - 14, 1.8, 10, '#FEF08A');
+      px(-11, hy - 13, 1, 5, '#FFFFFF');
+      px(7, hy - 15, 5.5, 16, INK);
+      px(8, hy - 14, 3.5, 14, '#EAB308');
+      px(8, hy - 14, 1.8, 10, '#FEF08A');
+      // Ornate Golden Crown Band with emerald centerpiece
+      px(hx, hy, hw, 5.5, '#EAB308');
       px(hx + 2, hy, hw - 4, 2, '#FEF08A');
+      px(-1.5, hy + 1.5, 3, 3, '#10B981');
       // Raven Hair & Smirking Expression
-      px(hx - 2, hy + 6, 4, 14, hair.base);
-      px(hx + hw - 2, hy + 6, 4, 14, hair.base);
+      px(hx - 2.5, hy + 6, 4.5, 14.5, hair.base);
+      px(hx + hw - 2, hy + 6, 4.5, 14.5, hair.base);
       eyes(eyeColor, 9, 4, 2.5);
       humanNoseMouth(skin);
       break;
@@ -1670,16 +1772,19 @@ function drawMarvelHeadHD96(
 
     case 'thanos_helm': {
       // Massive Purple Mad Titan Head + Etched Golden War Helmet + Ribbed Chin!
-      baseHead(skin);
-      opx(hx - 1, hy - 3, hw + 2, 10, INK);
-      opx(hx, hy - 2, hw, 8, '#EAB308');
-      px(hx + 2, hy - 2, hw - 5, 3, '#FEF08A');
-      px(-2, hy + 4, 4, 6, '#CA8A04'); // Nose guard
-      px(hx, hy + 6, 3, 7, '#CA8A04');
-      px(hx + hw - 3, hy + 6, 3, 7, '#CA8A04');
-      eyes(eyeColor, 9, 4.5, 2.5);
+      baseHead(skin, '#C084FC');
+      opx(hx - 1.5, hy - 3.5, hw + 3, 10.5, INK);
+      opx(hx, hy - 2.5, hw, 8.5, '#EAB308');
+      px(hx + 2, hy - 2.5, hw - 5, 3, '#FEF08A');
+      px(hx + 3, hy - 2.5, 5, 1.5, '#FFFFFF');
+      px(-2.5, hy - 5, 5, 4, '#FACC15'); // Golden helmet crest
+      px(-2, hy + 4, 4, 6.5, '#CA8A04'); // Nose guard
+      px(-1, hy + 4, 1.5, 5, '#FEF08A');
+      px(hx, hy + 6, 3.5, 7.5, '#CA8A04');
+      px(hx + hw - 3.5, hy + 6, 3.5, 7.5, '#CA8A04');
+      eyes(eyeColor, 9, 4.8, 2.6);
       // Iconic Thanos Vertical Ribbed Titan Chin!
-      px(-7, hy + 15, 14, 6, skin.dark);
+      px(-7.5, hy + 15, 15, 6, skin.dark);
       for (let gx = -5; gx <= 5; gx += 2) {
         px(gx, hy + 16, 1, 5, INK);
       }
@@ -1688,51 +1793,61 @@ function drawMarvelHeadHD96(
 
     case 'venom_head':
     case 'carnage_head': {
-      baseHead(pri);
-      // Monstrous Swept-Up Jagged White Symbiote Eyes!
-      px(-9, hy + 4, 7, 6, '#FFFFFF');
-      px(-11, hy + 2, 4, 4, '#FFFFFF');
-      px(2, hy + 4, 7, 6, '#FFFFFF');
-      px(7, hy + 2, 4, 4, '#FFFFFF');
+      baseHead(pri, style === 'venom_head' ? '#38BDF8' : '#FCA5A5');
+      // Glossy wet symbiote forehead specular highlight
+      px(-6, hy + 1, 5, 2, style === 'venom_head' ? '#38BDF8' : '#F87171');
+      // Monstrous Swept-Up Jagged White Symbiote Eyes with dark outer rim!
+      px(-9.5, hy + 3.5, 7.5, 6.5, '#FFFFFF');
+      px(-11.5, hy + 1.5, 4.5, 4.5, '#FFFFFF');
+      px(-8, hy + 8.5, 5, 1.2, '#CBD5E1');
+      px(2, hy + 3.5, 7.5, 6.5, '#FFFFFF');
+      px(7, hy + 1.5, 4.5, 4.5, '#FFFFFF');
+      px(3, hy + 8.5, 5, 1.2, '#CBD5E1');
       // Massive Gaping Maw with Razor Fangs & Animated Flicking Tongue!
-      rpx(-8, hy + 11, 16, 8, INK);
-      for (let tx = -7; tx <= 6; tx += 2.5) {
-        px(tx, hy + 11, 1.5, 3, '#FFFFFF');
-        px(tx + 1, hy + 16.5, 1.5, 2.5, '#FFFFFF');
+      rpx(-8.5, hy + 11, 17, 8, INK);
+      for (let tx = -7; tx <= 6; tx += 2.4) {
+        px(tx, hy + 11, 1.5, 3.2, '#FFFFFF');
+        px(tx + 1, hy + 16.3, 1.5, 2.7, '#FFFFFF');
       }
       if (style === 'venom_head') {
         const flick = Math.round(Math.sin(t * 9) * 1.5);
-        px(-2, hy + 14, 4, 8, '#EC4899');
-        px(-1 + flick, hy + 19, 3, 5, '#F472B6');
+        px(-2.2, hy + 14, 4.4, 8, '#EC4899');
+        px(-1 + flick, hy + 19, 3, 5.5, '#F472B6');
+        px(-0.5 + flick, hy + 20, 1, 3, '#FBCFE8'); // Wet saliva gleam
       }
       break;
     }
 
     case 'hulk_head': {
       baseHead(skin);
-      // Wild Shaggy Black-Emerald Hair
-      px(hx - 2, hy - 3, hw + 4, 7, INK);
-      px(hx - 1, hy - 2, hw + 2, 5, hair.base);
+      // Wild Shaggy Black-Emerald Hair with crisp highlight tufts
+      px(hx - 2, hy - 3.5, hw + 4, 7.5, INK);
+      px(hx - 1, hy - 2.5, hw + 2, 5.5, hair.base);
+      px(hx + 2, hy - 2, 6, 2, hair.light);
       px(-8, hy + 3, 4, 3, hair.base);
       px(-2, hy + 3, 4, 2, hair.base);
       px(4, hy + 3, 4, 3, hair.base);
       // Heavy Jutting Gamma Brow Ridge + Roaring Teeth!
-      px(-9, hy + 6, 18, 3, skin.dark);
+      px(-9.5, hy + 5.8, 19, 3.2, skin.dark);
+      px(-8, hy + 5.8, 16, 1.2, skin.light);
       eyes(eyeColor, 9, 4.5, 2.5);
-      px(-7, hy + 14, 14, 5, INK);
-      px(-6, hy + 15, 12, 3, '#FFFFFF');
-      px(-6, hy + 16.5, 12, 1, '#CBD5E1');
+      px(-7.5, hy + 14, 15, 5, INK);
+      px(-6.5, hy + 15, 13, 3, '#FFFFFF');
+      px(-6.5, hy + 16.5, 13, 1, '#CBD5E1');
       break;
     }
 
     case 'deadpool_mask': {
-      baseHead(pri);
+      baseHead(pri, '#7DD3FC');
+      // Subtle stitched mask center seam
+      px(-0.5, hy + 1, 1, hh - 4, 'rgba(6,9,18,0.28)');
       // Classic Black Contoured Teardrop Eye Patches + Expressive Asymmetrical White Lenses!
-      opx(-9, hy + 5, 7, 9, INK);
-      opx(2, hy + 5, 7, 9, INK);
-      px(-8, hy + 8, 5, 3, '#FFFFFF'); // Wide eye
-      px(3, hy + 9, 5, 2, '#FFFFFF'); // Squinting sassy eye!
-      px(0, hy - 2, 4, 3, pri.dark); // Little mask seam peak
+      opx(-9.5, hy + 5, 7.5, 9, INK);
+      opx(2, hy + 5, 7.5, 9, INK);
+      px(-8.2, hy + 7.8, 5.2, 3.2, '#FFFFFF'); // Wide eye
+      px(-7.5, hy + 8.2, 2, 1.2, '#E0F2FE');
+      px(3, hy + 8.8, 5.2, 2.2, '#FFFFFF'); // Squinting sassy eye!
+      px(0, hy - 2.5, 4.5, 3, pri.dark); // Iconic back hood peak
       break;
     }
 
@@ -2058,12 +2173,13 @@ function drawMarvelHeadHD96(
     }
 
     case 'colossus_steel': {
-      baseHead(skin);
+      baseHead(skin, '#E0F2FE');
       // Iconic Flat-Top Raven Hair + Gleaming Horizontal Ribbed Organic Steel!
-      px(hx, hy - 4, hw, 6, '#0F172A');
-      px(hx + 2, hy - 3, hw - 6, 2, '#334155');
-      for (const ry of [5, 11, 16]) {
-        px(hx + 2, hy + ry, hw - 4, 1.5, ry === 5 ? '#FFFFFF' : '#64748B');
+      px(hx, hy - 4.5, hw, 6.5, '#0F172A');
+      px(hx + 2, hy - 3.5, hw - 6, 2, '#475569');
+      px(hx + 3, hy + 1, 5, 3, '#FFFFFF'); // Chrome forehead reflection
+      for (const ry of [5, 10.5, 15.5]) {
+        px(hx + 2, hy + ry, hw - 4, 1.4, ry === 5 ? '#FFFFFF' : '#64748B');
       }
       eyes('#FFFFFF', 8, 4.5, 2.5);
       break;
@@ -2072,12 +2188,16 @@ function drawMarvelHeadHD96(
     case 'thing_rock': {
       baseHead(skin);
       // Craggy Orange Boulder Brow Ridge + Faceted Rock Fissures + Bright Blue Eyes!
-      px(hx - 2, hy + 5, hw + 4, 4, skin.dark);
+      px(hx - 2.5, hy + 4.8, hw + 5, 4.2, skin.dark);
       px(-9, hy + 1, 8, 4, skin.light);
+      px(-8, hy + 1, 4, 1.5, skin.spec);
       px(1, hy + 1, 8, 4, skin.light);
       px(-1, hy + 1, 2, 16, skin.outline);
+      px(-7, hy + 11, 5, 1, skin.outline);
+      px(2, hy + 12, 6, 1, skin.outline);
       eyes('#38BDF8', 9, 4.5, 2.8);
-      px(-6, hy + 15, 12, 3, INK);
+      px(-6.5, hy + 15, 13, 3.2, INK);
+      px(-5.5, hy + 15.5, 11, 1.5, '#FEF3C7');
       break;
     }
 
@@ -2085,84 +2205,100 @@ function drawMarvelHeadHD96(
       baseHead(skin);
       // Flowing Golden Blonde Bob + Translucent Cyan Force-Field Halo!
       px(hx - 3, hy - 3, hw + 6, 9, hair.base);
-      px(hx - 4, hy + 4, 5, 16, hair.base);
-      px(hx + hw - 1, hy + 4, 5, 16, hair.base);
-      px(hx - 1, hy - 2, hw - 2, 3, hair.spec);
+      px(hx - 4.5, hy + 4, 5.5, 16.5, hair.base);
+      px(hx - 3.5, hy + 5, 2, 13, hair.light);
+      px(hx + hw - 1, hy + 4, 5.5, 16.5, hair.base);
+      px(hx - 1, hy - 2.5, hw - 2, 3, hair.spec);
       eyes('#38BDF8', 9, 4, 2.5);
       humanNoseMouth(skin);
-      px(hx - 5, hy + 6, 1.5, 10, '#7DD3FC');
-      px(hx + hw + 3.5, hy + 6, 1.5, 10, '#7DD3FC');
+      px(hx - 5.5, hy + 5, 1.5, 12, '#7DD3FC');
+      px(hx - 6.5, hy + 7, 1, 8, '#FFFFFF');
+      px(hx + hw + 4, hy + 5, 1.5, 12, '#7DD3FC');
+      px(hx + hw + 5.5, hy + 7, 1, 8, '#FFFFFF');
       break;
     }
 
     case 'juggernaut_dome': {
-      // Massive Riveted Crimson-Bronze Cyttorak Dome Helmet!
-      opx(hx - 5, hy - 5, hw + 10, hh + 7, INK);
-      opx(hx - 4, hy - 4, hw + 8, hh + 5, pri.base);
-      px(hx - 2, hy - 4, hw, 4, pri.light);
-      px(hx - 1, hy - 3, 7, 4, pri.spec);
+      // Massive Riveted Crimson-Bronze Cyttorak Dome Helmet with glossy specular band!
+      opx(hx - 5, hy - 5.5, hw + 10, hh + 7.5, INK);
+      opx(hx - 4, hy - 4.5, hw + 8, hh + 5.5, pri.base);
+      px(hx - 2, hy - 4.5, hw, 4, pri.light);
+      px(hx - 1, hy - 3.5, 8, 4.5, pri.spec);
+      px(hx, hy - 3, 4, 2, '#FFFFFF');
+      px(hx + hw + 3, hy + 1, 1, 14, '#7DD3FC'); // Rim reflection
       // Deep Recessed Face Window + Glowing Fierce Eyes
-      rpx(-8, hy + 7, 16, 8, INK);
-      px(-6, hy + 9, 12, 5, skin.dark);
-      eyes('#FEF08A', 9, 4, 2.5);
-      // Heavy Steel Dome Bolts
-      px(-9, hy + 16, 3, 3, acc.base);
-      px(6, hy + 16, 3, 3, acc.base);
+      rpx(-8.5, hy + 6.8, 17, 8.5, INK);
+      px(-6.5, hy + 8.8, 13, 5.2, skin.dark);
+      eyes('#FEF08A', 9, 4.2, 2.5);
+      // Heavy Steel Dome Bolts with glint
+      px(-9.5, hy + 16, 3.2, 3.2, acc.base);
+      px(-9, hy + 16, 1.2, 1.2, '#FFFFFF');
+      px(6.3, hy + 16, 3.2, 3.2, acc.base);
+      px(6.8, hy + 16, 1.2, 1.2, '#FFFFFF');
       break;
     }
 
     case 'heimdall_helm': {
       baseHead(skin);
       // Ornate Curved Golden Horned Helmet + Glowing All-Seeing Bifrost Amber Eyes!
-      opx(hx - 2, hy - 3, hw + 4, 10, '#D97706');
-      px(hx, hy - 3, hw, 3, '#FEF08A');
-      px(hx - 8, hy - 11, 6, 12, '#FACC15');
-      px(hx + hw + 2, hy - 11, 6, 12, '#FACC15');
+      opx(hx - 2.5, hy - 3.5, hw + 5, 10.5, '#D97706');
+      px(hx, hy - 3.5, hw, 3, '#FEF08A');
+      px(hx + 2, hy - 3, 5, 1.5, '#FFFFFF');
+      px(hx - 8.5, hy - 11.5, 6.5, 12.5, '#FACC15');
+      px(hx - 7.5, hy - 10.5, 2, 9, '#FEF08A');
+      px(hx + hw + 2, hy - 11.5, 6.5, 12.5, '#FACC15');
+      px(hx + hw + 3, hy - 10.5, 2, 9, '#FEF08A');
       px(-1.5, hy + 3, 3, 8, '#CA8A04');
-      eyes('#FB923C', 9, 4.5, 2.5);
-      px(-5, hy + 15, 10, 5, hair.base);
+      px(-1, hy + 3, 1, 7, '#FEF08A');
+      eyes('#FB923C', 9, 4.8, 2.6);
+      px(-5.5, hy + 15, 11, 5.5, hair.base);
       break;
     }
 
     case 'abomination_head': {
       baseHead(skin);
       // Reptilian Fin Ears + Bony Spine Brow Ridge
-      px(hx - 5, hy + 4, 5, 9, skin.dark);
-      px(hx + hw, hy + 4, 5, 9, skin.dark);
-      px(-8, hy + 2, 16, 3, skin.dark);
-      px(-4, hy - 2, 8, 3, acc.base);
+      px(hx - 5.5, hy + 4, 5.5, 9, skin.dark);
+      px(hx - 4.5, hy + 5, 2, 6, skin.light);
+      px(hx + hw, hy + 4, 5.5, 9, skin.dark);
+      px(-8.5, hy + 2, 17, 3, skin.dark);
+      px(-4, hy - 2.5, 8, 3.5, acc.base);
       eyes('#FEF08A', 8, 4.5, 2.5);
-      px(-6, hy + 15, 12, 4, INK);
-      px(-5, hy + 15.5, 10, 2.5, '#FEF9C3');
+      px(-6.5, hy + 15, 13, 4, INK);
+      px(-5.5, hy + 15.5, 11, 2.5, '#FEF9C3');
       break;
     }
 
     case 'odin_helm': {
       baseHead(skin);
       // Majestic Golden Allfather Winged Crown + Black Eyepatch + Flowing White Beard!
-      opx(hx - 2, hy - 4, hw + 4, 10, '#EAB308');
-      px(hx - 7, hy - 10, 6, 8, '#FEF08A');
-      px(hx + hw + 1, hy - 10, 6, 8, '#FEF08A');
+      opx(hx - 2.5, hy - 4.5, hw + 5, 10.5, '#EAB308');
+      px(hx, hy - 4, hw - 4, 2.5, '#FEF08A');
+      px(hx - 7.5, hy - 10.5, 6.5, 8.5, '#FEF08A');
+      px(hx + hw + 1, hy - 10.5, 6.5, 8.5, '#FEF08A');
       // One glowing blue eye + iconic golden-strapped black eyepatch
-      px(-7, hy + 8, 4.5, 3, '#38BDF8');
-      px(-6, hy + 8.5, 2, 1.5, '#FFFFFF');
-      px(2, hy + 8, 6, 4.5, INK);
-      px(3, hy + 8, 3, 1.5, '#FACC15');
-      // Majestic Flowing White Beard
-      opx(-8, hy + 14, 16, 9, '#F8FAFC');
-      px(-6, hy + 18, 12, 5, '#CBD5E1');
+      px(-7.5, hy + 7.8, 5, 3.2, '#38BDF8');
+      px(-6, hy + 8.5, 2.2, 1.5, '#FFFFFF');
+      px(2, hy + 7.8, 6.5, 4.8, INK);
+      px(3, hy + 8, 3.5, 1.5, '#FACC15');
+      // Majestic Flowing White Beard with sculpted shading
+      opx(-8.5, hy + 14, 17, 9.5, '#F8FAFC');
+      px(-7, hy + 14, 14, 2.5, '#FFFFFF');
+      px(-6, hy + 18.5, 12, 5, '#CBD5E1');
       break;
     }
 
     case 'watcher_head': {
       // Huge Luminous Cosmic Cranium + Pure Glowing Starlight Eyes!
-      opx(hx - 3, hy - 6, hw + 6, hh + 7, INK);
-      opx(hx - 2, hy - 5, hw + 4, hh + 5, skin.base);
-      px(hx, hy - 5, hw - 4, 4, skin.spec);
-      px(-8, hy + 8, 6, 4, '#FFFFFF');
-      px(2, hy + 8, 6, 4, '#FFFFFF');
-      px(-6, hy + 9, 3, 2, '#38BDF8');
-      px(3, hy + 9, 3, 2, '#38BDF8');
+      const starPulse = Math.sin(t * 6) > 0 ? '#E0F2FE' : '#7DD3FC';
+      opx(hx - 3.5, hy - 6.5, hw + 7, hh + 7.5, INK);
+      opx(hx - 2.5, hy - 5.5, hw + 5, hh + 5.5, skin.base);
+      px(hx, hy - 5.5, hw - 4, 4.5, skin.spec);
+      px(hx + 2, hy - 5, 6, 2, '#FFFFFF');
+      px(-8.5, hy + 7.5, 6.5, 4.5, '#FFFFFF');
+      px(2, hy + 7.5, 6.5, 4.5, '#FFFFFF');
+      px(-6.5, hy + 8.8, 3.5, 2.2, starPulse);
+      px(3, hy + 8.8, 3.5, 2.2, starPulse);
       break;
     }
 

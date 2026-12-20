@@ -10,6 +10,10 @@ import {
   Swords,
   Globe,
   AlertTriangle,
+  Settings,
+  Dumbbell,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import {
   ANIMALS,
@@ -34,12 +38,18 @@ import {
 import type {
   AnimalPlayer,
   AppScreen,
+  ControlsLayout,
   DailyShopOffer,
   LineupSlot,
   MatchSummaryData,
   PackOpenResult,
   Rarity,
 } from './types/game';
+import {
+  getDefaultControlsLayout,
+  loadControlsLayout,
+  saveControlsLayout,
+} from './game/controlsLayout';
 import { RetroArenaBackdrop } from './components/RetroArenaBackdrop';
 import { PixelAnimalCanvas } from './components/PixelAnimalCanvas';
 import { PlayersScreen } from './components/PlayersScreen';
@@ -191,6 +201,10 @@ export default function App() {
   >(initial.purchasedDailyOffers);
   const [muted, setMuted] = useState(false);
   const [lineupAlert, setLineupAlert] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [controlsLayout, setControlsLayout] = useState<ControlsLayout>(() =>
+    loadControlsLayout(typeof window !== 'undefined' && window.innerHeight <= 460),
+  );
 
   // Active match teams & post-match summary
   const [activeAiTeam, setActiveAiTeam] = useState<AnimalPlayer[]>([]);
@@ -390,6 +404,19 @@ export default function App() {
     setScreen('POST_MATCH');
   }, []);
 
+  const handleSaveControlsLayout = useCallback((nextLayout: ControlsLayout) => {
+    setControlsLayout(nextLayout);
+    saveControlsLayout(nextLayout);
+  }, []);
+
+  const handleLaunchTraining = () => {
+    soundEngine.playClick();
+    tryLockLandscape();
+    setSettingsOpen(false);
+    setMatchKey((k) => k + 1);
+    setScreen('TRAINING');
+  };
+
   const showMenuChrome =
     screen === 'MENU' ||
     screen === 'SHOP' ||
@@ -508,20 +535,35 @@ export default function App() {
               {coins.toLocaleString('es-ES')}
             </span>
           </div>
-          <button
-            onClick={toggleMute}
-            title={muted ? 'Activar sonido' : 'Silenciar sonido'}
-            aria-label={muted ? 'Activar sonido' : 'Silenciar sonido'}
-            className={`flex items-center justify-center bg-[#12152A]/95 hover:bg-[#1E2447] text-amber-200 hover:text-white border border-amber-400/35 rounded-sm shadow-lg cursor-pointer ${
-              compact ? 'w-7 h-7' : 'w-9 h-9'
-            }`}
-          >
-            {muted ? (
-              <VolumeX className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-            ) : (
-              <Volume2 className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-            )}
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => {
+                soundEngine.playClick();
+                setSettingsOpen(true);
+              }}
+              title="Ajustes del juego y Entrenamiento"
+              aria-label="Ajustes del juego"
+              className={`flex items-center justify-center bg-[#12152A]/95 hover:bg-[#1E2447] text-sky-300 hover:text-white border border-sky-400/45 rounded-sm shadow-lg cursor-pointer ${
+                compact ? 'w-7 h-7' : 'w-9 h-9'
+              }`}
+            >
+              <Settings className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+            </button>
+            <button
+              onClick={toggleMute}
+              title={muted ? 'Activar sonido' : 'Silenciar sonido'}
+              aria-label={muted ? 'Activar sonido' : 'Silenciar sonido'}
+              className={`flex items-center justify-center bg-[#12152A]/95 hover:bg-[#1E2447] text-amber-200 hover:text-white border border-amber-400/35 rounded-sm shadow-lg cursor-pointer ${
+                compact ? 'w-7 h-7' : 'w-9 h-9'
+              }`}
+            >
+              {muted ? (
+                <VolumeX className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+              ) : (
+                <Volume2 className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+              )}
+            </button>
+          </div>
         </div>
       )}
 
@@ -824,11 +866,30 @@ export default function App() {
         {screen === 'MATCH' && (
           <HockeyMatchScreen
             key={matchKey}
+            mode="match"
             playerTeam={playerTeam}
             playerLineup={lineup}
             aiTeam={activeAiTeam}
             difficulty={difficulty}
             forcePaused={isPortrait}
+            controlsLayout={controlsLayout}
+            onSaveControlsLayout={handleSaveControlsLayout}
+            onFinishMatch={handleFinishMatch}
+            onExitToMenu={() => setScreen('MENU')}
+          />
+        )}
+
+        {screen === 'TRAINING' && (
+          <HockeyMatchScreen
+            key={`training-${matchKey}`}
+            mode="training"
+            playerTeam={playerTeam}
+            playerLineup={lineup}
+            aiTeam={activeAiTeam.length > 0 ? activeAiTeam : playerTeam}
+            difficulty={difficulty}
+            forcePaused={isPortrait}
+            controlsLayout={controlsLayout}
+            onSaveControlsLayout={handleSaveControlsLayout}
             onFinishMatch={handleFinishMatch}
             onExitToMenu={() => setScreen('MENU')}
           />
@@ -842,6 +903,101 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* ==================== SETTINGS MODAL (AJUSTES + ENTRENAMIENTO) ==================== */}
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-950/82 backdrop-blur-xs"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md bg-gradient-to-br from-[#141933] via-[#10142A] to-[#0C182C] border-2 border-sky-400/75 rounded-sm shadow-2xl ${
+              compact ? 'p-3.5 space-y-2.5' : 'p-5 space-y-4'
+            }`}
+          >
+            <div className="flex items-center justify-between border-b border-sky-400/25 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Settings className="w-5 h-5 text-sky-400" />
+                <h2 className={`font-pixel text-white ${compact ? 'text-xs' : 'text-base'}`}>
+                  AJUSTES DEL JUEGO
+                </h2>
+              </div>
+              <button
+                onClick={() => {
+                  soundEngine.playClick();
+                  setSettingsOpen(false);
+                }}
+                aria-label="Cerrar ajustes"
+                className="p-1.5 bg-[#1B2242] hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-500/40 rounded-sm cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Audio Setting */}
+            <div className="flex items-center justify-between bg-[#0B1022] border border-sky-400/20 rounded-sm px-3 py-2.5">
+              <div>
+                <div className="font-pixel text-[10px] text-amber-300">SONIDO Y EFECTOS</div>
+                <div className="text-[11px] text-slate-300/80 mt-0.5">
+                  {muted ? 'Audio silenciado' : 'Efectos retro y bocina activos'}
+                </div>
+              </div>
+              <button
+                onClick={toggleMute}
+                className={`flex items-center gap-1.5 px-3 py-1.5 font-pixel text-[9px] rounded-sm border-2 cursor-pointer ${
+                  muted
+                    ? 'bg-rose-950 text-rose-200 border-rose-400/60'
+                    : 'bg-emerald-500 text-slate-950 border-white'
+                }`}
+              >
+                {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{muted ? 'OFF' : 'ON'}</span>
+              </button>
+            </div>
+
+            {/* Training & Custom Controls CTA */}
+            <div className="bg-gradient-to-br from-sky-950/80 to-indigo-950/75 border-2 border-amber-400/65 rounded-sm p-3 space-y-2">
+              <div className="font-pixel text-[11px] text-amber-300">
+                PISTA DE ENTRENAMIENTO Y CONTROLES
+              </div>
+              <p className="text-[11px] text-slate-200/85 leading-relaxed">
+                Salta tú solo al hielo con un Vengador, pulsa <strong className="text-white">EDITAR CONTROLES</strong> para mover y cambiar el tamaño de cada botón y pruébalos al instante.
+              </p>
+              <button
+                onClick={handleLaunchTraining}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 font-pixel text-xs bg-gradient-to-r from-amber-400 via-yellow-400 to-emerald-400 hover:brightness-110 active:translate-y-0.5 text-slate-950 border-2 border-white shadow-lg cursor-pointer"
+              >
+                <Dumbbell className="w-4 h-4" />
+                <span>ENTRENAMIENTO</span>
+              </button>
+            </div>
+
+            {/* Reset Controls Layout */}
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                onClick={() => {
+                  soundEngine.playClick();
+                  handleSaveControlsLayout(getDefaultControlsLayout(compact));
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 font-pixel text-[9px] bg-[#161E3B] hover:bg-[#222D54] text-sky-200 border border-sky-400/35 rounded-sm cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>RESTABLECER CONTROLES</span>
+              </button>
+              <button
+                onClick={() => {
+                  soundEngine.playClick();
+                  setSettingsOpen(false);
+                }}
+                className="px-4 py-2 font-pixel text-[10px] bg-sky-500 hover:bg-sky-400 text-slate-950 border-2 border-sky-200 rounded-sm cursor-pointer"
+              >
+                LISTO
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -10,25 +10,38 @@ import {
   ArrowUpCircle,
   RefreshCw,
   Gamepad2,
+  SlidersHorizontal,
+  Check,
+  Minus,
+  Plus,
 } from 'lucide-react';
 import { RARITY_META } from '../data/animals';
 import type {
   AnimalPlayer,
+  ControlButtonId,
+  ControlsLayout,
   LineupSlot,
   MatchSummaryData,
   Rarity,
   RefereeVerdict,
 } from '../types/game';
+import {
+  CONTROL_BUTTON_LABELS,
+  getDefaultControlsLayout,
+} from '../game/controlsLayout';
 import { drawAnimalHockeySprite, type SpriteAction } from '../game/pixelSpriteEngine';
 import { soundEngine } from '../game/soundEngine';
 import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 
 interface HockeyMatchScreenProps {
+  mode?: 'match' | 'training';
   playerTeam: AnimalPlayer[];
   playerLineup: LineupSlot[];
   aiTeam: AnimalPlayer[];
   difficulty: Rarity;
   forcePaused?: boolean;
+  controlsLayout: ControlsLayout;
+  onSaveControlsLayout: (layout: ControlsLayout) => void;
   onFinishMatch: (summary: MatchSummaryData) => void;
   onExitToMenu: () => void;
 }
@@ -92,6 +105,7 @@ interface SkaterEntity {
   penalizedUntil: number;
   pickupLockUntil: number;
   receivedCrossUntil: number;
+  lastMissedShotAt: number;
   warnings: number;
 }
 
@@ -177,14 +191,18 @@ function formatClock(sec: number): string {
 }
 
 export function HockeyMatchScreen({
+  mode = 'match',
   playerTeam,
   playerLineup,
   aiTeam,
   difficulty,
   forcePaused = false,
+  controlsLayout,
+  onSaveControlsLayout,
   onFinishMatch,
   onExitToMenu,
 }: HockeyMatchScreenProps) {
+  const isTraining = mode === 'training';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const compact = useIsCompactMobile();
 
@@ -201,6 +219,25 @@ export function HockeyMatchScreen({
   // React UI overlays synced from game loop
   const [paused, setPaused] = useState(false);
   const [halftimeOpen, setHalftimeOpen] = useState(false);
+  // Live Control Layout Editor state (available inside Training Mode)
+  const [editingControls, setEditingControls] = useState(false);
+  const [draftLayout, setDraftLayout] = useState<ControlsLayout>(controlsLayout);
+  const [selectedControl, setSelectedControl] = useState<ControlButtonId | 'joysticks'>('sprint');
+  const [savedToast, setSavedToast] = useState<string | null>(null);
+  const dragControlRef = useRef<{
+    id: ControlButtonId;
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!editingControls) {
+      setDraftLayout(controlsLayout);
+    }
+  }, [controlsLayout, editingControls]);
+
+  const activeLayout = editingControls ? draftLayout : controlsLayout;
   const [hudState, setHudState] = useState({
     clockSec: MATCH_TOTAL_SEC,
     half: 1 as 1 | 2,
@@ -292,13 +329,13 @@ export function HockeyMatchScreen({
     halftimeOpen: boolean;
   } | null>(null);
 
-  // Sync React pause/halftime/portrait-lock into simRef
+  // Sync React pause/halftime/portrait-lock/control-editor into simRef
   useEffect(() => {
     if (simRef.current) {
-      simRef.current.paused = paused || forcePaused;
+      simRef.current.paused = paused || forcePaused || editingControls;
       simRef.current.halftimeOpen = halftimeOpen;
     }
-  }, [paused, forcePaused, halftimeOpen]);
+  }, [paused, forcePaused, halftimeOpen, editingControls]);
 
   // Build home positions for a side ('left' or 'right') using player's tactical Lineup coordinates!
   const computeHomePositions = useCallback(
@@ -338,20 +375,38 @@ export function HockeyMatchScreen({
       const sim = simRef.current;
       if (!sim) return;
       const aiSide = side === 'left' ? 'right' : 'left';
-      for (const s of sim.skaters) {
-        const teamSide = s.team === 'player' ? side : aiSide;
-        const pos = computeHomePositions(teamSide, s.team === 'player', s.slotIdx);
-        s.homeX = pos.x;
-        s.homeY = pos.y;
-        s.x = pos.x;
-        s.y = pos.y;
-        s.vx = 0;
-        s.vy = 0;
-        s.facing = teamSide === 'left' ? 1 : -1;
-        s.stunUntil = 0;
-        s.tackleUntil = 0;
-        s.receivedCrossUntil = 0;
-        if (clearPenalties) s.penalizedUntil = 0;
+      if (isTraining) {
+        const solo = sim.skaters[0];
+        if (solo) {
+          solo.x = WORLD_W / 2 - 90;
+          solo.y = WORLD_H / 2;
+          solo.homeX = WORLD_W / 2 - 90;
+          solo.homeY = WORLD_H / 2;
+          solo.vx = 0;
+          solo.vy = 0;
+          solo.facing = 1;
+          solo.stunUntil = 0;
+          solo.tackleUntil = 0;
+          solo.receivedCrossUntil = 0;
+          solo.abilityCharge = 100;
+        }
+      } else {
+        for (const s of sim.skaters) {
+          const teamSide = s.team === 'player' ? side : aiSide;
+          const pos = computeHomePositions(teamSide, s.team === 'player', s.slotIdx);
+          s.homeX = pos.x;
+          s.homeY = pos.y;
+          s.x = pos.x;
+          s.y = pos.y;
+          s.vx = 0;
+          s.vy = 0;
+          s.facing = teamSide === 'left' ? 1 : -1;
+          s.stunUntil = 0;
+          s.tackleUntil = 0;
+          s.receivedCrossUntil = 0;
+          s.lastMissedShotAt = 0;
+          if (clearPenalties) s.penalizedUntil = 0;
+        }
       }
       sim.puck.x = WORLD_W / 2;
       sim.puck.y = WORLD_H / 2;
@@ -368,7 +423,7 @@ export function HockeyMatchScreen({
       sim.puck.passFromTeam = null;
       sim.puck.trail = [];
     },
-    [computeHomePositions],
+    [computeHomePositions, isTraining],
   );
 
   // Initialize simulation once
@@ -376,81 +431,125 @@ export function HockeyMatchScreen({
     const startSide: 'left' | 'right' = 'left';
     const skaters: SkaterEntity[] = [];
 
-    playerTeam.forEach((p, idx) => {
-      const pos = computeHomePositions(startSide, true, idx);
-      skaters.push({
-        id: `p-${idx}-${p.id}`,
-        data: p,
-        team: 'player',
-        slotIdx: idx,
-        x: pos.x,
-        y: pos.y,
-        vx: 0,
-        vy: 0,
-        facing: 1,
-        homeX: pos.x,
-        homeY: pos.y,
-        stamina: 100,
-        abilityCharge: 35,
-        abilityUntil: 0,
-        shieldUntil: 0,
-        paralyzeShieldUntil: 0,
-        frozenUntil: 0,
-        shockedUntil: 0,
-        webbedUntil: 0,
-        stunUntil: 0,
-        tackleUntil: 0,
-        tackleCooldownUntil: 0,
-        tackleDirX: 1,
-        tackleDirY: 0,
-        tackleHitDone: false,
-        shootAnimUntil: 0,
-        diveUntil: 0,
-        gkHoldSince: 0,
-        penalizedUntil: 0,
-        pickupLockUntil: 0,
-        receivedCrossUntil: 0,
-        warnings: 0,
+    if (isTraining) {
+      // SOLO TRAINING MODE: Only 1 Avenger on the rink to practice shots & test custom controls!
+      const soloHero = playerTeam.find((p) => !p.isGoalkeeper) ?? playerTeam[0];
+      if (soloHero) {
+        skaters.push({
+          id: `p-solo-${soloHero.id}`,
+          data: soloHero,
+          team: 'player',
+          slotIdx: 1,
+          x: WORLD_W / 2 - 90,
+          y: WORLD_H / 2,
+          vx: 0,
+          vy: 0,
+          facing: 1,
+          homeX: WORLD_W / 2 - 90,
+          homeY: WORLD_H / 2,
+          stamina: 100,
+          abilityCharge: 100,
+          abilityUntil: 0,
+          shieldUntil: 0,
+          paralyzeShieldUntil: 0,
+          frozenUntil: 0,
+          shockedUntil: 0,
+          webbedUntil: 0,
+          stunUntil: 0,
+          tackleUntil: 0,
+          tackleCooldownUntil: 0,
+          tackleDirX: 1,
+          tackleDirY: 0,
+          tackleHitDone: false,
+          shootAnimUntil: 0,
+          diveUntil: 0,
+          gkHoldSince: 0,
+          penalizedUntil: 0,
+          pickupLockUntil: 0,
+          receivedCrossUntil: 0,
+          lastMissedShotAt: 0,
+          warnings: 0,
+        });
+      }
+    } else {
+      playerTeam.forEach((p, idx) => {
+        const pos = computeHomePositions(startSide, true, idx);
+        skaters.push({
+          id: `p-${idx}-${p.id}`,
+          data: p,
+          team: 'player',
+          slotIdx: idx,
+          x: pos.x,
+          y: pos.y,
+          vx: 0,
+          vy: 0,
+          facing: 1,
+          homeX: pos.x,
+          homeY: pos.y,
+          stamina: 100,
+          abilityCharge: 35,
+          abilityUntil: 0,
+          shieldUntil: 0,
+          paralyzeShieldUntil: 0,
+          frozenUntil: 0,
+          shockedUntil: 0,
+          webbedUntil: 0,
+          stunUntil: 0,
+          tackleUntil: 0,
+          tackleCooldownUntil: 0,
+          tackleDirX: 1,
+          tackleDirY: 0,
+          tackleHitDone: false,
+          shootAnimUntil: 0,
+          diveUntil: 0,
+          gkHoldSince: 0,
+          penalizedUntil: 0,
+          pickupLockUntil: 0,
+          receivedCrossUntil: 0,
+          lastMissedShotAt: 0,
+          warnings: 0,
+        });
       });
-    });
 
-    aiTeam.forEach((p, idx) => {
-      const pos = computeHomePositions('right', false, idx);
-      skaters.push({
-        id: `ai-${idx}-${p.id}`,
-        data: p,
-        team: 'ai',
-        slotIdx: idx,
-        x: pos.x,
-        y: pos.y,
-        vx: 0,
-        vy: 0,
-        facing: -1,
-        homeX: pos.x,
-        homeY: pos.y,
-        stamina: 100,
-        abilityCharge: 25,
-        abilityUntil: 0,
-        shieldUntil: 0,
-        paralyzeShieldUntil: 0,
-        frozenUntil: 0,
-        shockedUntil: 0,
-        webbedUntil: 0,
-        stunUntil: 0,
-        tackleUntil: 0,
-        tackleCooldownUntil: 0,
-        tackleDirX: -1,
-        tackleDirY: 0,
-        tackleHitDone: false,
-        shootAnimUntil: 0,
-        diveUntil: 0,
-        gkHoldSince: 0,
-        penalizedUntil: 0,
-        pickupLockUntil: 0,
-        receivedCrossUntil: 0,
-        warnings: 0,
+      aiTeam.forEach((p, idx) => {
+        const pos = computeHomePositions('right', false, idx);
+        skaters.push({
+          id: `ai-${idx}-${p.id}`,
+          data: p,
+          team: 'ai',
+          slotIdx: idx,
+          x: pos.x,
+          y: pos.y,
+          vx: 0,
+          vy: 0,
+          facing: -1,
+          homeX: pos.x,
+          homeY: pos.y,
+          stamina: 100,
+          abilityCharge: 25,
+          abilityUntil: 0,
+          shieldUntil: 0,
+          paralyzeShieldUntil: 0,
+          frozenUntil: 0,
+          shockedUntil: 0,
+          webbedUntil: 0,
+          stunUntil: 0,
+          tackleUntil: 0,
+          tackleCooldownUntil: 0,
+          tackleDirX: -1,
+          tackleDirY: 0,
+          tackleHitDone: false,
+          shootAnimUntil: 0,
+          diveUntil: 0,
+          gkHoldSince: 0,
+          penalizedUntil: 0,
+          pickupLockUntil: 0,
+          receivedCrossUntil: 0,
+          lastMissedShotAt: 0,
+          warnings: 0,
+        });
       });
-    });
+    }
 
     // Pick forward-most OUTFIELD player initially (never start on the goalkeeper!)
     const initialControlled =
@@ -533,7 +632,7 @@ export function HockeyMatchScreen({
       paused: false,
       halftimeOpen: false,
     };
-  }, [playerTeam, aiTeam, computeHomePositions]);
+  }, [playerTeam, aiTeam, computeHomePositions, isTraining]);
 
   useEffect(() => {
     initSimulation();
@@ -1610,47 +1709,55 @@ export function HockeyMatchScreen({
       const inSetPieceFreeze = now < sim.setPieceFreezeUntil;
 
       if (activePlay) {
-        // 1. Match Clock & Automatic Halftime at 1:30
+        // 1. Match Clock & Automatic Halftime at 1:30 (skipped in free solo Training Mode!)
         if (!inGoalFreeze && !inSetPieceFreeze) {
-          sim.clockSec -= dt;
-          if (!sim.halftimeTriggered && sim.clockSec <= HALFTIME_SEC) {
-            sim.clockSec = HALFTIME_SEC;
-            sim.halftimeTriggered = true;
-            sim.halftimeOpen = true;
-            soundEngine.playWhistle();
-            setHalftimeOpen(true);
-          } else if (sim.clockSec <= 0) {
-            sim.clockSec = 0;
-            sim.finished = true;
-            soundEngine.playWhistle();
-            const meta = RARITY_META[difficulty];
-            const won = sim.playerGoals > sim.aiGoals;
-            const draw = sim.playerGoals === sim.aiGoals;
-            const coinsEarned = won
-              ? meta.rewardWin + sim.playerGoals * 15
-              : draw
-                ? Math.round((meta.rewardWin + meta.rewardLoss) / 2)
-                : meta.rewardLoss + sim.playerGoals * 10;
-            const poss =
-              sim.totalPossessionTicks > 0
-                ? Math.round((sim.playerPossessionTicks / sim.totalPossessionTicks) * 100)
-                : 50;
+          if (isTraining) {
+            // Fast ability recharge in training so player can test every button freely!
+            const solo = sim.skaters[0];
+            if (solo && solo.abilityCharge < 100) {
+              solo.abilityCharge = Math.min(100, solo.abilityCharge + dt * 32);
+            }
+          } else {
+            sim.clockSec -= dt;
+            if (!sim.halftimeTriggered && sim.clockSec <= HALFTIME_SEC) {
+              sim.clockSec = HALFTIME_SEC;
+              sim.halftimeTriggered = true;
+              sim.halftimeOpen = true;
+              soundEngine.playWhistle();
+              setHalftimeOpen(true);
+            } else if (sim.clockSec <= 0) {
+              sim.clockSec = 0;
+              sim.finished = true;
+              soundEngine.playWhistle();
+              const meta = RARITY_META[difficulty];
+              const won = sim.playerGoals > sim.aiGoals;
+              const draw = sim.playerGoals === sim.aiGoals;
+              const coinsEarned = won
+                ? meta.rewardWin + sim.playerGoals * 15
+                : draw
+                  ? Math.round((meta.rewardWin + meta.rewardLoss) / 2)
+                  : meta.rewardLoss + sim.playerGoals * 10;
+              const poss =
+                sim.totalPossessionTicks > 0
+                  ? Math.round((sim.playerPossessionTicks / sim.totalPossessionTicks) * 100)
+                  : 50;
 
-            onFinishMatch({
-              playerGoals: sim.playerGoals,
-              aiGoals: sim.aiGoals,
-              difficulty,
-              playerTeam,
-              aiTeam,
-              shotsTaken: sim.shotsTaken,
-              cleanTackles: sim.cleanTackles,
-              foulsCommitted: sim.foulsCommitted,
-              abilitiesUsed: sim.abilitiesUsed,
-              possessionPct: poss,
-              goalScorers: sim.goalScorers,
-              coinsEarned,
-            });
-            return;
+              onFinishMatch({
+                playerGoals: sim.playerGoals,
+                aiGoals: sim.aiGoals,
+                difficulty,
+                playerTeam,
+                aiTeam,
+                shotsTaken: sim.shotsTaken,
+                cleanTackles: sim.cleanTackles,
+                foulsCommitted: sim.foulsCommitted,
+                abilitiesUsed: sim.abilitiesUsed,
+                possessionPct: poss,
+                goalScorers: sim.goalScorers,
+                coinsEarned,
+              });
+              return;
+            }
           }
         } else if (inGoalFreeze && sim.goalBanner && now >= sim.goalFreezeUntil - 40) {
           sim.goalBanner = null;
@@ -1895,6 +2002,10 @@ export function HockeyMatchScreen({
                     const isCutbackShot = sim.puck.shotWasCutback;
                     const shotPower = sim.puck.shotPower || 0.55;
 
+                    const isClosePowerfulShot =
+                      shotOriginDist <= 360 && shotPower >= 0.55;
+                    const isLongRangeShot = shotOriginDist >= 460;
+
                     const interceptX = ownGoalX + inwardDir * 30;
                     const tToLine = Math.max(
                       0.01,
@@ -1913,53 +2024,64 @@ export function HockeyMatchScreen({
                     moveX = interceptX - s.x;
                     moveY = predY - s.y;
                     wantSprint = true;
-                    // On long shots GK reads early & moves cleanly; on cutbacks GK is caught shifting laterally!
-                    const reactionMult = isCutbackShot
-                      ? 0.88 + (gkStats.reflexes / 100) * 0.25
-                      : shotOriginDist > 460
-                        ? 1.38 + (gkStats.reflexes / 100) * 0.42
-                        : 1.08 + (gkStats.reflexes / 100) * 0.34;
+                    // Far shots: GK reads early & tracks fast! Close blasts & cutbacks: limited reaction time!
+                    const reactionMult = isLongRangeShot
+                      ? 1.56 + (gkStats.reflexes / 100) * 0.45
+                      : isCutbackShot || isClosePowerfulShot
+                        ? 0.78 + (gkStats.reflexes / 100) * 0.22
+                        : 1.05 + (gkStats.reflexes / 100) * 0.3;
                     maxSpeed *= reactionMult;
 
-                    // Swept anti-tunneling SAVE reach (wider on long-range shots, tighter on point-blank & cutbacks!)
-                    const baseSaveReach = 42 + gkStats.diving * 0.26;
-                    const longReachBoost = shotOriginDist > 480 ? 14 : 0;
-                    const cutbackReachPenalty = isCutbackShot ? 0.78 : 1;
-                    const saveReach = (baseSaveReach + longReachBoost) * cutbackReachPenalty;
-                    const diveReach =
-                      (baseSaveReach + 22 + longReachBoost) * cutbackReachPenalty;
-                    const maxReachZ = 54 + gkStats.diving * 0.2;
+                    // Swept SAVE reach: huge on long shots, tight core on close powerful blasts & cutbacks!
+                    let saveReach: number;
+                    let diveReach: number;
+                    if (isLongRangeShot) {
+                      saveReach = 62 + gkStats.diving * 0.34;
+                      diveReach = saveReach + 36;
+                    } else if (isClosePowerfulShot) {
+                      saveReach = 22 + gkStats.diving * 0.12;
+                      diveReach = saveReach + 10;
+                    } else {
+                      saveReach = 38 + gkStats.diving * 0.24;
+                      diveReach = saveReach + 18;
+                    }
+                    if (isCutbackShot) {
+                      saveReach *= 0.66;
+                      diveReach *= 0.68;
+                    }
+                    const maxReachZ = isLongRangeShot ? 62 : 48 + gkStats.diving * 0.18;
 
                     if (
                       effectivePuckDist <= diveReach &&
                       sim.puck.z <= maxReachZ &&
-                      now >= s.pickupLockUntil
+                      now >= s.pickupLockUntil &&
+                      (sim.puck.shotAt === 0 || s.lastMissedShotAt !== sim.puck.shotAt)
                     ) {
-                      // Calibrated GK base skill: Lv.1 (20) = 0.52, Lv.5 (55) = 0.66, Lv.10 (100) = 0.84
+                      // Calibrated GK base skill: Lv.1 (20) = 0.44, Lv.5 (55) = 0.58, Lv.10 (100) = 0.76
                       const saveSkill =
-                        0.44 + (gkStats.diving * 0.56 + gkStats.reflexes * 0.44) / 250;
+                        0.36 + (gkStats.diving * 0.56 + gkStats.reflexes * 0.44) / 250;
 
-                      // 1) Long-range shots (>420px): MUCH easier for GK to read & save even at full power!
+                      // 1) Long-range shots (>390px): SUPER hard to score even at 100% power!
                       const longRangeSaveBonus =
-                        shotOriginDist > 420
-                          ? Math.min(0.52, ((shotOriginDist - 420) / 260) * 0.52)
+                        shotOriginDist > 390
+                          ? Math.min(0.76, ((shotOriginDist - 390) / 190) * 0.76)
                           : 0;
 
-                      // 2) Close-range shots (<320px) with HIGH power: much harder for GK to stop!
+                      // 2) Close-range shots (<395px) with strong power: EASY to beat the keeper!
                       const closeFactor = Math.max(
                         0,
-                        Math.min(1, (320 - shotOriginDist) / 200),
+                        Math.min(1, (395 - shotOriginDist) / 245),
                       );
                       const closePowerThreat =
-                        closeFactor * (0.08 + Math.pow(shotPower, 1.35) * 0.48);
+                        closeFactor * (0.28 + Math.pow(shotPower, 1.1) * 0.76);
 
-                      // 3) Wing cutback / cross finish ("centro atrás y remate"): big scoring boost!
-                      const cutbackThreat = isCutbackShot ? 0.35 : 0;
+                      // 3) Wing cutback / cross finish ("centro atrás y remate"): lethal boost!
+                      const cutbackThreat = isCutbackShot ? 0.48 : 0;
 
                       const offCenterPenalty =
-                        (Math.abs(closestPuckY - s.y) / Math.max(1, diveReach)) * 0.34;
+                        (Math.abs(closestPuckY - s.y) / Math.max(1, diveReach)) * 0.36;
                       const shotThreat =
-                        Math.min(1.05, puckSpd / 1080) * 0.36 +
+                        Math.min(1.05, puckSpd / 1050) * 0.34 +
                         (sim.puck.z / 95) * 0.1 +
                         offCenterPenalty +
                         closePowerThreat +
@@ -1982,7 +2104,7 @@ export function HockeyMatchScreen({
                           sim.controlledId = s.id;
                           sim.mouseAiming = false;
                         }
-                      } else if (saveMargin > -0.02) {
+                      } else if (saveMargin > 0.0) {
                         // ATHLETIC DIVING PARRY / DEFLECTION
                         s.diveUntil = now + 380;
                         s.pickupLockUntil = now + 220;
@@ -2002,9 +2124,10 @@ export function HockeyMatchScreen({
                         soundEngine.playBoardHit();
                         spawnParticles(s.x, s.y, '#FBBF24', 20, 225);
                       } else {
-                        // Beats the keeper! GK dives heroically across the crease
-                        s.diveUntil = now + 400;
-                        s.pickupLockUntil = now + 250;
+                        // Beats the keeper cleanly! Lock this shot so it isn't re-checked on the next frame
+                        s.lastMissedShotAt = sim.puck.shotAt;
+                        s.diveUntil = now + 420;
+                        s.pickupLockUntil = now + 360;
                         s.vy = (closestPuckY >= s.y ? 1 : -1) * (190 + gkStats.diving);
                       }
                     }
@@ -2531,11 +2654,33 @@ export function HockeyMatchScreen({
               const outLeftEndline = !inGoalMouthY && puck.x < FIELD_LEFT - 6;
               const outRightEndline = !inGoalMouthY && puck.x > FIELD_RIGHT + 6;
 
-              if (outTopOrBottom) {
+              if (isTraining) {
+                // In solo Training Mode, puck bounces cleanly off boards so practice never stops!
+                if (puck.y < FIELD_TOP) {
+                  puck.y = FIELD_TOP;
+                  puck.vy = Math.abs(puck.vy) * 0.72;
+                  soundEngine.playBoardHit();
+                } else if (puck.y > FIELD_BOTTOM) {
+                  puck.y = FIELD_BOTTOM;
+                  puck.vy = -Math.abs(puck.vy) * 0.72;
+                  soundEngine.playBoardHit();
+                }
+                if (outLeftEndline) {
+                  puck.x = FIELD_LEFT;
+                  puck.vx = Math.abs(puck.vx) * 0.72;
+                  soundEngine.playBoardHit();
+                } else if (outRightEndline) {
+                  puck.x = FIELD_RIGHT;
+                  puck.vx = -Math.abs(puck.vx) * 0.72;
+                  soundEngine.playBoardHit();
+                }
+              }
+
+              if (!isTraining && outTopOrBottom) {
                 const takingTeam: 'player' | 'ai' =
                   puck.lastTouchTeam === 'player' ? 'ai' : 'player';
                 triggerSetPiece('throw_in', takingTeam, puck.x, puck.y);
-              } else if (outLeftEndline) {
+              } else if (!isTraining && outLeftEndline) {
                 const defendingTeam: 'player' | 'ai' =
                   sim.playerSide === 'left' ? 'player' : 'ai';
                 const attackingTeam: 'player' | 'ai' =
@@ -2545,7 +2690,7 @@ export function HockeyMatchScreen({
                 } else {
                   triggerSetPiece('goal_kick', defendingTeam, FIELD_LEFT, WORLD_H / 2);
                 }
-              } else if (outRightEndline) {
+              } else if (!isTraining && outRightEndline) {
                 const defendingTeam: 'player' | 'ai' =
                   sim.playerSide === 'right' ? 'player' : 'ai';
                 const attackingTeam: 'player' | 'ai' =
@@ -3237,6 +3382,7 @@ export function HockeyMatchScreen({
     return () => cancelAnimationFrame(rafId);
   }, [
     difficulty,
+    isTraining,
     playerTeam,
     aiTeam,
     onFinishMatch,
@@ -3250,8 +3396,108 @@ export function HockeyMatchScreen({
   ]);
 
   // ==================== UNIFIED POINTER / DUAL FLOATING JOYSTICK HANDLERS ====================
-  const JOY_MAX_RADIUS = compact ? 44 : 58;
+  const JOY_MAX_RADIUS = Math.round((compact ? 44 : 58) * activeLayout.joystickScale);
   const JOY_CANCEL_DEADZONE = 0.16;
+
+  // Helpers for Live Control Layout Editor (drag position & resize buttons/joysticks!)
+  const updateDraftButton = (
+    id: ControlButtonId,
+    patch: Partial<{ xPct: number; yPct: number; scale: number }>,
+  ) => {
+    setDraftLayout((prev) => ({
+      ...prev,
+      buttons: {
+        ...prev.buttons,
+        [id]: {
+          ...prev.buttons[id],
+          ...patch,
+        },
+      },
+    }));
+  };
+
+  const handleControlDragStart = (
+    id: ControlButtonId,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedControl(id);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    dragControlRef.current = {
+      id,
+      pointerId: e.pointerId,
+      offsetX: e.clientX - centerX,
+      offsetY: e.clientY - centerY,
+    };
+  };
+
+  const handleControlDragMove = (
+    id: ControlButtonId,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    const drag = dragControlRef.current;
+    if (!drag || drag.id !== id || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    const xPct = Math.max(6, Math.min(94, ((e.clientX - drag.offsetX) / vw) * 100));
+    const yPct = Math.max(16, Math.min(93, ((e.clientY - drag.offsetY) / vh) * 100));
+    updateDraftButton(id, { xPct, yPct });
+  };
+
+  const handleControlDragEnd = (
+    id: ControlButtonId,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    const drag = dragControlRef.current;
+    if (drag && drag.id === id && drag.pointerId === e.pointerId) {
+      dragControlRef.current = null;
+    }
+  };
+
+  const selectedScale =
+    selectedControl === 'joysticks'
+      ? draftLayout.joystickScale
+      : draftLayout.buttons[selectedControl].scale;
+
+  const setSelectedScale = (nextScale: number) => {
+    if (selectedControl === 'joysticks') {
+      const clamped = Math.max(0.7, Math.min(1.5, Number(nextScale.toFixed(2))));
+      setDraftLayout((prev) => ({ ...prev, joystickScale: clamped }));
+    } else {
+      const clamped = Math.max(0.65, Math.min(1.65, Number(nextScale.toFixed(2))));
+      updateDraftButton(selectedControl, { scale: clamped });
+    }
+  };
+
+  const handleSaveEditedControls = () => {
+    soundEngine.playClick();
+    onSaveControlsLayout(draftLayout);
+    setEditingControls(false);
+    setSavedToast('¡Controles guardados! Pruébalos ahora en el hielo');
+    window.setTimeout(() => setSavedToast(null), 2600);
+  };
+
+  const handleRecallPuckTraining = () => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const solo = sim.skaters[0];
+    if (!solo) return;
+    soundEngine.playPass();
+    sim.puck.ownerId = solo.id;
+    sim.puck.x = solo.x + solo.facing * 24;
+    sim.puck.y = solo.y + 12;
+    sim.puck.vx = 0;
+    sim.puck.vy = 0;
+    sim.puck.z = 0;
+    sim.puck.vz = 0;
+    solo.abilityCharge = 100;
+    spawnParticles(solo.x, solo.y, '#38BDF8', 12, 130);
+  };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const sim = simRef.current;
@@ -3421,105 +3667,300 @@ export function HockeyMatchScreen({
         className="pixel-art block w-full h-full touch-none"
       />
 
-      {/* ==================== TOP SCOREBOARD HUD ==================== */}
-      <div
-        className={`pointer-events-none fixed top-0 inset-x-0 z-20 flex items-start justify-between ${
-          compact ? 'px-2 pt-1.5' : 'px-3 pt-2.5 sm:px-5 sm:pt-3'
-        }`}
-      >
-        {/* Left Control Hint / Mode Toggle */}
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            onClick={() => setIsTouchMode((v) => !v)}
-            title="Cambiar vista controles Táctil / PC"
-            className={`flex items-center gap-1 bg-[#101326]/92 border border-amber-400/45 font-mono text-amber-200 hover:text-white rounded-sm cursor-pointer ${
-              compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
-            }`}
-          >
-            <Gamepad2 className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden sm:inline">{isTouchMode ? 'MÓVIL' : 'PC'}</span>
-          </button>
-        </div>
+      {/* ==================== TOP SCOREBOARD / TRAINING HUD ==================== */}
+      {!editingControls && (
+        <div
+          className={`pointer-events-none fixed top-0 inset-x-0 z-20 flex items-start justify-between ${
+            compact ? 'px-2 pt-1.5' : 'px-3 pt-2.5 sm:px-5 sm:pt-3'
+          }`}
+        >
+          {/* Left Control Hint / Mode Toggle */}
+          <div className="pointer-events-auto flex items-center gap-1.5">
+            <button
+              onClick={() => setIsTouchMode((v) => !v)}
+              title="Cambiar vista controles Táctil / PC"
+              className={`flex items-center gap-1 bg-[#101326]/92 border border-amber-400/45 font-mono text-amber-200 hover:text-white rounded-sm cursor-pointer ${
+                compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
+              }`}
+            >
+              <Gamepad2 className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">{isTouchMode ? 'MÓVIL' : 'PC'}</span>
+            </button>
 
-        {/* Center Scoreboard: Score on Left — 3:00 Timer — Score on Right (matches your field side!) */}
-        <div className="flex items-center bg-[#101326]/95 border-2 border-amber-400/60 rounded-sm shadow-xl overflow-hidden">
-          <div
-            className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
-              hudState.playerSide === 'left' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
-            }`}
-          >
-            <span
-              className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
-                hudState.playerSide === 'left' ? 'text-emerald-300' : 'text-rose-300'
-              }`}
-            >
-              {leftTeamLabel}
-            </span>
-            <span
-              className={`font-pixel text-white tabular-nums ${
-                compact ? 'text-sm' : 'text-lg sm:text-2xl'
-              }`}
-            >
-              {leftTeamScore}
-            </span>
+            {isTraining && (
+              <button
+                onClick={() => {
+                  soundEngine.playClick();
+                  setDraftLayout(controlsLayout);
+                  setEditingControls(true);
+                }}
+                className={`flex items-center gap-1.5 bg-gradient-to-r from-amber-400 to-yellow-300 hover:brightness-110 text-slate-950 font-pixel border-2 border-white rounded-sm shadow-lg cursor-pointer ${
+                  compact ? 'px-2 py-1 text-[8px]' : 'px-3 py-1.5 text-[10px]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>EDITAR CONTROLES</span>
+              </button>
+            )}
           </div>
 
-          <div
-            className={`text-center border-x border-amber-400/30 ${
-              compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1'
-            }`}
-          >
-            <div
-              className={`font-mono font-bold text-amber-300 tabular-nums leading-none ${
-                compact ? 'text-xs' : 'text-base sm:text-xl'
-              }`}
-            >
-              {formatClock(hudState.clockSec)}
+          {/* Center Scoreboard OR Training Banner */}
+          {isTraining ? (
+            <div className="flex items-center gap-2.5 bg-[#101326]/95 border-2 border-emerald-400/65 rounded-sm shadow-xl px-3 py-1.5">
+              <span
+                className={`font-pixel text-emerald-300 ${
+                  compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'
+                }`}
+              >
+                MODO ENTRENAMIENTO
+              </span>
+              <span className="text-slate-500">·</span>
+              <span
+                className={`font-mono font-bold text-amber-300 tabular-nums ${
+                  compact ? 'text-[10px]' : 'text-xs sm:text-sm'
+                }`}
+              >
+                GOLES: {hudState.playerGoals}
+              </span>
             </div>
-            <div className={`font-mono text-slate-300/85 mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
-              {hudState.half}ª PARTE
-            </div>
-          </div>
+          ) : (
+            <div className="flex items-center bg-[#101326]/95 border-2 border-amber-400/60 rounded-sm shadow-xl overflow-hidden">
+              <div
+                className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
+                  hudState.playerSide === 'left' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
+                }`}
+              >
+                <span
+                  className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
+                    hudState.playerSide === 'left' ? 'text-emerald-300' : 'text-rose-300'
+                  }`}
+                >
+                  {leftTeamLabel}
+                </span>
+                <span
+                  className={`font-pixel text-white tabular-nums ${
+                    compact ? 'text-sm' : 'text-lg sm:text-2xl'
+                  }`}
+                >
+                  {leftTeamScore}
+                </span>
+              </div>
 
-          <div
-            className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
-              hudState.playerSide === 'right' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
-            }`}
-          >
-            <span
-              className={`font-pixel text-white tabular-nums ${
-                compact ? 'text-sm' : 'text-lg sm:text-2xl'
-              }`}
-            >
-              {rightTeamScore}
-            </span>
-            <span
-              className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
-                hudState.playerSide === 'right' ? 'text-emerald-300' : 'text-rose-300'
-              }`}
-            >
-              {rightTeamLabel}
-            </span>
+              <div
+                className={`text-center border-x border-amber-400/30 ${
+                  compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1'
+                }`}
+              >
+                <div
+                  className={`font-mono font-bold text-amber-300 tabular-nums leading-none ${
+                    compact ? 'text-xs' : 'text-base sm:text-xl'
+                  }`}
+                >
+                  {formatClock(hudState.clockSec)}
+                </div>
+                <div className={`font-mono text-slate-300/85 mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                  {hudState.half}ª PARTE
+                </div>
+              </div>
+
+              <div
+                className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
+                  hudState.playerSide === 'right' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
+                }`}
+              >
+                <span
+                  className={`font-pixel text-white tabular-nums ${
+                    compact ? 'text-sm' : 'text-lg sm:text-2xl'
+                  }`}
+                >
+                  {rightTeamScore}
+                </span>
+                <span
+                  className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
+                    hudState.playerSide === 'right' ? 'text-emerald-300' : 'text-rose-300'
+                  }`}
+                >
+                  {rightTeamLabel}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Right Action: Pause (Match) OR Recall Puck + Exit (Training) */}
+          <div className="pointer-events-auto flex items-center gap-1.5">
+            {isTraining ? (
+              <>
+                <button
+                  onClick={handleRecallPuckTraining}
+                  title="Traer el disco a tu stick"
+                  className={`flex items-center gap-1 bg-sky-600/90 hover:bg-sky-500 border border-sky-200 text-white rounded-sm cursor-pointer ${
+                    compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                    DISCO
+                  </span>
+                </button>
+                <button
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onExitToMenu();
+                  }}
+                  className={`flex items-center gap-1 bg-rose-700/92 hover:bg-rose-600 border border-rose-200 text-white rounded-sm cursor-pointer ${
+                    compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
+                  }`}
+                >
+                  <Home className="w-3.5 h-3.5" />
+                  <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                    SALIR
+                  </span>
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => {
+                  soundEngine.playClick();
+                  setPaused((p) => !p);
+                }}
+                aria-label="Pausar partido"
+                className={`flex items-center gap-1 bg-[#101326]/92 hover:bg-[#1E2547] border border-amber-400/45 text-amber-100 rounded-sm cursor-pointer ${
+                  compact ? 'px-2 py-1' : 'px-3 py-2'
+                }`}
+              >
+                <Pause className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                <span className="hidden sm:inline font-pixel text-[10px]">PAUSA</span>
+              </button>
+            )}
           </div>
         </div>
+      )}
 
-        {/* Pause Button */}
-        <div className="pointer-events-auto">
-          <button
-            onClick={() => {
-              soundEngine.playClick();
-              setPaused((p) => !p);
+      {/* ==================== SAVED CONTROLS CONFIRMATION TOAST ==================== */}
+      {savedToast && !editingControls && (
+        <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-40">
+          <div className="flex items-center gap-2 px-4 py-2 bg-emerald-950/95 border-2 border-emerald-400 text-emerald-100 rounded-sm shadow-2xl">
+            <Check className="w-4 h-4 text-emerald-300" />
+            <span className="font-pixel text-[10px] sm:text-xs">{savedToast}</span>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== LIVE DRAG & RESIZE CONTROL EDITOR OVERLAY (TRAINING MODE) ==================== */}
+      {editingControls && (
+        <>
+          {/* Semi-transparent alignment grid */}
+          <div
+            className="fixed inset-0 z-30 bg-slate-950/55 pointer-events-auto"
+            style={{
+              backgroundImage:
+                'linear-gradient(to right, rgba(56,189,248,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.14) 1px, transparent 1px)',
+              backgroundSize: '36px 36px',
             }}
-            aria-label="Pausar partido"
-            className={`flex items-center gap-1 bg-[#101326]/92 hover:bg-[#1E2547] border border-amber-400/45 text-amber-100 rounded-sm cursor-pointer ${
-              compact ? 'px-2 py-1' : 'px-3 py-2'
+          />
+
+          {/* Joystick Size Preview Rings (tap to select & resize virtual joysticks!) */}
+          <button
+            type="button"
+            onClick={() => setSelectedControl('joysticks')}
+            style={{
+              left: '16%',
+              top: '72%',
+              width: JOY_MAX_RADIUS * 2,
+              height: JOY_MAX_RADIUS * 2,
+              transform: 'translate(-50%, -50%)',
+            }}
+            className={`fixed z-35 rounded-full border-2 border-dashed flex flex-col items-center justify-center cursor-pointer transition-colors ${
+              selectedControl === 'joysticks'
+                ? 'border-amber-300 bg-amber-400/20 text-amber-200 ring-4 ring-amber-400/40'
+                : 'border-sky-300/70 bg-sky-950/35 text-sky-200'
             }`}
           >
-            <Pause className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-            <span className="hidden sm:inline font-pixel text-[10px]">PAUSA</span>
+            <span className="font-pixel text-[8px] leading-tight text-center px-1">
+              JOYSTICK MOVER
+            </span>
+            <span className="font-mono text-[9px] mt-0.5">
+              {Math.round(draftLayout.joystickScale * 100)}%
+            </span>
           </button>
-        </div>
-      </div>
+
+          {/* Compact Top Control Editor Toolbar */}
+          <div className="fixed top-2 left-1/2 -translate-x-1/2 z-50 w-[96%] max-w-3xl bg-[#10142C]/96 border-2 border-amber-400 rounded-sm shadow-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-amber-300 shrink-0" />
+              <div className="leading-tight">
+                <div className="font-pixel text-[9px] sm:text-[10px] text-amber-300">
+                  EDITANDO:{' '}
+                  <span className="text-white">
+                    {selectedControl === 'joysticks'
+                      ? 'JOYSTICKS'
+                      : CONTROL_BUTTON_LABELS[selectedControl]}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-300/85">
+                  Arrastra cualquier botón para moverlo · Ajusta su tamaño aquí
+                </div>
+              </div>
+            </div>
+
+            {/* Size Slider & +/- buttons */}
+            <div className="flex items-center gap-1.5 bg-[#0A0E20] border border-sky-400/35 rounded-sm px-2 py-1">
+              <span className="font-pixel text-[8px] text-sky-300">TAMAÑO</span>
+              <button
+                type="button"
+                onClick={() => setSelectedScale(selectedScale - 0.1)}
+                className="p-1 bg-[#1A2245] hover:bg-sky-600 text-white rounded-xs cursor-pointer"
+                aria-label="Reducir tamaño"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <input
+                type="range"
+                min={selectedControl === 'joysticks' ? 0.7 : 0.65}
+                max={selectedControl === 'joysticks' ? 1.5 : 1.65}
+                step={0.05}
+                value={selectedScale}
+                onChange={(e) => setSelectedScale(parseFloat(e.target.value))}
+                className="w-20 sm:w-28 accent-amber-400 cursor-pointer"
+              />
+              <button
+                type="button"
+                onClick={() => setSelectedScale(selectedScale + 0.1)}
+                className="p-1 bg-[#1A2245] hover:bg-sky-600 text-white rounded-xs cursor-pointer"
+                aria-label="Aumentar tamaño"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+              <span className="font-mono text-[10px] text-amber-300 w-9 text-right tabular-nums">
+                {Math.round(selectedScale * 100)}%
+              </span>
+            </div>
+
+            {/* Action buttons: Reset / Save */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setDraftLayout(getDefaultControlsLayout(compact));
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 font-pixel text-[8px] bg-[#1B2344] hover:bg-[#273361] text-sky-200 border border-sky-400/40 rounded-sm cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>POR DEFECTO</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEditedControls}
+                className="flex items-center gap-1 px-3 py-1.5 font-pixel text-[9px] bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-2 border-white rounded-sm shadow-lg cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>GUARDAR</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* ==================== GEMINI DECISION 2 REFEREE BANNER ==================== */}
       {hudState.refereeBanner && (
@@ -3641,196 +4082,286 @@ export function HockeyMatchScreen({
         </div>
       )}
 
-      {/* ==================== BOTTOM HUD: CONTROLLED PLAYER & ACTION BUTTONS (SCALED FOR IPHONE) ==================== */}
-      <div
-        className={`pointer-events-none fixed z-20 flex items-end justify-between gap-2 ${
-          compact ? 'bottom-1.5 inset-x-2' : 'bottom-3 inset-x-3 sm:inset-x-5'
-        }`}
-      >
-        {/* Bottom-left: Controlled Skater Status + Stamina */}
+      {/* ==================== BOTTOM-LEFT: CONTROLLED SKATER STATUS + STAMINA ==================== */}
+      {!editingControls && (
         <div
-          className={`bg-[#101326]/92 border border-emerald-400/40 rounded-sm ${
-            compact ? 'px-2 py-1 max-w-[165px]' : 'px-3 py-2 max-w-xs'
+          className={`pointer-events-none fixed z-20 ${
+            compact ? 'bottom-1.5 left-2' : 'bottom-3 left-3 sm:left-5'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span
-              className={`font-pixel text-white truncate ${
-                compact ? 'text-[9px]' : 'text-[11px]'
+          <div
+            className={`bg-[#101326]/92 border border-emerald-400/40 rounded-sm ${
+              compact ? 'px-2 py-1 max-w-[165px]' : 'px-3 py-2 max-w-xs'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span
+                className={`font-pixel text-white truncate ${
+                  compact ? 'text-[9px]' : 'text-[11px]'
+                }`}
+              >
+                {hudState.controlledName}
+              </span>
+              <span
+                className={`font-mono text-emerald-300 tabular-nums ${
+                  compact ? 'text-[8px]' : 'text-[10px]'
+                }`}
+              >
+                {hudState.controlledStamina}%
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-slate-900 mt-1 overflow-hidden">
+              <div
+                className="h-full bg-emerald-400 transition-all duration-100"
+                style={{ width: `${hudState.controlledStamina}%` }}
+              />
+            </div>
+            {!compact &&
+              (!isTouchMode ? (
+                <div className="mt-1.5 text-[10px] text-slate-300/85 leading-snug">
+                  WASD/Flechas mover · Clic Izq/J tirar · Clic Der/X cancelar · K elevar · Shift sprint · Espacio racha · Q habilidad · Tab cambiar
+                </div>
+              ) : (
+                <div className="mt-1.5 text-[10px] text-slate-300/85">
+                  Izq: Mover · Der: Apuntar/Cargar (centro cancela)
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CUSTOMIZABLE POSITION & SIZE ACTION BUTTONS (MATCH & TRAINING!) ==================== */}
+      {/* 1) ELEVAR */}
+      <button
+        style={{
+          left: `${activeLayout.buttons.elevar.xPct}%`,
+          top: `${activeLayout.buttons.elevar.yPct}%`,
+          transform: `translate(-50%, -50%) scale(${activeLayout.buttons.elevar.scale})`,
+        }}
+        onPointerDown={(e) => {
+          if (editingControls) {
+            handleControlDragStart('elevar', e);
+            return;
+          }
+          e.stopPropagation();
+          if (simRef.current) {
+            simRef.current.lobToggle = !simRef.current.lobToggle;
+            soundEngine.playClick();
+          }
+        }}
+        onPointerMove={(e) => editingControls && handleControlDragMove('elevar', e)}
+        onPointerUp={(e) => editingControls && handleControlDragEnd('elevar', e)}
+        onPointerCancel={(e) => editingControls && handleControlDragEnd('elevar', e)}
+        className={`fixed touch-none flex flex-col items-center justify-center rounded-sm border-2 transition-colors ${
+          editingControls ? 'z-40 cursor-grab active:cursor-grabbing' : 'z-20 active:brightness-110 cursor-pointer'
+        } ${compact ? 'w-11 h-11' : 'w-14 h-14 sm:w-16 sm:h-16'} ${
+          hudState.lobMode
+            ? 'bg-amber-400 text-slate-950 border-white shadow-md'
+            : 'bg-[#131830]/92 text-amber-200 border-amber-400/55'
+        } ${
+          editingControls && selectedControl === 'elevar'
+            ? 'ring-4 ring-amber-300 shadow-amber-400/50 shadow-xl'
+            : ''
+        }`}
+      >
+        <ArrowUpCircle className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+        <span className={`font-pixel mt-0.5 ${compact ? 'text-[6px]' : 'text-[8px]'}`}>
+          ELEVAR
+        </span>
+      </button>
+
+      {/* 2) RACHA */}
+      <button
+        style={{
+          left: `${activeLayout.buttons.racha.xPct}%`,
+          top: `${activeLayout.buttons.racha.yPct}%`,
+          transform: `translate(-50%, -50%) scale(${activeLayout.buttons.racha.scale})`,
+        }}
+        onPointerDown={(e) => {
+          if (editingControls) {
+            handleControlDragStart('racha', e);
+            return;
+          }
+          e.stopPropagation();
+          const sim = simRef.current;
+          const ctrl = sim?.skaters.find((s) => s.id === sim.controlledId);
+          if (ctrl) triggerSlideTackle(ctrl);
+        }}
+        onPointerMove={(e) => editingControls && handleControlDragMove('racha', e)}
+        onPointerUp={(e) => editingControls && handleControlDragEnd('racha', e)}
+        onPointerCancel={(e) => editingControls && handleControlDragEnd('racha', e)}
+        className={`fixed touch-none flex flex-col items-center justify-center rounded-sm bg-rose-600/92 hover:bg-rose-500 text-white border-2 border-rose-200 shadow-lg ${
+          editingControls ? 'z-40 cursor-grab active:cursor-grabbing' : 'z-20 cursor-pointer'
+        } ${compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-18 sm:h-18'} ${
+          editingControls && selectedControl === 'racha'
+            ? 'ring-4 ring-amber-300 shadow-amber-400/50 shadow-xl'
+            : ''
+        }`}
+      >
+        <ShieldAlert className={compact ? 'w-4 h-4' : 'w-6 h-6'} />
+        <span className={`font-pixel mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+          RACHA
+        </span>
+      </button>
+
+      {/* 3) SPRINT */}
+      <button
+        style={{
+          left: `${activeLayout.buttons.sprint.xPct}%`,
+          top: `${activeLayout.buttons.sprint.yPct}%`,
+          transform: `translate(-50%, -50%) scale(${activeLayout.buttons.sprint.scale})`,
+        }}
+        onPointerDown={(e) => {
+          if (editingControls) {
+            handleControlDragStart('sprint', e);
+            return;
+          }
+          e.stopPropagation();
+          if (simRef.current) simRef.current.sprintHeld = true;
+        }}
+        onPointerMove={(e) => editingControls && handleControlDragMove('sprint', e)}
+        onPointerUp={(e) => {
+          if (editingControls) {
+            handleControlDragEnd('sprint', e);
+            return;
+          }
+          e.stopPropagation();
+          if (simRef.current) simRef.current.sprintHeld = false;
+        }}
+        onPointerCancel={(e) => {
+          if (editingControls) {
+            handleControlDragEnd('sprint', e);
+            return;
+          }
+          if (simRef.current) simRef.current.sprintHeld = false;
+        }}
+        onPointerLeave={() => {
+          if (!editingControls && simRef.current) simRef.current.sprintHeld = false;
+        }}
+        className={`fixed touch-none flex flex-col items-center justify-center rounded-sm bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-2 border-white shadow-lg ${
+          editingControls ? 'z-40 cursor-grab active:cursor-grabbing' : 'z-20 cursor-pointer'
+        } ${compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-18 sm:h-18'} ${
+          editingControls && selectedControl === 'sprint'
+            ? 'ring-4 ring-amber-300 shadow-amber-400/50 shadow-xl'
+            : ''
+        }`}
+      >
+        <Zap className={compact ? 'w-4 h-4 fill-slate-950' : 'w-6 h-6 fill-slate-950'} />
+        <span className={`font-pixel mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+          SPRINT
+        </span>
+      </button>
+
+      {/* 4) CAMBIAR */}
+      <button
+        style={{
+          left: `${activeLayout.buttons.cambiar.xPct}%`,
+          top: `${activeLayout.buttons.cambiar.yPct}%`,
+          transform: `translate(-50%, -50%) scale(${activeLayout.buttons.cambiar.scale})`,
+        }}
+        onPointerDown={(e) => {
+          if (editingControls) {
+            handleControlDragStart('cambiar', e);
+            return;
+          }
+          e.stopPropagation();
+          switchControlledPlayer();
+        }}
+        onPointerMove={(e) => editingControls && handleControlDragMove('cambiar', e)}
+        onPointerUp={(e) => editingControls && handleControlDragEnd('cambiar', e)}
+        onPointerCancel={(e) => editingControls && handleControlDragEnd('cambiar', e)}
+        className={`fixed touch-none flex items-center gap-1 bg-[#131830]/92 hover:bg-[#1F274D] text-sky-100 border-2 border-sky-400/55 rounded-sm ${
+          editingControls ? 'z-40 cursor-grab active:cursor-grabbing' : 'z-20 cursor-pointer'
+        } ${compact ? 'px-2 py-1.5' : 'px-3 py-2.5'} ${
+          editingControls && selectedControl === 'cambiar'
+            ? 'ring-4 ring-amber-300 shadow-amber-400/50 shadow-xl'
+            : ''
+        }`}
+      >
+        <RefreshCw className={compact ? 'w-3 h-3 text-sky-300' : 'w-4 h-4 text-sky-300'} />
+        <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>CAMBIAR</span>
+      </button>
+
+      {/* 5) HABILIDAD (o indicador PORTERO) */}
+      {hudState.controlledIsGk && !editingControls ? (
+        <div
+          style={{
+            left: `${activeLayout.buttons.habilidad.xPct}%`,
+            top: `${activeLayout.buttons.habilidad.yPct}%`,
+            transform: `translate(-50%, -50%) scale(${activeLayout.buttons.habilidad.scale})`,
+          }}
+          className={`fixed z-20 flex items-center gap-1.5 rounded-sm border-2 border-amber-400/75 bg-amber-950/88 text-amber-200 ${
+            compact ? 'px-2 py-1' : 'px-3.5 py-2'
+          }`}
+        >
+          <ShieldAlert className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          <div className="text-left leading-tight">
+            <div className={`font-pixel text-amber-300 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+              PORTERO
+            </div>
+            <div className={`font-mono text-amber-100/90 ${compact ? 'text-[8px]' : 'text-[10px]'}`}>
+              DESPEJA
+            </div>
+          </div>
+        </div>
+      ) : (
+        <button
+          style={{
+            left: `${activeLayout.buttons.habilidad.xPct}%`,
+            top: `${activeLayout.buttons.habilidad.yPct}%`,
+            transform: `translate(-50%, -50%) scale(${activeLayout.buttons.habilidad.scale})`,
+            borderColor:
+              editingControls || hudState.controlledAbilityCharge >= 100
+                ? hudState.controlledAbilityColor
+                : '#334155',
+          }}
+          onPointerDown={(e) => {
+            if (editingControls) {
+              handleControlDragStart('habilidad', e);
+              return;
+            }
+            e.stopPropagation();
+            const sim = simRef.current;
+            const ctrl = sim?.skaters.find((s) => s.id === sim.controlledId);
+            if (ctrl) triggerUniqueAbility(ctrl);
+          }}
+          onPointerMove={(e) => editingControls && handleControlDragMove('habilidad', e)}
+          onPointerUp={(e) => editingControls && handleControlDragEnd('habilidad', e)}
+          onPointerCancel={(e) => editingControls && handleControlDragEnd('habilidad', e)}
+          disabled={!editingControls && hudState.controlledAbilityCharge < 100}
+          className={`fixed touch-none flex items-center gap-1.5 rounded-sm border-2 ${
+            editingControls ? 'z-40 cursor-grab active:cursor-grabbing' : 'z-20'
+          } ${compact ? 'px-2 py-1.5' : 'px-3.5 py-2.5'} ${
+            editingControls || hudState.controlledAbilityCharge >= 100
+              ? 'bg-amber-400 text-slate-950 cursor-pointer shadow-lg'
+              : 'bg-[#101326]/92 text-slate-300/80 cursor-not-allowed'
+          } ${
+            editingControls && selectedControl === 'habilidad'
+              ? 'ring-4 ring-amber-300 shadow-amber-400/50 shadow-xl'
+              : ''
+          }`}
+        >
+          <Snowflake className={compact ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0'} />
+          <div className="text-left leading-tight">
+            <div
+              className={`font-pixel truncate ${
+                compact ? 'text-[7px] max-w-[82px]' : 'text-[9px] max-w-[115px]'
               }`}
             >
-              {hudState.controlledName}
-            </span>
-            <span
-              className={`font-mono text-emerald-300 tabular-nums ${
+              {hudState.controlledAbilityName}
+            </div>
+            <div
+              className={`font-mono font-bold tabular-nums ${
                 compact ? 'text-[8px]' : 'text-[10px]'
               }`}
             >
-              {hudState.controlledStamina}%
-            </span>
+              {hudState.controlledAbilityCharge >= 100
+                ? '¡LISTA!'
+                : `${hudState.controlledAbilityCharge}%`}
+            </div>
           </div>
-          <div className="w-full h-1.5 bg-slate-900 mt-1 overflow-hidden">
-            <div
-              className="h-full bg-emerald-400 transition-all duration-100"
-              style={{ width: `${hudState.controlledStamina}%` }}
-            />
-          </div>
-          {!compact &&
-            (!isTouchMode ? (
-              <div className="mt-1.5 text-[10px] text-slate-300/85 leading-snug">
-                WASD/Flechas mover · Clic Izq/J tirar · Clic Der/X cancelar · K elevar · Shift sprint · Espacio racha · Q habilidad · Tab cambiar
-              </div>
-            ) : (
-              <div className="mt-1.5 text-[10px] text-slate-300/85">
-                Izq: Mover · Der: Apuntar/Cargar (centro cancela)
-              </div>
-            ))}
-        </div>
-
-        {/* Bottom-right: Dedicated Action Buttons */}
-        <div className={`pointer-events-auto flex flex-col items-end ${compact ? 'gap-1' : 'gap-2'}`}>
-          {/* Top action row: ELEVAR + RACHA + SPRINT */}
-          <div className={`flex items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
-            <button
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                if (simRef.current) {
-                  simRef.current.lobToggle = !simRef.current.lobToggle;
-                  soundEngine.playClick();
-                }
-              }}
-              className={`flex flex-col items-center justify-center rounded-sm border-2 transition-transform active:scale-95 cursor-pointer ${
-                compact ? 'w-11 h-11' : 'w-14 h-14 sm:w-16 sm:h-16'
-              } ${
-                hudState.lobMode
-                  ? 'bg-amber-400 text-slate-950 border-white shadow-md'
-                  : 'bg-[#131830]/92 text-amber-200 border-amber-400/55'
-              }`}
-            >
-              <ArrowUpCircle className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
-              <span className={`font-pixel mt-0.5 ${compact ? 'text-[6px]' : 'text-[8px]'}`}>
-                ELEVAR
-              </span>
-            </button>
-
-            <button
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                const sim = simRef.current;
-                const ctrl = sim?.skaters.find((s) => s.id === sim.controlledId);
-                if (ctrl) triggerSlideTackle(ctrl);
-              }}
-              className={`flex flex-col items-center justify-center rounded-sm bg-rose-600/92 hover:bg-rose-500 active:scale-95 text-white border-2 border-rose-200 shadow-lg cursor-pointer ${
-                compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-18 sm:h-18'
-              }`}
-            >
-              <ShieldAlert className={compact ? 'w-4 h-4' : 'w-6 h-6'} />
-              <span className={`font-pixel mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
-                RACHA
-              </span>
-            </button>
-
-            <button
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                if (simRef.current) simRef.current.sprintHeld = true;
-              }}
-              onPointerUp={(e) => {
-                e.stopPropagation();
-                if (simRef.current) simRef.current.sprintHeld = false;
-              }}
-              onPointerLeave={() => {
-                if (simRef.current) simRef.current.sprintHeld = false;
-              }}
-              className={`flex flex-col items-center justify-center rounded-sm bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 border-2 border-white shadow-lg cursor-pointer ${
-                compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-18 sm:h-18'
-              }`}
-            >
-              <Zap className={compact ? 'w-4 h-4 fill-slate-950' : 'w-6 h-6 fill-slate-950'} />
-              <span className={`font-pixel mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
-                SPRINT
-              </span>
-            </button>
-          </div>
-
-          {/* Bottom row: Switch Player + Unique Ability Button */}
-          <div className={`flex items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
-            <button
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                switchControlledPlayer();
-              }}
-              className={`flex items-center gap-1 bg-[#131830]/92 hover:bg-[#1F274D] text-sky-100 border border-sky-400/55 rounded-sm cursor-pointer ${
-                compact ? 'px-2 py-1.5' : 'px-3 py-2.5'
-              }`}
-            >
-              <RefreshCw className={compact ? 'w-3 h-3 text-sky-300' : 'w-4 h-4 text-sky-300'} />
-              <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>CAMBIAR</span>
-            </button>
-
-            {hudState.controlledIsGk ? (
-              <div
-                className={`flex items-center gap-1.5 rounded-sm border-2 border-amber-400/75 bg-amber-950/88 text-amber-200 ${
-                  compact ? 'px-2 py-1' : 'px-3.5 py-2'
-                }`}
-              >
-                <ShieldAlert className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <div className="text-left leading-tight">
-                  <div className={`font-pixel text-amber-300 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
-                    PORTERO
-                  </div>
-                  <div className={`font-mono text-amber-100/90 ${compact ? 'text-[8px]' : 'text-[10px]'}`}>
-                    DESPEJA
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <button
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  const sim = simRef.current;
-                  const ctrl = sim?.skaters.find((s) => s.id === sim.controlledId);
-                  if (ctrl) triggerUniqueAbility(ctrl);
-                }}
-                disabled={hudState.controlledAbilityCharge < 100}
-                style={{
-                  borderColor:
-                    hudState.controlledAbilityCharge >= 100
-                      ? hudState.controlledAbilityColor
-                      : '#334155',
-                }}
-                className={`flex items-center gap-1.5 rounded-sm border-2 transition-transform active:scale-95 ${
-                  compact ? 'px-2 py-1.5' : 'px-3.5 py-2.5'
-                } ${
-                  hudState.controlledAbilityCharge >= 100
-                    ? 'bg-amber-400 text-slate-950 cursor-pointer shadow-lg'
-                    : 'bg-[#101326]/92 text-slate-300/80 cursor-not-allowed'
-                }`}
-              >
-                <Snowflake className={compact ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0'} />
-                <div className="text-left leading-tight">
-                  <div
-                    className={`font-pixel truncate ${
-                      compact ? 'text-[7px] max-w-[82px]' : 'text-[9px] max-w-[115px]'
-                    }`}
-                  >
-                    {hudState.controlledAbilityName}
-                  </div>
-                  <div
-                    className={`font-mono font-bold tabular-nums ${
-                      compact ? 'text-[8px]' : 'text-[10px]'
-                    }`}
-                  >
-                    {hudState.controlledAbilityCharge >= 100
-                      ? '¡LISTA!'
-                      : `${hudState.controlledAbilityCharge}%`}
-                  </div>
-                </div>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+        </button>
+      )}
 
       {/* ==================== AUTOMATIC HALFTIME MODAL (AT 1:30) ==================== */}
       {halftimeOpen && (

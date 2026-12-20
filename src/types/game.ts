@@ -233,7 +233,25 @@ export type AppScreen =
   | 'LINEUP'
   | 'PRE_MATCH'
   | 'MATCH'
+  | 'TRAINING'
   | 'POST_MATCH';
+
+export type ControlButtonId = 'elevar' | 'racha' | 'sprint' | 'cambiar' | 'habilidad';
+
+export interface ControlSlotConfig {
+  /** Horizontal center position as percentage of viewport width (4..96) */
+  xPct: number;
+  /** Vertical center position as percentage of viewport height (12..94) */
+  yPct: number;
+  /** Scale multiplier (0.65..1.65) */
+  scale: number;
+}
+
+export interface ControlsLayout {
+  buttons: Record<ControlButtonId, ControlSlotConfig>;
+  /** Scale multiplier for virtual left/right joysticks (0.7..1.5) */
+  joystickScale: number;
+}
 
 export interface DailyShopOffer {
   offerId: string;
