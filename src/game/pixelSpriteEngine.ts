@@ -603,27 +603,31 @@ export function drawAnimalHockeySprite(
     // ULTRA-HD CURVED HOCKEY GOALKEEPER LEG PADS (Guardas profesionales con correas y rodilleras!)
     const padRamp = getRamp(c.suitSecondary);
     const drawGoaliePad = (lx: number, ly: number, isFront: boolean) => {
-      // Skate chassis & steel blade
+      // Skate chassis & steel blade with arena ice reflection
       px(lx - 1, ly + 15, 14, 3, INK);
       px(lx, ly + 15, 12, 2, '#94A3B8');
       px(lx + 1, ly + 16, 9, 1, '#FFFFFF');
+      px(lx + 3, ly + 17, 6, 1, '#BAE6FD');
       // Sculpted tall curved goalie pad
       opx(lx - 1, ly - 3, 14, 18, INK);
       rpx(lx, ly - 2, 12, 16, padRamp.base);
-      // 3D cylindrical vertical lighting
+      // 3D cylindrical vertical lighting & outer knee bolster
       px(lx, ly - 1, 3, 14, padRamp.light);
-      px(lx + 1, ly, 2, 5, padRamp.spec);
+      px(lx + 1, ly, 2, 6, padRamp.spec);
       px(lx + 9, ly - 1, 3, 14, padRamp.dark);
       px(lx + 11, ly, 1, 13, padRamp.deep);
+      px(lx + 1, ly + 12, 10, 1, '#E0F2FE'); // upward ice rim glow
       // Horizontal knee rolls, hero trim bands & leather straps
       px(lx, ly + 2, 12, 2, pSuit.base);
-      px(lx + 1, ly + 2, 4, 1, pSuit.light);
+      px(lx + 1, ly + 2, 5, 1, pSuit.light);
       px(lx, ly + 6, 12, 2, aSuit.base);
-      px(lx + 1, ly + 6, 4, 1, aSuit.spec);
+      px(lx + 1, ly + 6, 5, 1, aSuit.spec);
       px(lx, ly + 10, 12, 2, pSuit.dark);
-      // Center seam stitching
+      // Center seam stitching & pro lace rivets
       if (isFront) {
         px(lx + 5, ly - 1, 1, 14, padRamp.outline);
+        px(lx + 4, ly + 4, 1, 1, '#F8FAFC');
+        px(lx + 4, ly + 8, 1, 1, '#F8FAFC');
       }
     };
     drawGoaliePad(-legSpread - 9, leftLegY - 1, false);
@@ -646,23 +650,32 @@ export function drawAnimalHockeySprite(
         px(fx + 6, ly + 4, 2, 2, '#7E22CE');
       }
 
-      // Sculpted knee guard / cuff
+      // Sculpted knee guard / armored knee cap
       px(fx - 1, ly + 4, lw + 2, 3, INK);
       px(fx, ly + 5, lw, 2, aSuit.base);
       px(fx, ly + 5, 3, 1, aSuit.spec);
+      px(fx + lw - 2, ly + 5, 2, 2, aSuit.dark);
 
-      // Heroic Boot (with cuff fold & 3D shine)
+      // Heroic Boot (with cuff fold, 3D shine & ice rim reflection)
       rpx(fx - 1, ly + 7, lw + 3, 8, INK);
       px(fx, ly + 8, lw + 1, 6, sSuit.base);
       px(fx, ly + 8, 2, 5, sSuit.light);
       px(fx + 1, ly + 8, 2, 2, sSuit.spec);
       px(fx + lw - 1, ly + 8, 2, 6, sSuit.dark);
+      px(fx + 1, ly + 13, lw - 1, 1, '#BAE6FD'); // upward ice specular rim
 
       // Hockey Skate Holder & Gleaming Carbon-Steel Blade
       px(fx - 1, ly + 14, lw + 5, 3, INK);
       px(fx, ly + 14, lw + 2, 1, '#F8FAFC'); // White Tuuk blade holder
       px(fx, ly + 15, lw + 3, 1, '#CBD5E1'); // Steel edge
       px(fx + 2, ly + 15, 3, 1, '#FFFFFF'); // Ice glint
+
+      // Iron Man / War Machine flickering plasma boot jet thrusters!
+      if (id === 'iron-man' || id === 'war-machine') {
+        const jetLen = 2 + (Math.floor(t * 14) % 2);
+        px(fx + 1, ly + 16, 4, jetLen, id === 'iron-man' ? '#38BDF8' : '#F97316');
+        px(fx + 2, ly + 16, 2, Math.max(1, jetLen - 1), '#FFFFFF');
+      }
     };
     drawHeroLeg(-legSpread - (bulky ? 5 : 4), leftLegY, -Math.round(legSwing * 0.25));
     drawHeroLeg(legSpread - 1, rightLegY, Math.round(legSwing * 0.35));
@@ -764,26 +777,69 @@ export function drawAnimalHockeySprite(
     }
   }
 
-  // Broad Sculpted Shoulder Deltoids / Armor Pauldrons
-  const pw = bulky ? 10 : isSlim ? 6 : 8;
+  // Captain America Tactical Diagonal Leather Chest Harness!
+  if (id === 'captain-america') {
+    linePx(cxLeft + 2, ty + 1, wxLeft + waistW - 3, ty + 18, 2, '#78350F', INK);
+    px(cxLeft + 5, ty + 4, 2, 2, '#F8FAFC'); // Silver harness clasp
+  }
+
+  // Sculpted Heroic Neck / Trapezius Collar (clean anatomical junction between head & chest!)
+  const collarW = bulky ? 14 : isSlim ? 9 : 11;
+  px(-Math.floor(collarW / 2) - 1, ty - 4, collarW + 2, 5, INK);
+  px(-Math.floor(collarW / 2), ty - 3, collarW, 4, sSuit.dark);
+  px(-Math.floor(collarW / 2) + 1, ty - 3, Math.max(3, collarW - 4), 2, sSuit.light);
+  if (id === 'doctor-doom' || id === 'thor' || id === 'thor-stormbreaker' || id === 'magneto') {
+    // Iconic cape shoulder clasps (gold/silver)
+    const claspCol = id === 'doctor-doom' ? '#EAB308' : '#E2E8F0';
+    px(cxLeft + 2, ty - 1, 3, 3, INK);
+    px(cxLeft + 2.5, ty - 0.5, 2, 2, claspCol);
+    px(cxLeft + chestW - 5, ty - 1, 3, 3, INK);
+    px(cxLeft + chestW - 4.5, ty - 0.5, 2, 2, claspCol);
+  }
+  if (id === 'war-machine') {
+    // Shoulder-mounted mini-cannon silhouette!
+    opx(cxLeft - 3, ty - 9, 8, 6, INK);
+    px(cxLeft - 2, ty - 8, 6, 4, '#94A3B8');
+    px(cxLeft - 2, ty - 8, 4, 1, '#F8FAFC');
+    px(cxLeft + 4, ty - 7, 3, 2, '#EF4444'); // Laser targeting lens
+  }
+
+  // Broad Sculpted 3D Beveled Shoulder Deltoids / Armor Pauldrons
+  const pw = bulky ? 11 : isSlim ? 6 : 8;
   const drawPauldron = (pxX: number, isLit: boolean) => {
-    opx(pxX - 1, ty - 2, pw + 2, 11, INK);
-    opx(pxX, ty - 1, pw, 9, sSuit.base);
-    px(pxX + 1, ty - 1, Math.max(2, pw - 4), 3, isLit ? sSuit.spec : sSuit.light);
+    opx(pxX - 1, ty - 3, pw + 2, 12, INK);
+    opx(pxX, ty - 2, pw, 10, sSuit.base);
+    // Beveled top specular ridge + inner crease
+    px(pxX + 1, ty - 2, Math.max(2, pw - 3), 3, isLit ? sSuit.spec : sSuit.light);
     px(pxX + 1, ty + 6, pw - 2, 2, sSuit.dark);
-    // Metallic rim band
-    if (bulky || isGk || id === 'thor' || id === 'thanos' || id === 'iron-man' || id === 'doctor-doom') {
-      px(pxX, ty + 4, pw, 1, aSuit.base);
+    px(pxX + 1, ty + 7, pw - 2, 1, sSuit.deep);
+    // Heroic pauldron armor trim & rivets
+    if (id === 'thanos') {
+      // Spiked Golden Titan Pauldrons!
+      px(pxX, ty - 4, 3, 2, '#FACC15');
+      px(pxX + pw - 3, ty - 4, 3, 2, '#EAB308');
+      px(pxX, ty + 3, pw, 2, '#FEF08A');
+    } else if (id === 'thor' || id === 'thor-stormbreaker') {
+      // Asgardian silver armor discs
+      px(pxX + 2, ty + 2, 3, 3, '#E2E8F0');
+      px(pxX + 2, ty + 2, 2, 1, '#FFFFFF');
+    } else if (bulky || isGk || id === 'iron-man' || id === 'war-machine' || id === 'doctor-doom' || id === 'colossus') {
+      px(pxX, ty + 3, pw, 2, aSuit.base);
+      px(pxX + 1, ty + 3, Math.max(2, pw - 4), 1, aSuit.spec);
     }
   };
   drawPauldron(cxLeft - 4, true);
   drawPauldron(cxLeft + chestW - pw + 4, false);
 
-  // Goalkeeper Reinforced Pro Chest Protector Pads
+  // Goalkeeper Reinforced Pro Chest Protector Pads & Clavicle Bib Collar
   if (isGk) {
-    px(cxLeft + 2, ty + 1, chestW - 4, 3, aSuit.base);
-    px(cxLeft + 3, ty + 1, 5, 1, aSuit.spec);
+    rpx(-7, ty - 3, 14, 5, INK);
+    px(-6, ty - 2, 12, 3, aSuit.base);
+    px(-5, ty - 2, 5, 1, aSuit.spec);
+    px(cxLeft + 2, ty + 2, chestW - 4, 3, aSuit.base);
+    px(cxLeft + 3, ty + 2, 6, 1, aSuit.spec);
     px(wxLeft + 1, ty + 12, waistW - 2, 2, sSuit.light);
+    px(wxLeft + 2, ty + 15, waistW - 4, 1, aSuit.base);
   }
 
   // Sculpted Utility Belt / Hero Waist Sash + Buckle (with tactical pouches on Deadpool/Cap/Punisher!)
@@ -830,13 +886,15 @@ export function drawAnimalHockeySprite(
     rpx(backArmX - 1, armY, 7, 12, INK);
     px(backArmX, armY + 1, 5, 10, pSuit.base);
     px(backArmX, armY + 1, 2, 9, pSuit.light);
-    // Giant Catcher Mitt
+    // Giant Catcher Mitt with pro specular rim
     opx(backArmX - 7, armY + 7, 14, 13, INK);
     opx(backArmX - 6, armY + 8, 12, 11, sSuit.base);
     px(backArmX - 5, armY + 8, 3, 9, sSuit.light);
+    px(backArmX - 5, armY + 8, 2, 4, sSuit.spec);
     // Catcher pocket lacing & web
     rpx(backArmX - 4, armY + 10, 7, 7, aSuit.dark);
     ditherPx(backArmX - 3, armY + 11, 5, 5, aSuit.base, aSuit.spec, 2);
+    px(backArmX - 4, armY + 9, 6, 1, '#FFFFFF');
   } else {
     // Articulated Muscular Upper Arm + Bent Forearm + Gauntlet
     const aw = bulky ? 8 : isSlim ? 5 : 6;
@@ -856,7 +914,12 @@ export function drawAnimalHockeySprite(
 
   // Front Arm (Right side — Infinity Gauntlet / Blocker / Repulsor / Stick Hand)
   if (c.hasInfinityGauntlet) {
-    // Thanos Colossal Gleaming Golden Infinity Gauntlet + 6 Twinkling Infinity Stones!
+    // Thanos Colossal Gleaming Golden Infinity Gauntlet + 6 Twinkling Infinity Stones + Shimmer Aura!
+    const pulse = Math.sin(t * 7) * 0.25 + 0.55;
+    ctx.save();
+    ctx.globalAlpha = pulse * 0.45;
+    opx(frontArmX - 3, armY + 4, 15, 14, '#FACC15');
+    ctx.restore();
     opx(frontArmX - 1, armY - 1, 11, 19, INK);
     rpx(frontArmX, armY, 9, 17, '#EAB308');
     px(frontArmX, armY, 3, 15, '#FEF08A');
@@ -871,12 +934,13 @@ export function drawAnimalHockeySprite(
     px(frontArmX + 6, armY + 11, 2, 2, '#F97316'); // Soul
     px(frontArmX + 7, armY + 7, 2, 2, '#22C55E'); // Time
   } else if (isGk) {
-    // Goalkeeper Beveled Pro Blocker Pad on Stick Hand
+    // Goalkeeper Beveled Pro Blocker Pad on Stick Hand with crisp rim gleam
     rpx(frontArmX - 1, armY, 8, 14, INK);
     px(frontArmX, armY + 1, 6, 12, pSuit.base);
     opx(frontArmX - 1, armY + 7, 11, 13, INK);
     rpx(frontArmX, armY + 8, 9, 11, sSuit.base);
     px(frontArmX, armY + 8, 3, 10, sSuit.spec);
+    px(frontArmX + 1, armY + 8, 7, 1, '#FFFFFF');
     px(frontArmX + 2, armY + 11, 5, 4, aSuit.base);
     px(frontArmX + 3, armY + 12, 3, 2, aSuit.spec);
   } else {
@@ -935,6 +999,15 @@ export function drawAnimalHockeySprite(
     const sy = armY + 6 + Math.round(Math.sin(t * 8) * 3);
     px(backArmX - 7, sy, 3, 2, '#E2E8F0');
     px(backArmX - 9, sy + 5, 3, 2, '#C084FC');
+  } else if (id === 'doctor-doom') {
+    // Crackling Latverian Emerald Arcane Sparks orbiting Doctor Doom's gauntlet!
+    const dy = armY + 8 + Math.round(Math.sin(t * 9) * 2);
+    opx(backArmX - 7, dy, 6, 6, '#15803D');
+    px(backArmX - 5, dy + 1, 3, 3, '#4ADE80');
+    px(backArmX - 4, dy + 2, 1, 1, '#FFFFFF');
+    if (Math.sin(t * 14) > 0) {
+      px(backArmX - 9, dy - 2, 2, 2, '#86EFAC');
+    }
   }
 
   // Wolverine / Black Panther / Carnage Gleaming Triple Claws!
@@ -967,18 +1040,38 @@ export function drawAnimalHockeySprite(
     px(stickX + 11, stickTopY + 24, 2, 3, aSuit.base);
     px(stickX + 15, stickTopY + 24, 2, 3, aSuit.base);
   } else {
-    // Sleek Hero Carbon-Alloy Hockey Stick (with Thor Lightning / Iron Man Glow / Mjolnir pommel!)
+    // Sleek Hero Carbon-Alloy Hockey Stick (with Thor Mjolnir/Stormbreaker head & energy!)
     linePx(stickX, stickTopY, stickX + 11, stickTopY + 22, 3, pStick.base, INK);
     linePx(stickX, stickTopY, stickX + 10.5, stickTopY + 21, 1, pStick.spec);
-    // Taped Curved Blade
-    rpx(stickX + 9, stickTopY + 21, 15, 4.5, INK);
-    px(stickX + 10, stickTopY + 22, 13, 2.5, '#F8FAFC');
-    px(stickX + 13, stickTopY + 22, 2, 2.5, aSuit.base);
-    px(stickX + 17, stickTopY + 22, 2, 2.5, aSuit.base);
-    // Thor's Mjolnir / Stormbreaker Energy Glow on blade!
-    if (id === 'thor' || id === 'thor-stormbreaker') {
-      px(stickX + 11, stickTopY + 21, 11, 1, '#7DD3FC');
-      px(stickX + 14, stickTopY + 20, 3, 1, '#FFFFFF');
+    if (id === 'thor') {
+      // Sculpted Uru Mjolnir Hammer Head forged onto Thor's stick blade!
+      rpx(stickX + 8, stickTopY + 18, 13, 8, INK);
+      px(stickX + 9, stickTopY + 19, 11, 6, '#94A3B8');
+      px(stickX + 9, stickTopY + 19, 11, 2, '#E2E8F0');
+      px(stickX + 10, stickTopY + 19, 5, 1, '#FFFFFF');
+      px(stickX + 9, stickTopY + 23, 11, 2, '#475569');
+      px(stickX + 11, stickTopY + 20, 7, 1, '#38BDF8');
+      if (Math.sin(t * 16) > 0) {
+        px(stickX + 10, stickTopY + 17, 3, 1, '#7DD3FC');
+        px(stickX + 18, stickTopY + 17, 2, 1, '#FFFFFF');
+      }
+    } else if (id === 'thor-stormbreaker') {
+      // Stormbreaker Gleaming Uru Axe-Hammer Blade + Crackling Bifrost Lightning!
+      rpx(stickX + 7, stickTopY + 17, 15, 9, INK);
+      px(stickX + 8, stickTopY + 18, 6, 7, '#64748B'); // Hammer back
+      px(stickX + 14, stickTopY + 18, 7, 7, '#CBD5E1'); // Broad axe blade
+      px(stickX + 19, stickTopY + 18, 2, 7, '#FFFFFF'); // Gleaming edge
+      px(stickX + 11, stickTopY + 19, 8, 1, '#38BDF8');
+      if (Math.sin(t * 18) > -0.2) {
+        px(stickX + 13, stickTopY + 16, 4, 1, '#7DD3FC');
+        px(stickX + 19, stickTopY + 16, 3, 1, '#FFFFFF');
+      }
+    } else {
+      // Taped Curved Blade
+      rpx(stickX + 9, stickTopY + 21, 15, 4.5, INK);
+      px(stickX + 10, stickTopY + 22, 13, 2.5, '#F8FAFC');
+      px(stickX + 13, stickTopY + 22, 2, 2.5, aSuit.base);
+      px(stickX + 17, stickTopY + 22, 2, 2.5, aSuit.base);
     }
   }
 
