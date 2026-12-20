@@ -336,7 +336,8 @@ export function LineupScreen({
         difficulty,
         players: lineupPlayers.map(({ slot, player }) => ({
           name: player.name,
-          species: player.species,
+          alias: player.alias,
+          alignment: player.alignment,
           rarity: player.rarity,
           strength: player.stats.strength,
           speed: player.stats.speed,
@@ -377,7 +378,7 @@ export function LineupScreen({
             ALINEACIÓN TÁCTICA (5 TITULARES)
           </h1>
           <p className="text-xs sm:text-sm text-sky-200/80">
-            Arrastra tus jugadores sobre el medio campo para posicionarlos · Tócalos para que te miren
+            Arrastra tus Vengadores y Villanos sobre el medio campo · Tócalos para que te miren
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -491,8 +492,8 @@ export function LineupScreen({
                 }`}
               >
                 <PixelAnimalCanvas player={player} size={42} animate={false} />
-                <span className="text-[10px] text-white truncate w-full text-center mt-0.5">
-                  {player.name.split(' ')[0]}
+                <span className="text-[9px] text-white truncate w-full text-center mt-0.5">
+                  {player.name}
                 </span>
               </button>
             ))}

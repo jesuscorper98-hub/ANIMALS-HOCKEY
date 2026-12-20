@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { ANIMALS } from '../data/animals';
+import { ANIMALS, ANIMAL_BY_ID } from '../data/animals';
 import { drawAnimalHockeySprite } from '../game/pixelSpriteEngine';
 
 interface Spectator {
@@ -72,10 +72,10 @@ export function RetroArenaBackdrop() {
     }));
 
     const demoSkaters = [
-      { player: ANIMALS[45], x: 160, y: 155, vx: 42, vy: 14 },
-      { player: ANIMALS[12], x: 460, y: 210, vx: -38, vy: -12 },
-      { player: ANIMALS[3], x: 280, y: 245, vx: 34, vy: -16 },
-      { player: ANIMALS[31], x: 370, y: 135, vx: -40, vy: 18 },
+      { player: ANIMAL_BY_ID['iron-man'] ?? ANIMALS[0], x: 160, y: 155, vx: 42, vy: 14 },
+      { player: ANIMAL_BY_ID['doctor-doom'] ?? ANIMALS[1], x: 460, y: 210, vx: -38, vy: -12 },
+      { player: ANIMAL_BY_ID['spider-man'] ?? ANIMALS[2], x: 280, y: 245, vx: 34, vy: -16 },
+      { player: ANIMAL_BY_ID['thor'] ?? ANIMALS[3], x: 370, y: 135, vx: -40, vy: 18 },
     ];
 
     let rafId = 0;
@@ -220,7 +220,7 @@ export function RetroArenaBackdrop() {
       ctx.fillStyle = '#EF4444';
       ctx.fillRect(ix + iw - 40, cy - 22, 3, 44);
 
-      // 6. Exhibition animal skaters gliding on the background ice
+      // 6. Exhibition Avengers & Villains skaters gliding on the background ice
       for (const sk of demoSkaters) {
         sk.x += sk.vx * dt;
         sk.y += sk.vy * dt;

@@ -23,7 +23,9 @@ export function PlayersScreen({
   onToggleLineup,
 }: PlayersScreenProps) {
   const [rarityFilter, setRarityFilter] = useState<'all' | Rarity>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'unlocked' | 'lineup'>('all');
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'heroe' | 'villano' | 'unlocked' | 'lineup'
+  >('all');
   const [selected, setSelected] = useState<AnimalPlayer | null>(null);
   const [greetingActive, setGreetingActive] = useState(false);
   const [packMessage, setPackMessage] = useState<string | null>(null);
@@ -34,6 +36,8 @@ export function PlayersScreen({
   const filtered = useMemo(() => {
     return ANIMALS.filter((a) => {
       if (rarityFilter !== 'all' && a.rarity !== rarityFilter) return false;
+      if (statusFilter === 'heroe' && a.alignment !== 'heroe') return false;
+      if (statusFilter === 'villano' && a.alignment !== 'villano') return false;
       if (statusFilter === 'unlocked' && !unlockedSet.has(a.id)) return false;
       if (statusFilter === 'lineup' && !lineupSet.has(a.id)) return false;
       return true;
@@ -49,7 +53,7 @@ export function PlayersScreen({
       soundEngine.playAbility();
       setSelected(won);
       setGreetingActive(true);
-      setPackMessage(`¡Nuevo jugador desbloqueado: ${won.name} (${RARITY_META[won.rarity].label})!`);
+      setPackMessage(`¡Nuevo personaje desbloqueado: ${won.name} (${RARITY_META[won.rarity].label})!`);
       setTimeout(() => setGreetingActive(false), 1800);
     }
   };
@@ -73,7 +77,7 @@ export function PlayersScreen({
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-sky-400/20 shrink-0">
         <div>
           <h1 className="font-pixel text-lg sm:text-xl text-sky-50 tracking-wide">
-            COLECCIÓN DE JUGADORES
+            VENGADORES Y VILLANOS
           </h1>
           <p className="text-xs sm:text-sm text-sky-200/80 tabular-nums">
             {unlockedIds.length} / {ANIMALS.length} desbloqueados · {lineup.length}/5 en alineación titular
@@ -92,7 +96,7 @@ export function PlayersScreen({
               }`}
             >
               <Sparkles className="w-4 h-4" />
-              <span>SOBRE POLAR · 200</span>
+              <span>SOBRE VENGADOR · 200</span>
             </button>
           )}
         </div>
@@ -112,7 +116,7 @@ export function PlayersScreen({
                 : 'bg-[#11243E] text-sky-200 hover:bg-[#193458]'
             }`}
           >
-            Todos (50)
+            Todos ({ANIMALS.length})
           </button>
           {RARITY_ORDER.map((r) => {
             const meta = RARITY_META[r];
@@ -137,12 +141,14 @@ export function PlayersScreen({
           })}
         </div>
 
-        <div className="flex items-center gap-1 bg-[#0D1E34] p-1 rounded-sm border border-sky-400/20">
+        <div className="flex items-center gap-1 bg-[#0D1E34] p-1 rounded-sm border border-sky-400/20 overflow-x-auto">
           {(
             [
               ['all', 'Todos'],
+              ['heroe', 'Héroes'],
+              ['villano', 'Villanos'],
               ['unlocked', 'Desbloqueados'],
-              ['lineup', 'En Alineación'],
+              ['lineup', 'Titulares'],
             ] as const
           ).map(([val, label]) => (
             <button
@@ -163,7 +169,7 @@ export function PlayersScreen({
         </div>
       </div>
 
-      {/* 50-player grid */}
+      {/* 60-character Marvel grid */}
       <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 content-start pb-6">
         {filtered.map((player) => {
           const isUnlocked = unlockedSet.has(player.id);
@@ -212,8 +218,11 @@ export function PlayersScreen({
                 <div className="font-pixel text-xs text-white truncate">
                   {player.name}
                 </div>
-                <div className="text-[11px] text-sky-200/70 truncate">
-                  {player.species} · {player.role}
+                <div className="text-[11px] text-sky-200/75 truncate">
+                  <span className={player.alignment === 'heroe' ? 'text-sky-300' : 'text-rose-400'}>
+                    {player.alignment === 'heroe' ? 'Héroe' : 'Villano'}
+                  </span>{' '}
+                  · {player.alias}
                 </div>
               </div>
 
@@ -296,7 +305,7 @@ export function PlayersScreen({
                 </button>
 
                 <span className="text-[11px] text-sky-300/70 mt-1">
-                  Toca al jugador para ver su gesto
+                  Toca al personaje para ver su gesto
                 </span>
               </div>
 
@@ -307,7 +316,10 @@ export function PlayersScreen({
                     {selected.name}
                   </h2>
                   <p className="text-xs text-sky-200/80">
-                    {selected.species} · Animación única activa
+                    <span className={selected.alignment === 'heroe' ? 'text-sky-300 font-semibold' : 'text-rose-400 font-semibold'}>
+                      {selected.alignment === 'heroe' ? 'Vengador / Héroe' : 'Villano Marvel'}
+                    </span>{' '}
+                    · {selected.alias} · {selected.role}
                   </p>
                 </div>
 

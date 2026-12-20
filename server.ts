@@ -166,7 +166,8 @@ async function startServer() {
         targetAiDifficulty: String(difficulty ?? 'comun'),
         formation: players.map((p: Record<string, unknown>) => ({
           name: String(p.name ?? ''),
-          species: String(p.species ?? ''),
+          alias: String(p.alias ?? p.species ?? ''),
+          alignment: String(p.alignment ?? ''),
           rarity: String(p.rarity ?? ''),
           strength: Number(p.strength ?? 50),
           speed: Number(p.speed ?? 50),
@@ -191,7 +192,7 @@ async function startServer() {
           {
             type: 'text',
             text:
-              'Animals Hockey 5v5 half-rink tactical lineup (zoneX=0 is own goal crease, zoneX=1 is center line):\n' +
+              'Avengers Hockey 5v5 half-rink tactical lineup (zoneX=0 is own goal crease, zoneX=1 is center line):\n' +
               JSON.stringify(summary),
           },
         ],
@@ -292,7 +293,7 @@ async function startServer() {
           {
             type: 'text',
             text:
-              'Animals Hockey 5v5 finished match summary:\n' +
+              'Avengers Hockey 5v5 finished match summary:\n' +
               JSON.stringify({
                 playerGoals: Number(stats.playerGoals ?? 0),
                 aiGoals: Number(stats.aiGoals ?? 0),
@@ -365,8 +366,62 @@ async function startServer() {
   });
 
   if (!IS_PROD) {
+    // Serve a WebSocket-free /@vite/client shim (HMR is disabled in AI Studio)
+    // so CSS injection and module hot contexts work without opening failing WebSockets.
+    app.get('/@vite/client', (_req, res) => {
+      res.type('application/javascript').send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -379,7 +434,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ANIMALS HOCKEY server running on http://0.0.0.0:${PORT}`);
+    console.log(`AVENGERS HOCKEY server running on http://0.0.0.0:${PORT}`);
   });
 }
 

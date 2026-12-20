@@ -62,7 +62,7 @@ export function LandscapeLockOverlay({ isPortrait }: LandscapeLockOverlayProps) 
             GIRA TU PANTALLA
           </h2>
           <p className="text-xs text-sky-200/80 mt-2 leading-relaxed">
-            ANIMALS HOCKEY se juega en formato horizontal para ver la pista completa y los controles sin recortes.
+            AVENGERS HOCKEY se juega en formato horizontal para ver la pista completa y los controles sin recortes.
           </p>
         </div>
 

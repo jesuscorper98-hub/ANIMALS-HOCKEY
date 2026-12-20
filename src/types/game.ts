@@ -6,6 +6,8 @@ export type Rarity =
   | 'mitico'
   | 'legendario';
 
+export type Alignment = 'heroe' | 'villano';
+
 export type AbilityEffectType =
   | 'power_shot'
   | 'shield'
@@ -36,77 +38,100 @@ export type AnimationStyle =
   | 'crown_glow'
   | 'tail_bounce';
 
-export type EarType =
+export type HeadStyle =
+  | 'iron_man'
+  | 'spider_mask'
+  | 'cap_helm'
+  | 'panther_mask'
+  | 'wolverine_mask'
+  | 'doom_hood'
+  | 'loki_horns'
+  | 'thor_helm'
+  | 'thanos_helm'
+  | 'venom_head'
+  | 'carnage_head'
+  | 'mysterio_dome'
+  | 'magneto_helm'
+  | 'galactus_helm'
+  | 'hela_crown'
+  | 'skull_flame'
+  | 'skull_red'
+  | 'skull_mask'
+  | 'antman_helm'
+  | 'ultron_head'
+  | 'scarlet_tiara'
+  | 'cyclops_visor'
+  | 'electro_star'
+  | 'goblin_hood'
+  | 'strange_hair'
+  | 'human_hero'
+  | 'human_long_hair'
+  | 'groot_head'
+  | 'rocket_head'
+  | 'rhino_helm'
+  | 'moon_hood'
+  | 'kang_helm'
+  | 'vision_head'
+  | 'iron_fist_mask'
+  | 'daredevil_mask'
+  | 'deadpool_mask'
+  | 'starlord_helm'
+  | 'falcon_goggles'
+  | 'bucky_mask'
+  | 'doc_ock_goggles'
+  | 'vulture_visor'
+  | 'shocker_mask'
+  | 'hulk_head'
+  | 'silver_head';
+
+export type ChestEmblem =
   | 'none'
-  | 'round'
-  | 'pointed'
-  | 'long_rabbit'
-  | 'floppy'
-  | 'cat'
-  | 'tufted'
-  | 'fin';
+  | 'arc_reactor'
+  | 'spider_logo'
+  | 'cap_star'
+  | 'punisher_skull'
+  | 'thor_discs'
+  | 'strange_eye'
+  | 'panther_necklace'
+  | 'moon_crescent'
+  | 'phoenix_bird'
+  | 'sentry_s'
+  | 'hulk_muscles'
+  | 'doom_clasps'
+  | 'iron_fist_dragon'
+  | 'dd_logo'
+  | 'marvel_star'
+  | 'x_belt'
+  | 'hydra_red'
+  | 'avengers_v'
+  | 'drax_tattoos'
+  | 'sand_stripes';
 
-export type HornType =
-  | 'none'
-  | 'bull'
-  | 'antlers'
-  | 'ram'
-  | 'rhino'
-  | 'narwhal'
-  | 'dragon'
-  | 'crown'
-  | 'crest';
-
-export type SnoutType =
-  | 'muzzle'
-  | 'beak_short'
-  | 'beak_hook'
-  | 'duck_bill'
-  | 'snout_pig'
-  | 'trunk'
-  | 'fangs'
-  | 'tusks'
-  | 'shark'
-  | 'reptile';
-
-export type TailType =
-  | 'none'
-  | 'bushy'
-  | 'cat'
-  | 'short'
-  | 'beaver'
-  | 'fin'
-  | 'feathers'
-  | 'reptile'
-  | 'dragon'
-  | 'tentacles';
-
-export type HelmetStyle =
-  | 'classic'
-  | 'visor'
-  | 'cage'
-  | 'pro_aero'
-  | 'viking'
-  | 'royal';
-
-export interface AnimalAnatomy {
-  earType: EarType;
-  hornType: HornType;
-  snoutType: SnoutType;
-  tailType: TailType;
-  hasWings?: boolean;
-  hasMane?: boolean;
-  pattern?: 'none' | 'stripes' | 'spots' | 'mask' | 'belly' | 'scar';
-  helmetStyle: HelmetStyle;
-  helmetColor: string;
-  visorColor: string;
-  jerseyPrimary: string;
-  jerseySecondary: string;
-  furPrimary: string;
-  furSecondary: string;
-  furAccent: string;
+export interface HeroCostume {
+  headStyle: HeadStyle;
+  chestEmblem: ChestEmblem;
+  skinColor: string;
+  hairColor: string;
+  suitPrimary: string;
+  suitSecondary: string;
+  suitAccent: string;
+  pantsColor: string;
   eyeColor: string;
   stickColor: string;
+  capeColor?: string;
+  capeCollar?: boolean;
+  bulky?: boolean; // Hulk, Thanos, Rhino, Venom, Galactus
+  hasWings?: boolean;
+  wingColor?: string;
+  hasShieldBack?: boolean;
+  hasDocOckArms?: boolean;
+  hasIronSpiderLegs?: boolean;
+  hasKatanas?: boolean;
+  hasInfinityGauntlet?: boolean;
+  hasClaws?: boolean;
+  hasMetalArm?: boolean;
+  auraStyle?: 'none' | 'lightning' | 'fire' | 'chaos' | 'cosmic' | 'magic' | 'gamma' | 'web';
+  auraColor?: string;
 }
 
 export interface PlayerAbility {
@@ -118,17 +143,18 @@ export interface PlayerAbility {
   powerMult: number;
 }
 
-export interface AnimalPlayer {
+export interface MarvelCharacter {
   id: string;
   number: number;
   name: string;
-  species: string;
+  alias: string;
+  alignment: Alignment;
   rarity: Rarity;
   role: 'Portero' | 'Defensa' | 'Centro' | 'Extremo' | 'Delantero';
   stats: {
-    strength: number; // 1-100: empujar rivales y resistencia física
-    speed: number; // 1-100: velocidad de patinaje
-    shooting: number; // 1-100: potencia y colocación de tiro
+    strength: number;
+    speed: number;
+    shooting: number;
   };
   ability: PlayerAbility;
   animation: {
@@ -137,8 +163,10 @@ export interface AnimalPlayer {
     greeting: string;
   };
   unlockCost: number;
-  anatomy: AnimalAnatomy;
+  costume: HeroCostume;
 }
+
+export type AnimalPlayer = MarvelCharacter;
 
 export interface LineupSlot {
   playerId: string;
@@ -197,8 +225,8 @@ export interface MatchSummaryData {
   playerGoals: number;
   aiGoals: number;
   difficulty: Rarity;
-  playerTeam: AnimalPlayer[];
-  aiTeam: AnimalPlayer[];
+  playerTeam: MarvelCharacter[];
+  aiTeam: MarvelCharacter[];
   shotsTaken: number;
   cleanTackles: number;
   foulsCommitted: number;

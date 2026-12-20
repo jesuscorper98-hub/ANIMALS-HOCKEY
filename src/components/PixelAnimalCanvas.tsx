@@ -36,11 +36,11 @@ export function PixelAnimalCanvas({
 
     let rafId = 0;
     const start = performance.now();
-    // High-resolution internal buffer tailored for crisp 40x40 pixel art
-    const internalSize = 160;
+    // Ultra-crisp 256x256 internal buffer for sharp 48x48 Marvel pixel art
+    const internalSize = 256;
     canvas.width = internalSize;
     canvas.height = internalSize;
-    const pixelSize = 3.9;
+    const pixelSize = 6.2;
 
     const renderFrame = (now: number) => {
       const elapsed = (now - start) / 1000;

@@ -71,7 +71,7 @@ export function PreMatchScreen({
               >
                 <PixelAnimalCanvas player={p} size={52} animate action="celebrate" facing={1} />
                 <span className="font-pixel text-[8px] text-white truncate w-full text-center mt-0.5">
-                  {p.name.split(' ')[0]}
+                  {p.name}
                 </span>
                 <span
                   className="text-[8px] font-mono font-bold truncate"
@@ -109,7 +109,7 @@ export function PreMatchScreen({
               >
                 <PixelAnimalCanvas player={p} size={52} animate action="celebrate" facing={-1} />
                 <span className="font-pixel text-[8px] text-white truncate w-full text-center mt-0.5">
-                  {p.name.split(' ')[0]}
+                  {p.name}
                 </span>
                 <span
                   className="text-[8px] font-mono font-bold truncate"

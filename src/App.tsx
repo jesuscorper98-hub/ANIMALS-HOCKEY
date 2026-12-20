@@ -41,7 +41,7 @@ import {
 } from './components/LandscapeLockOverlay';
 import { soundEngine } from './game/soundEngine';
 
-const STORAGE_KEY = 'animals_hockey_save_v1';
+const STORAGE_KEY = 'avengers_hockey_save_v1';
 
 interface SavedState {
   unlockedIds: string[];
@@ -66,7 +66,7 @@ function loadSavedState(): SavedState {
           )
         : DEFAULT_LINEUP;
       const lineup = validLineup.length > 0 ? validLineup : DEFAULT_LINEUP;
-      const coins = typeof parsed.coins === 'number' && parsed.coins >= 0 ? parsed.coins : 260;
+      const coins = typeof parsed.coins === 'number' && parsed.coins >= 0 ? parsed.coins : 400;
       const difficulty =
         parsed.difficulty && RARITY_ORDER.includes(parsed.difficulty)
           ? parsed.difficulty
@@ -79,7 +79,7 @@ function loadSavedState(): SavedState {
   return {
     unlockedIds: INITIAL_UNLOCKED_IDS,
     lineup: DEFAULT_LINEUP,
-    coins: 260,
+    coins: 400,
     difficulty: 'comun',
   };
 }
@@ -219,7 +219,7 @@ export default function App() {
             }}
             className="font-pixel text-sm sm:text-base tracking-wider text-sky-100 hover:text-sky-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            ANIMALS HOCKEY
+            AVENGERS HOCKEY
           </button>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -247,13 +247,13 @@ export default function App() {
               <div className="col-span-7 flex flex-col justify-between bg-[#09182D]/90 border-2 border-sky-400/45 rounded-sm p-4 sm:p-6 shadow-2xl">
                 <div>
                   <div className="text-[11px] font-mono text-sky-300 tracking-widest mb-1">
-                    TEMPORADA POLAR · 5V5 RETRO PIXEL ART
+                    MARVEL ICE ARENA · 5V5 RETRO PIXEL ART
                   </div>
                   <h1 className="font-pixel text-xl sm:text-3xl text-white leading-tight [text-wrap:balance]">
-                    ANIMALS HOCKEY
+                    AVENGERS HOCKEY
                   </h1>
                   <p className="text-xs text-sky-200/85 mt-1.5 max-w-lg leading-relaxed hidden sm:block">
-                    Arma tu quinteto entre 50 animales con trajes de hockey y habilidades únicas, coloca tu estrategia y domina el hielo.
+                    Forma tu escuadrón entre {ANIMALS.length} Vengadores y Villanos de Marvel con sus trajes reales en pixel art, poderes únicos y táctica sobre hielo.
                   </p>
                 </div>
 
@@ -286,7 +286,7 @@ export default function App() {
                       >
                         <PixelAnimalCanvas player={p} size={52} animate />
                         <span className="font-pixel text-[8px] sm:text-[9px] text-white truncate w-full text-center mt-0.5">
-                          {p.name.split(' ')[0]}
+                          {p.name}
                         </span>
                       </button>
                     ))}
@@ -328,7 +328,7 @@ export default function App() {
                     DIFICULTAD DE LA IA
                   </div>
                   <p className="text-[11px] text-sky-200/75 mb-2.5">
-                    Jugadores reales que usará la IA:
+                    Vengadores y villanos que usará la IA:
                   </p>
 
                   <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
@@ -378,7 +378,7 @@ export default function App() {
                       <div key={rival.id} className="flex flex-col items-center w-1/5">
                         <PixelAnimalCanvas player={rival} size={36} animate={false} facing={-1} />
                         <span className="text-[8px] text-sky-200/80 truncate w-full text-center">
-                          {rival.name.split(' ')[0]}
+                          {rival.name}
                         </span>
                       </div>
                     ))}
@@ -450,7 +450,7 @@ export default function App() {
             {(
               [
                 ['MENU', 'JUGAR', Play],
-                ['PLAYERS', 'JUGADORES', LayoutGrid],
+                ['PLAYERS', 'VENGADORES', LayoutGrid],
                 ['LINEUP', 'ALINEACIÓN', Users],
               ] as const
             ).map(([tab, label, Icon]) => {
