@@ -1,68 +1,82 @@
 import { useMemo, useState } from 'react';
-import { Lock, Sparkles, X, Check, Shield, Zap, Crosshair, Snowflake } from 'lucide-react';
-import { ANIMALS, RARITY_META, RARITY_ORDER } from '../data/animals';
+import {
+  Lock,
+  X,
+  Check,
+  Shield,
+  Zap,
+  Crosshair,
+  Snowflake,
+  Hand,
+  Eye,
+  ArrowUpCircle,
+  ShoppingBag,
+  Coins,
+  Crown,
+} from 'lucide-react';
+import { RARITY_META, RARITY_ORDER } from '../data/animals';
+import { MAX_CHARACTER_LEVEL, getStatForLevel, getUpgradeCost } from '../game/progression';
 import type { AnimalPlayer, LineupSlot, Rarity } from '../types/game';
 import { PixelAnimalCanvas } from './PixelAnimalCanvas';
+import { MjolnirIcon } from './MjolnirIcon';
 import { soundEngine } from '../game/soundEngine';
+import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 
 interface PlayersScreenProps {
+  animals: AnimalPlayer[];
   unlockedIds: string[];
   lineup: LineupSlot[];
   coins: number;
-  onUnlockPlayer: (player: AnimalPlayer) => void;
-  onOpenPack: () => AnimalPlayer | null;
+  avengerPoints: Record<string, number>;
+  onUpgradeCharacter: (playerId: string) => void;
   onToggleLineup: (playerId: string) => void;
+  onGoToShop: () => void;
 }
 
 export function PlayersScreen({
+  animals,
   unlockedIds,
   lineup,
   coins,
-  onUnlockPlayer,
-  onOpenPack,
+  avengerPoints,
+  onUpgradeCharacter,
   onToggleLineup,
+  onGoToShop,
 }: PlayersScreenProps) {
+  const compact = useIsCompactMobile();
   const [rarityFilter, setRarityFilter] = useState<'all' | Rarity>('all');
   const [statusFilter, setStatusFilter] = useState<
-    'all' | 'heroe' | 'villano' | 'unlocked' | 'lineup'
+    'all' | 'heroe' | 'villano' | 'portero' | 'unlocked' | 'lineup'
   >('all');
-  const [selected, setSelected] = useState<AnimalPlayer | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [greetingActive, setGreetingActive] = useState(false);
-  const [packMessage, setPackMessage] = useState<string | null>(null);
 
   const unlockedSet = useMemo(() => new Set(unlockedIds), [unlockedIds]);
   const lineupSet = useMemo(() => new Set(lineup.map((s) => s.playerId)), [lineup]);
 
+  const selected = useMemo(
+    () => (selectedId ? animals.find((a) => a.id === selectedId) ?? null : null),
+    [selectedId, animals],
+  );
+
   const filtered = useMemo(() => {
-    return ANIMALS.filter((a) => {
+    return animals.filter((a) => {
       if (rarityFilter !== 'all' && a.rarity !== rarityFilter) return false;
       if (statusFilter === 'heroe' && a.alignment !== 'heroe') return false;
       if (statusFilter === 'villano' && a.alignment !== 'villano') return false;
+      if (statusFilter === 'portero' && !a.isGoalkeeper) return false;
       if (statusFilter === 'unlocked' && !unlockedSet.has(a.id)) return false;
       if (statusFilter === 'lineup' && !lineupSet.has(a.id)) return false;
       return true;
     });
-  }, [rarityFilter, statusFilter, unlockedSet, lineupSet]);
+  }, [animals, rarityFilter, statusFilter, unlockedSet, lineupSet]);
 
-  const lockedCount = ANIMALS.length - unlockedIds.length;
-
-  const handlePack = () => {
-    soundEngine.playClick();
-    const won = onOpenPack();
-    if (won) {
-      soundEngine.playAbility();
-      setSelected(won);
-      setGreetingActive(true);
-      setPackMessage(`¡Nuevo personaje desbloqueado: ${won.name} (${RARITY_META[won.rarity].label})!`);
-      setTimeout(() => setGreetingActive(false), 1800);
-    }
-  };
+  const fieldLineupCount = lineup.slice(1).length;
 
   const handleOpenModal = (player: AnimalPlayer) => {
     soundEngine.playClick();
-    setSelected(player);
+    setSelectedId(player.id);
     setGreetingActive(false);
-    setPackMessage(null);
   };
 
   const handleTapModalSprite = () => {
@@ -71,52 +85,71 @@ export function PlayersScreen({
     setTimeout(() => setGreetingActive(false), 1600);
   };
 
+  const selectedCost = selected ? getUpgradeCost(selected.level) : null;
+  const selectedPts = selected ? avengerPoints[selected.id] ?? 0 : 0;
+  const canUpgradeSelected =
+    selected &&
+    unlockedSet.has(selected.id) &&
+    selectedCost !== null &&
+    coins >= selectedCost.coins &&
+    selectedPts >= selectedCost.points;
+
   return (
-    <div className="relative z-10 flex flex-col h-full w-full max-w-6xl mx-auto px-4 pt-3 pb-4 overflow-hidden">
+    <div
+      className={`relative z-10 flex flex-col h-full w-full max-w-6xl mx-auto overflow-hidden ${
+        compact ? 'pt-1.5 pb-1.5 px-1' : 'pt-3 pb-3'
+      }`}
+    >
       {/* Header strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-sky-400/20 shrink-0">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b border-emerald-400/25 shrink-0 ${
+          compact ? 'pb-1.5 pr-20' : 'pb-2.5 pr-24'
+        }`}
+      >
         <div>
-          <h1 className="font-pixel text-lg sm:text-xl text-sky-50 tracking-wide">
+          <h1
+            className={`font-pixel text-white tracking-wide ${
+              compact ? 'text-xs' : 'text-base sm:text-xl'
+            }`}
+          >
             VENGADORES Y VILLANOS
           </h1>
-          <p className="text-xs sm:text-sm text-sky-200/80 tabular-nums">
-            {unlockedIds.length} / {ANIMALS.length} desbloqueados · {lineup.length}/5 en alineación titular
+          <p className={`text-emerald-200/85 tabular-nums ${compact ? 'text-[10px]' : 'text-xs'}`}>
+            {unlockedIds.length} / {animals.length} desbloqueados · Nivel 1 (20) → Nivel 10 MAX (100) · Solo en Sobres
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          {lockedCount > 0 && (
-            <button
-              onClick={handlePack}
-              disabled={coins < 200}
-              className={`flex items-center gap-2 px-4 py-2 text-xs font-pixel border-2 transition-transform active:translate-y-0.5 whitespace-nowrap shrink-0 ${
-                coins >= 200
-                  ? 'bg-sky-500 hover:bg-sky-400 text-slate-950 border-sky-200 cursor-pointer'
-                  : 'bg-slate-800/80 text-slate-400 border-slate-700 cursor-not-allowed'
-              }`}
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>SOBRE VENGADOR · 200</span>
-            </button>
-          )}
-        </div>
+        <button
+          onClick={() => {
+            soundEngine.playClick();
+            onGoToShop();
+          }}
+          className={`flex items-center gap-1.5 font-pixel bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-white transition-transform active:translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer ${
+            compact ? 'px-2 py-1 text-[9px]' : 'px-3.5 py-2 text-xs'
+          }`}
+        >
+          <ShoppingBag className={compact ? 'w-3 h-3' : 'w-4 h-4'} />
+          <span>IR A LA TIENDA</span>
+        </button>
       </div>
 
       {/* Filters bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 shrink-0">
-        <div className="flex items-center gap-1 overflow-x-auto pb-1">
+      <div className={`flex flex-wrap items-center justify-between gap-1.5 shrink-0 ${compact ? 'py-1' : 'py-2'}`}>
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
           <button
             onClick={() => {
               soundEngine.playClick();
               setRarityFilter('all');
             }}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+            } ${
               rarityFilter === 'all'
-                ? 'bg-sky-500 text-slate-950'
-                : 'bg-[#11243E] text-sky-200 hover:bg-[#193458]'
+                ? 'bg-emerald-400 text-slate-950'
+                : 'bg-[#161C36] text-slate-200 hover:bg-[#222B52]'
             }`}
           >
-            Todos ({ANIMALS.length})
+            Todos ({animals.length})
           </button>
           {RARITY_ORDER.map((r) => {
             const meta = RARITY_META[r];
@@ -131,9 +164,11 @@ export function PlayersScreen({
                 style={{
                   borderColor: active ? meta.color : 'transparent',
                   color: active ? '#081322' : meta.text,
-                  backgroundColor: active ? meta.color : '#11243E',
+                  backgroundColor: active ? meta.color : '#161C36',
                 }}
-                className="px-3 py-1.5 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className={`font-semibold rounded-sm border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+                }`}
               >
                 {meta.label}
               </button>
@@ -141,13 +176,14 @@ export function PlayersScreen({
           })}
         </div>
 
-        <div className="flex items-center gap-1 bg-[#0D1E34] p-1 rounded-sm border border-sky-400/20 overflow-x-auto">
+        <div className="flex items-center gap-1 bg-[#12162C] p-0.5 rounded-sm border border-emerald-400/25 overflow-x-auto">
           {(
             [
               ['all', 'Todos'],
+              ['portero', 'Porteros'],
               ['heroe', 'Héroes'],
               ['villano', 'Villanos'],
-              ['unlocked', 'Desbloqueados'],
+              ['unlocked', 'Míos'],
               ['lineup', 'Titulares'],
             ] as const
           ).map(([val, label]) => (
@@ -157,10 +193,16 @@ export function PlayersScreen({
                 soundEngine.playClick();
                 setStatusFilter(val);
               }}
-              className={`px-2.5 py-1 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-xs'
+              } ${
                 statusFilter === val
-                  ? 'bg-sky-400 text-slate-950 font-semibold'
-                  : 'text-sky-200/80 hover:text-white'
+                  ? val === 'portero'
+                    ? 'bg-amber-400 text-slate-950 font-semibold'
+                    : val === 'villano'
+                      ? 'bg-rose-500 text-white font-semibold'
+                      : 'bg-emerald-400 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
               {label}
@@ -169,123 +211,202 @@ export function PlayersScreen({
         </div>
       </div>
 
-      {/* 60-character Marvel grid */}
-      <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 content-start pb-6">
+      {/* 72-character Marvel grid */}
+      <div
+        className={`flex-1 overflow-y-auto pr-1 grid content-start pb-4 ${
+          compact
+            ? 'grid-cols-4 gap-1.5'
+            : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5'
+        }`}
+      >
         {filtered.map((player) => {
           const isUnlocked = unlockedSet.has(player.id);
           const inLineup = lineupSet.has(player.id);
           const meta = RARITY_META[player.rarity];
+          const pts = avengerPoints[player.id] ?? 0;
+          const upCost = getUpgradeCost(player.level);
+          const canUpgrade =
+            isUnlocked &&
+            upCost !== null &&
+            coins >= upCost.coins &&
+            pts >= upCost.points;
+          const isMax = player.level >= MAX_CHARACTER_LEVEL;
 
           return (
             <button
               key={player.id}
               onClick={() => handleOpenModal(player)}
-              style={{ borderColor: inLineup ? '#38BDF8' : `${meta.color}66` }}
-              className={`group relative flex flex-col items-center p-3 text-left rounded-sm border-2 transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer ${
-                isUnlocked ? 'bg-[#10243E]/95' : 'bg-[#0B1729]/90'
-              }`}
+              style={{
+                borderColor: inLineup
+                  ? player.isGoalkeeper
+                    ? '#FBBF24'
+                    : '#34D399'
+                  : `${meta.color}77`,
+              }}
+              className={`group relative flex flex-col items-center text-left rounded-sm border-2 transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer ${
+                compact ? 'p-1.5' : 'p-2.5'
+              } ${isUnlocked ? 'bg-[#141A33]/95' : 'bg-[#0D1020]/90'}`}
             >
-              {/* Top line: number & lineup status (clean unboxed text) */}
-              <div className="w-full flex items-center justify-between text-[11px] font-mono tabular-nums mb-1">
+              {/* Top line: rarity & level / lock */}
+              <div
+                className={`w-full flex items-center justify-between font-mono tabular-nums mb-0.5 ${
+                  compact ? 'text-[8px]' : 'text-[10px]'
+                }`}
+              >
                 <span style={{ color: meta.text }} className="font-bold">
-                  {meta.shortLabel}
+                  {meta.shortLabel.slice(0, compact ? 4 : 10)}
                 </span>
-                {inLineup ? (
-                  <span className="text-sky-300 font-bold flex items-center gap-1">
-                    <Check className="w-3 h-3" /> TITULAR
-                  </span>
-                ) : !isUnlocked ? (
-                  <span className="text-slate-400 flex items-center gap-1">
-                    <Lock className="w-3 h-3" /> {player.unlockCost}
+                {isUnlocked ? (
+                  <span
+                    className={`font-bold flex items-center gap-0.5 ${
+                      isMax
+                        ? 'text-amber-300'
+                        : canUpgrade
+                          ? 'text-emerald-300 animate-pulse'
+                          : 'text-sky-300'
+                    }`}
+                  >
+                    {isMax ? 'MAX' : `NV ${player.level}`}
+                    {inLineup && <Check className="w-2.5 h-2.5" />}
                   </span>
                 ) : (
-                  <span className="text-sky-300/60">#{player.number}</span>
+                  <span className="text-slate-400 flex items-center gap-0.5">
+                    <Lock className="w-2.5 h-2.5" /> SOBRE
+                  </span>
                 )}
               </div>
 
-              {/* Crisp pixel sprite */}
-              <div className="relative my-1">
+              {/* Ultra-HD 64x64 pixel sprite */}
+              <div className="relative my-0.5">
                 <PixelAnimalCanvas
                   player={player}
-                  size={84}
+                  size={compact ? 56 : 86}
                   animate={isUnlocked}
                   locked={!isUnlocked}
                 />
               </div>
 
-              {/* Player identity */}
-              <div className="w-full text-center mt-1">
-                <div className="font-pixel text-xs text-white truncate">
+              {/* Character identity */}
+              <div className="w-full text-center mt-0.5">
+                <div
+                  className={`font-pixel text-white truncate ${
+                    compact ? 'text-[9px]' : 'text-xs'
+                  }`}
+                >
                   {player.name}
                 </div>
-                <div className="text-[11px] text-sky-200/75 truncate">
-                  <span className={player.alignment === 'heroe' ? 'text-sky-300' : 'text-rose-400'}>
-                    {player.alignment === 'heroe' ? 'Héroe' : 'Villano'}
-                  </span>{' '}
-                  · {player.alias}
+                <div
+                  className={`text-slate-300/80 truncate ${
+                    compact ? 'text-[8px]' : 'text-[10px]'
+                  }`}
+                >
+                  {player.isGoalkeeper ? (
+                    <span className="text-amber-300 font-semibold">Portero</span>
+                  ) : (
+                    <span className={player.alignment === 'heroe' ? 'text-emerald-300' : 'text-rose-400'}>
+                      {player.alignment === 'heroe' ? 'Héroe' : 'Villano'}
+                    </span>
+                  )}{' '}
+                  ·{' '}
+                  <span className="inline-flex items-center gap-0.5 text-sky-300 font-mono">
+                    <MjolnirIcon size={10} />
+                    {pts}
+                  </span>
                 </div>
               </div>
 
               {/* Compact 3-stat readout */}
-              <div className="w-full grid grid-cols-3 gap-1 mt-2 pt-2 border-t border-sky-400/15 text-center font-mono text-[11px] tabular-nums">
-                <div>
-                  <div className="text-[9px] text-sky-300/60">FUE</div>
-                  <div className="font-bold text-amber-300">{player.stats.strength}</div>
+              {player.isGoalkeeper && player.gkStats ? (
+                <div
+                  className={`w-full grid grid-cols-3 gap-0.5 mt-1.5 pt-1 border-t border-amber-400/20 text-center font-mono tabular-nums ${
+                    compact ? 'text-[9px]' : 'text-[11px]'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[8px] text-sky-300/75">VEL</div>
+                    <div className="font-bold text-sky-300">{player.gkStats.speed}</div>
+                  </div>
+                  <div>
+                    <div className="text-[8px] text-amber-300/75">PAR</div>
+                    <div className="font-bold text-amber-300">{player.gkStats.diving}</div>
+                  </div>
+                  <div>
+                    <div className="text-[8px] text-emerald-300/75">REF</div>
+                    <div className="font-bold text-emerald-300">{player.gkStats.reflexes}</div>
+                  </div>
                 </div>
-                <div>
-                  <div className="text-[9px] text-sky-300/60">VEL</div>
-                  <div className="font-bold text-sky-300">{player.stats.speed}</div>
+              ) : (
+                <div
+                  className={`w-full grid grid-cols-3 gap-0.5 mt-1.5 pt-1 border-t border-slate-500/20 text-center font-mono tabular-nums ${
+                    compact ? 'text-[9px]' : 'text-[11px]'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[8px] text-amber-300/75">FUE</div>
+                    <div className="font-bold text-amber-300">{player.stats.strength}</div>
+                  </div>
+                  <div>
+                    <div className="text-[8px] text-sky-300/75">VEL</div>
+                    <div className="font-bold text-sky-300">{player.stats.speed}</div>
+                  </div>
+                  <div>
+                    <div className="text-[8px] text-rose-300/75">TIR</div>
+                    <div className="font-bold text-rose-300">{player.stats.shooting}</div>
+                  </div>
                 </div>
-                <div>
-                  <div className="text-[9px] text-sky-300/60">TIR</div>
-                  <div className="font-bold text-rose-300">{player.stats.shooting}</div>
-                </div>
-              </div>
+              )}
             </button>
           );
         })}
       </div>
 
-      {/* Floating Modal for inspecting character sprite + stats + ability */}
+      {/* ==================== FLOATING CHARACTER INSPECT & UPGRADE MODAL ==================== */}
       {selected && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs"
-          onClick={() => setSelected(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/82 backdrop-blur-xs"
+          onClick={() => setSelectedId(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{ borderColor: RARITY_META[selected.rarity].color }}
-            className="relative w-full max-w-2xl bg-[#0D1E34] border-2 rounded-sm p-5 sm:p-6 shadow-2xl"
+            className={`relative w-full max-w-2xl bg-gradient-to-br from-[#161933] to-[#0D1326] border-2 rounded-sm shadow-2xl max-h-[94vh] overflow-y-auto ${
+              compact ? 'p-3' : 'p-5 sm:p-6'
+            }`}
           >
             <button
               onClick={() => {
                 soundEngine.playClick();
-                setSelected(null);
+                setSelectedId(null);
               }}
               aria-label="Cerrar ventana"
-              className="absolute top-3 right-3 p-2 text-sky-200 hover:text-white bg-[#152E4F] rounded-sm cursor-pointer"
+              className="absolute top-2.5 right-2.5 p-1.5 text-slate-200 hover:text-white bg-[#23294F] rounded-sm cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
 
-            {packMessage && (
-              <div className="mb-3 px-3 py-2 bg-sky-500/20 border border-sky-400/50 text-sky-200 text-xs font-semibold">
-                {packMessage}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-5 items-center">
-              {/* Left: Big live animated pixel sprite */}
-              <div className="sm:col-span-5 flex flex-col items-center justify-center bg-[#091526] border border-sky-400/20 rounded-sm p-4 relative">
-                <div className="text-[11px] font-mono text-sky-300/80 mb-1">
+            <div className="grid grid-cols-12 gap-3 sm:gap-5 items-center">
+              {/* Left: Live animated HD pixel sprite + Level & Avenger Points */}
+              <div className="col-span-5 flex flex-col items-center justify-center bg-[#0B0F21] border border-slate-500/25 rounded-sm p-3 relative">
+                <div className="text-[10px] font-mono text-slate-300 mb-1 text-center">
                   <span style={{ color: RARITY_META[selected.rarity].color }} className="font-bold">
                     {RARITY_META[selected.rarity].shortLabel}
                   </span>{' '}
-                  · #{selected.number} · {selected.role}
+                  ·{' '}
+                  <span
+                    className={
+                      selected.level >= MAX_CHARACTER_LEVEL
+                        ? 'text-amber-300 font-bold'
+                        : 'text-emerald-300 font-bold'
+                    }
+                  >
+                    {selected.level >= MAX_CHARACTER_LEVEL
+                      ? 'NIVEL MAX'
+                      : `NIVEL ${selected.level}/${MAX_CHARACTER_LEVEL}`}
+                  </span>
                 </div>
 
                 {greetingActive && (
-                  <div className="absolute top-9 px-2.5 py-1 bg-white text-slate-950 font-pixel text-[10px] rounded-sm shadow-md z-10">
+                  <div className="absolute top-8 px-2 py-0.5 bg-white text-slate-950 font-pixel text-[9px] rounded-sm shadow-md z-10">
                     {selected.animation.greeting}
                   </div>
                 )}
@@ -293,131 +414,228 @@ export function PlayersScreen({
                 <button
                   onClick={handleTapModalSprite}
                   title="Toca para saludar"
-                  className="cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-sm"
+                  className="cursor-pointer rounded-sm"
                 >
                   <PixelAnimalCanvas
                     player={selected}
-                    size={168}
+                    size={compact ? 116 : 168}
                     animate
                     action={greetingActive ? 'look_at_user' : 'idle'}
                     locked={!unlockedSet.has(selected.id)}
                   />
                 </button>
 
-                <span className="text-[11px] text-sky-300/70 mt-1">
-                  Toca al personaje para ver su gesto
-                </span>
+                {/* Thor Hammer Avenger Points pill */}
+                <div className="mt-1.5 flex items-center gap-1.5 bg-[#151B36] border border-sky-400/35 px-2.5 py-1 rounded-sm">
+                  <MjolnirIcon size={15} />
+                  <span className="font-mono text-xs font-bold text-sky-300 tabular-nums">
+                    {selectedPts} pts
+                  </span>
+                </div>
               </div>
 
-              {/* Right: Stats, Unique Ability & Action */}
-              <div className="sm:col-span-7 flex flex-col gap-3">
+              {/* Right: Stats, Rarity Ability, Upgrade Button & Lineup Button */}
+              <div className="col-span-7 flex flex-col gap-2.5">
                 <div>
-                  <h2 className="font-pixel text-lg sm:text-xl text-white">
+                  <h2
+                    className={`font-pixel text-white ${
+                      compact ? 'text-sm' : 'text-lg sm:text-xl'
+                    }`}
+                  >
                     {selected.name}
                   </h2>
-                  <p className="text-xs text-sky-200/80">
-                    <span className={selected.alignment === 'heroe' ? 'text-sky-300 font-semibold' : 'text-rose-400 font-semibold'}>
-                      {selected.alignment === 'heroe' ? 'Vengador / Héroe' : 'Villano Marvel'}
+                  <p className="text-[11px] sm:text-xs text-slate-300">
+                    <span
+                      className={
+                        selected.isGoalkeeper
+                          ? 'text-amber-300 font-semibold'
+                          : selected.alignment === 'heroe'
+                            ? 'text-emerald-300 font-semibold'
+                            : 'text-rose-400 font-semibold'
+                      }
+                    >
+                      {selected.isGoalkeeper
+                        ? 'Portero Exclusivo'
+                        : selected.alignment === 'heroe'
+                          ? 'Vengador / Héroe'
+                          : 'Villano Marvel'}
                     </span>{' '}
                     · {selected.alias} · {selected.role}
                   </p>
                 </div>
 
-                {/* 3 Core Stats */}
-                <div className="space-y-2.5 py-2 border-y border-sky-400/15">
-                  {[
-                    {
-                      label: 'Fuerza (Empujón)',
-                      value: selected.stats.strength,
-                      color: '#F59E0B',
-                      Icon: Shield,
-                    },
-                    {
-                      label: 'Velocidad (Patinaje)',
-                      value: selected.stats.speed,
-                      color: '#38BDF8',
-                      Icon: Zap,
-                    },
-                    {
-                      label: 'Tiro (Potencia y Colocación)',
-                      value: selected.stats.shooting,
-                      color: '#FB7185',
-                      Icon: Crosshair,
-                    },
-                  ].map(({ label, value, color, Icon }) => (
-                    <div key={label}>
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <span className="flex items-center gap-1.5 text-sky-100">
-                          <Icon className="w-3.5 h-3.5" style={{ color }} />
-                          {label}
-                        </span>
-                        <span className="font-mono font-bold tabular-nums text-white">
-                          {value} / 100
-                        </span>
+                {/* 3 Core Stats with Next-Level Preview */}
+                <div className="space-y-1.5 py-1.5 border-y border-slate-500/20">
+                  {(selected.isGoalkeeper && selected.gkStats
+                    ? [
+                        { label: 'Velocidad', value: selected.gkStats.speed, color: '#38BDF8', Icon: Zap },
+                        { label: 'Parada', value: selected.gkStats.diving, color: '#F59E0B', Icon: Hand },
+                        { label: 'Reflejos', value: selected.gkStats.reflexes, color: '#34D399', Icon: Eye },
+                      ]
+                    : [
+                        { label: 'Fuerza', value: selected.stats.strength, color: '#F59E0B', Icon: Shield },
+                        { label: 'Velocidad', value: selected.stats.speed, color: '#38BDF8', Icon: Zap },
+                        { label: 'Tiro', value: selected.stats.shooting, color: '#FB7185', Icon: Crosshair },
+                      ]
+                  ).map(({ label, value, color, Icon }) => {
+                    const nextVal =
+                      selected.level < MAX_CHARACTER_LEVEL
+                        ? getStatForLevel(selected.level + 1)
+                        : null;
+                    return (
+                      <div key={label}>
+                        <div className="flex items-center justify-between text-[11px] mb-0.5">
+                          <span className="flex items-center gap-1 text-slate-100">
+                            <Icon className="w-3.5 h-3.5" style={{ color }} />
+                            {label}
+                          </span>
+                          <span className="font-mono font-bold tabular-nums text-white">
+                            {value}
+                            {nextVal !== null && (
+                              <span className="text-emerald-300 text-[10px]"> → {nextVal}</span>
+                            )}
+                            <span className="text-slate-400"> / 100</span>
+                          </span>
+                        </div>
+                        <div className="w-full h-2 bg-[#080C1A] border border-slate-600/35 overflow-hidden">
+                          <div
+                            className="h-full transition-all duration-300"
+                            style={{ width: `${value}%`, backgroundColor: color }}
+                          />
+                        </div>
                       </div>
-                      <div className="w-full h-2.5 bg-[#081322] border border-sky-400/20 overflow-hidden">
-                        <div
-                          className="h-full transition-all duration-300"
-                          style={{ width: `${value}%`, backgroundColor: color }}
-                        />
-                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Unique Rarity-Tiered Ability OR Goalkeeper info */}
+                {selected.isGoalkeeper || !selected.ability ? (
+                  <div className="bg-[#0B0F21] border border-amber-400/40 p-2.5 rounded-sm">
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="font-pixel text-amber-300 flex items-center gap-1">
+                        <Hand className="w-3.5 h-3.5 text-amber-300" />
+                        GUARDIÁN DE PORTERÍA
+                      </span>
+                      <span className="text-[10px] text-amber-200/75">Mejorable NV 1–10</span>
                     </div>
-                  ))}
-                </div>
-
-                {/* Unique Ability */}
-                <div className="bg-[#091526] border border-sky-400/20 p-3 rounded-sm">
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="font-pixel text-sky-300 flex items-center gap-1.5">
-                      <Snowflake className="w-3.5 h-3.5" style={{ color: selected.ability.color }} />
-                      {selected.ability.name}
-                    </span>
-                    <span className="text-[11px] text-sky-200/70">Habilidad Única</span>
+                    <p className="text-[11px] text-slate-200/85 leading-snug">
+                      Solo juega de portero. Sube su nivel para aumentar sus salidas, paradas y reflejos hasta 100.
+                    </p>
                   </div>
-                  <p className="text-xs text-sky-100/85 leading-relaxed">
-                    {selected.ability.description}
-                  </p>
-                </div>
+                ) : (
+                  <div
+                    style={{ borderColor: `${RARITY_META[selected.rarity].color}55` }}
+                    className="bg-[#0B0F21] border p-2.5 rounded-sm"
+                  >
+                    <div className="flex items-center justify-between text-[11px] mb-0.5">
+                      <span className="font-pixel text-white flex items-center gap-1">
+                        <Snowflake
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: selected.ability.color }}
+                        />
+                        {selected.ability.name}
+                      </span>
+                      <span
+                        className="text-[10px] font-mono font-bold"
+                        style={{ color: RARITY_META[selected.rarity].color }}
+                      >
+                        {RARITY_META[selected.rarity].shortLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-200/85 leading-snug">
+                      {selected.ability.description}
+                    </p>
+                  </div>
+                )}
 
-                {/* Action Button */}
-                <div className="pt-1 flex items-center gap-3">
+                {/* Upgrade & Lineup Action Row */}
+                <div className="flex flex-col gap-1.5 pt-0.5">
                   {unlockedSet.has(selected.id) ? (
-                    <button
-                      onClick={() => {
-                        soundEngine.playClick();
-                        onToggleLineup(selected.id);
-                      }}
-                      className={`flex-1 py-2.5 px-4 font-pixel text-xs border-2 cursor-pointer transition-colors ${
-                        lineupSet.has(selected.id)
-                          ? 'bg-slate-800 text-rose-300 border-rose-400/60 hover:bg-rose-950/50'
-                          : 'bg-sky-500 text-slate-950 border-sky-200 hover:bg-sky-400'
-                      }`}
-                    >
-                      {lineupSet.has(selected.id)
-                        ? 'QUITAR DE ALINEACIÓN'
-                        : lineup.length >= 5
-                          ? 'ALINEACIÓN LLENA (5/5)'
-                          : 'AÑADIR A ALINEACIÓN'}
-                    </button>
+                    <>
+                      {/* LEVEL UPGRADE BUTTON */}
+                      {selectedCost === null ? (
+                        <div className="flex items-center justify-center gap-2 py-2 px-3 font-pixel text-xs bg-amber-400/20 text-amber-300 border-2 border-amber-400 rounded-sm">
+                          <Crown className="w-4 h-4" />
+                          <span>NIVEL MAX (100 EN TODO)</span>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            if (!canUpgradeSelected) return;
+                            soundEngine.playAbility();
+                            onUpgradeCharacter(selected.id);
+                            setGreetingActive(true);
+                            setTimeout(() => setGreetingActive(false), 1200);
+                          }}
+                          disabled={!canUpgradeSelected}
+                          className={`w-full flex items-center justify-center flex-wrap gap-2 py-2 px-3 font-pixel text-[10px] sm:text-xs border-2 transition-colors ${
+                            canUpgradeSelected
+                              ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-white cursor-pointer'
+                              : 'bg-slate-800/90 text-slate-400 border-slate-700 cursor-not-allowed'
+                          }`}
+                        >
+                          <ArrowUpCircle className="w-4 h-4 shrink-0" />
+                          <span>MEJORAR A NV {selected.level + 1}</span>
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
+                            <Coins className="w-3 h-3" />
+                            {selectedCost.coins}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
+                            <MjolnirIcon size={13} />
+                            {selectedPts}/{selectedCost.points}
+                          </span>
+                        </button>
+                      )}
+
+                      {/* LINEUP BUTTON */}
+                      {selected.isGoalkeeper ? (
+                        <button
+                          disabled={lineup[0]?.playerId === selected.id}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onToggleLineup(selected.id);
+                          }}
+                          className={`w-full py-2 px-3 font-pixel text-[10px] sm:text-xs border-2 transition-colors ${
+                            lineup[0]?.playerId === selected.id
+                              ? 'bg-amber-950/60 text-amber-300 border-amber-400/60 cursor-default'
+                              : 'bg-amber-400 text-slate-950 border-amber-200 hover:bg-amber-300 cursor-pointer'
+                          }`}
+                        >
+                          {lineup[0]?.playerId === selected.id
+                            ? 'PORTERO TITULAR ACTUAL'
+                            : 'PONER DE PORTERO TITULAR'}
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onToggleLineup(selected.id);
+                          }}
+                          className={`w-full py-2 px-3 font-pixel text-[10px] sm:text-xs border-2 cursor-pointer transition-colors ${
+                            lineupSet.has(selected.id)
+                              ? 'bg-slate-800 text-rose-300 border-rose-400/60 hover:bg-rose-950/50'
+                              : 'bg-sky-400 text-slate-950 border-white hover:bg-sky-300'
+                          }`}
+                        >
+                          {lineupSet.has(selected.id)
+                            ? 'QUITAR DE ALINEACIÓN'
+                            : fieldLineupCount >= 4
+                              ? 'CAMPO LLENO (4/4)'
+                              : 'AÑADIR A ALINEACIÓN'}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <button
                       onClick={() => {
-                        if (coins >= selected.unlockCost) {
-                          soundEngine.playAbility();
-                          onUnlockPlayer(selected);
-                          setGreetingActive(true);
-                        }
+                        soundEngine.playClick();
+                        setSelectedId(null);
+                        onGoToShop();
                       }}
-                      disabled={coins < selected.unlockCost}
-                      className={`flex-1 py-2.5 px-4 font-pixel text-xs border-2 transition-colors ${
-                        coins >= selected.unlockCost
-                          ? 'bg-amber-400 text-slate-950 border-amber-200 hover:bg-amber-300 cursor-pointer'
-                          : 'bg-slate-800 text-slate-400 border-slate-700 cursor-not-allowed'
-                      }`}
+                      className="w-full flex items-center justify-center gap-2 py-2.5 px-4 font-pixel text-xs bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-white cursor-pointer"
                     >
-                      {coins >= selected.unlockCost
-                        ? `DESBLOQUEAR · ${selected.unlockCost} MONEDAS`
-                        : `FALTAN ${selected.unlockCost - coins} MONEDAS`}
+                      <ShoppingBag className="w-4 h-4" />
+                      <span>SOLO EN SOBRES · IR A LA TIENDA</span>
                     </button>
                   )}
                 </div>

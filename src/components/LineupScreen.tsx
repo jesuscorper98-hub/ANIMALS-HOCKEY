@@ -10,11 +10,14 @@ import type {
 import { drawAnimalHockeySprite } from '../game/pixelSpriteEngine';
 import { soundEngine } from '../game/soundEngine';
 import { PixelAnimalCanvas } from './PixelAnimalCanvas';
+import { MAX_CHARACTER_LEVEL } from '../game/progression';
+import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 
 interface LineupScreenProps {
   lineup: LineupSlot[];
   unlockedIds: string[];
   difficulty: Rarity;
+  leveledById: Record<string, AnimalPlayer>;
   onChangeLineup: (next: LineupSlot[]) => void;
 }
 
@@ -30,8 +33,10 @@ export function LineupScreen({
   lineup,
   unlockedIds,
   difficulty,
+  leveledById,
   onChangeLineup,
 }: LineupScreenProps) {
+  const compact = useIsCompactMobile();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const [lookingSlotIdx, setLookingSlotIdx] = useState<number | null>(null);
@@ -48,14 +53,17 @@ export function LineupScreen({
   const lineupPlayers = useMemo(
     () =>
       lineup
-        .map((slot) => ({ slot, player: ANIMAL_BY_ID[slot.playerId] }))
+        .map((slot) => ({ slot, player: leveledById[slot.playerId] ?? ANIMAL_BY_ID[slot.playerId] }))
         .filter((x): x is { slot: LineupSlot; player: AnimalPlayer } => Boolean(x.player)),
-    [lineup],
+    [lineup, leveledById],
   );
 
   const unlockedPlayers = useMemo(
-    () => unlockedIds.map((id) => ANIMAL_BY_ID[id]).filter(Boolean) as AnimalPlayer[],
-    [unlockedIds],
+    () =>
+      unlockedIds
+        .map((id) => leveledById[id] ?? ANIMAL_BY_ID[id])
+        .filter(Boolean) as AnimalPlayer[],
+    [unlockedIds, leveledById],
   );
 
   const lineupIds = useMemo(() => new Set(lineup.map((s) => s.playerId)), [lineup]);
@@ -195,26 +203,28 @@ export function LineupScreen({
         ctx.save();
         ctx.strokeStyle = isDragging
           ? '#FBBF24'
-          : isSelected
-            ? '#0284C7'
-            : 'rgba(14, 116, 144, 0.4)';
-        ctx.lineWidth = isSelected || isDragging ? 3 : 1.5;
+          : idx === 0
+            ? '#F59E0B'
+            : isSelected
+              ? '#0284C7'
+              : 'rgba(14, 116, 144, 0.4)';
+        ctx.lineWidth = isSelected || isDragging || idx === 0 ? 3 : 1.5;
         ctx.beginPath();
         ctx.ellipse(px, py + 20, 22, 9, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
 
-        // Draw animated high-res pixel sprite!
-        drawAnimalHockeySprite(ctx, player, px, py - 4, isDragging ? 2.15 : 1.95, t, {
+        // Draw animated ultra-HD 96x96 Marvel pixel sprite!
+        drawAnimalHockeySprite(ctx, player, px, py - 6, isDragging ? 2.3 : 2.1, t, {
           action: isDragging ? 'skate' : isLooking ? 'look_at_user' : 'idle',
           facing: 1,
         });
 
         // Name plate underneath
-        const tag = `${player.name}`;
+        const tag = idx === 0 ? `POR · ${player.name}` : player.name;
         ctx.font = 'bold 10px "Plus Jakarta Sans", sans-serif';
         const tw = ctx.measureText(tag).width + 10;
-        ctx.fillStyle = isSelected ? '#0284C7' : 'rgba(8, 19, 34, 0.85)';
+        ctx.fillStyle = idx === 0 ? '#B45309' : isSelected ? '#0284C7' : 'rgba(8, 19, 34, 0.85)';
         ctx.fillRect(Math.round(px - tw / 2), Math.round(py + 24), Math.round(tw), 16);
         ctx.fillStyle = '#FFFFFF';
         ctx.textAlign = 'center';
@@ -294,8 +304,17 @@ export function LineupScreen({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (draggingIdx === null) return;
     const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+    // Slot 0 (Goalkeeper) stays inside the goal crease; Field players stay outside the goal crease!
+    const clampedX =
+      draggingIdx === 0
+        ? Math.max(0.08, Math.min(0.18, nx))
+        : Math.max(0.22, Math.min(0.92, nx));
+    const clampedY =
+      draggingIdx === 0
+        ? Math.max(0.32, Math.min(0.68, ny))
+        : Math.max(0.12, Math.min(0.88, ny));
     const updated = lineup.map((slot, i) =>
-      i === draggingIdx ? { ...slot, x: nx, y: ny } : slot,
+      i === draggingIdx ? { ...slot, x: clampedX, y: clampedY } : slot,
     );
     onChangeLineup(updated);
   };
@@ -306,6 +325,11 @@ export function LineupScreen({
   };
 
   const handleSwapPlayer = (newPlayerId: string) => {
+    const candidate = ANIMAL_BY_ID[newPlayerId];
+    if (!candidate) return;
+    // Strict rule: ONLY goalkeepers in slot 0, ONLY outfield players in slots 1-4!
+    if (activeSwapSlot === 0 && !candidate.isGoalkeeper) return;
+    if (activeSwapSlot > 0 && candidate.isGoalkeeper) return;
     soundEngine.playClick();
     if (lineupIds.has(newPlayerId)) return;
     const next = lineup.map((slot, idx) =>
@@ -342,7 +366,7 @@ export function LineupScreen({
           strength: player.stats.strength,
           speed: player.stats.speed,
           shooting: player.stats.shooting,
-          abilityName: player.ability.name,
+          abilityName: player.ability?.name ?? 'Portero especialista (sin habilidad)',
           x: Number(slot.x.toFixed(2)),
           y: Number(slot.y.toFixed(2)),
         })),
@@ -370,29 +394,47 @@ export function LineupScreen({
   const selectedSlotPlayer = lineupPlayers[activeSwapSlot]?.player;
 
   return (
-    <div className="relative z-10 flex flex-col h-full w-full max-w-6xl mx-auto px-4 pt-3 pb-4 overflow-hidden">
+    <div
+      className={`relative z-10 flex flex-col h-full w-full max-w-6xl mx-auto overflow-hidden ${
+        compact ? 'px-1 pt-1.5 pb-1.5' : 'px-4 pt-3 pb-4'
+      }`}
+    >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-sky-400/20 shrink-0">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b border-sky-400/25 shrink-0 ${
+          compact ? 'pb-1.5 pr-20' : 'pb-2.5 pr-24'
+        }`}
+      >
         <div>
-          <h1 className="font-pixel text-lg sm:text-xl text-sky-50">
-            ALINEACIÓN TÁCTICA (5 TITULARES)
+          <h1
+            className={`font-pixel text-white ${
+              compact ? 'text-xs' : 'text-base sm:text-xl'
+            }`}
+          >
+            ALINEACIÓN TÁCTICA (1 POR + 4 CAMPO)
           </h1>
-          <p className="text-xs sm:text-sm text-sky-200/80">
-            Arrastra tus Vengadores y Villanos sobre el medio campo · Tócalos para que te miren
-          </p>
+          {!compact && (
+            <p className="text-xs text-sky-200/80">
+              Solo porteros pueden ocupar la portería · Arrastra para ajustar tu estrategia
+            </p>
+          )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             onClick={handleResetFormation}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#132946] hover:bg-[#1B3960] text-sky-100 border border-sky-400/30 rounded-sm cursor-pointer whitespace-nowrap shrink-0"
+            className={`flex items-center gap-1 font-semibold bg-[#171C36] hover:bg-[#222B52] text-sky-100 border border-sky-400/35 rounded-sm cursor-pointer whitespace-nowrap shrink-0 ${
+              compact ? 'px-2 py-1 text-[10px]' : 'px-3 py-2 text-xs'
+            }`}
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Resetear Posiciones</span>
+            <span>Resetear</span>
           </button>
           <button
             onClick={handleAnalyzeTactics}
             disabled={reviewLoading || lineupPlayers.length !== 5}
-            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-pixel bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 border-2 border-sky-200 cursor-pointer whitespace-nowrap shrink-0"
+            className={`flex items-center gap-1 font-pixel bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 border-2 border-white cursor-pointer whitespace-nowrap shrink-0 ${
+              compact ? 'px-2 py-1 text-[9px]' : 'px-3.5 py-2 text-xs'
+            }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>{reviewLoading ? 'EVALUANDO...' : 'ANALIZAR TÁCTICA'}</span>
@@ -401,7 +443,7 @@ export function LineupScreen({
       </div>
 
       {/* Main split layout: Half-rink canvas left, Bench & Gemini Decision 2 review right */}
-      <div className="flex-1 grid grid-cols-12 gap-3 sm:gap-4 pt-2.5 overflow-hidden">
+      <div className={`flex-1 grid grid-cols-12 overflow-hidden ${compact ? 'gap-2 pt-1.5' : 'gap-3 sm:gap-4 pt-2.5'}`}>
         {/* Half-Rink Interactive Board */}
         <div className="col-span-7 flex flex-col gap-2 min-h-0 overflow-y-auto">
           <div className="relative w-full aspect-[14/9] max-h-[68vh] bg-[#071324] border-2 border-sky-400/35 rounded-sm overflow-hidden shadow-lg shrink-0">
@@ -474,9 +516,9 @@ export function LineupScreen({
         {/* Right Column: Active 5 slots & Bench swap */}
         <div className="col-span-5 flex flex-col bg-[#0D1E34]/95 border border-sky-400/25 rounded-sm p-3 min-h-0 overflow-hidden">
           <div className="text-xs font-pixel text-sky-300 mb-2">
-            TITULARES EN PISTA (ELIGE UNO PARA CAMBIAR)
+            TITULARES (ELIGE PORTERO O CAMPO PARA CAMBIAR)
           </div>
-          <div className="grid grid-cols-5 gap-1.5 mb-3 shrink-0">
+          <div className="grid grid-cols-5 gap-1.5 mb-2.5 shrink-0">
             {lineupPlayers.map(({ player }, idx) => (
               <button
                 key={player.id}
@@ -487,11 +529,22 @@ export function LineupScreen({
                 }}
                 className={`flex flex-col items-center p-1.5 rounded-sm border transition-colors cursor-pointer ${
                   activeSwapSlot === idx
-                    ? 'bg-sky-500/20 border-sky-400'
-                    : 'bg-[#091526] border-sky-400/15 hover:border-sky-400/40'
+                    ? idx === 0
+                      ? 'bg-amber-500/25 border-amber-400'
+                      : 'bg-sky-500/20 border-sky-400'
+                    : idx === 0
+                      ? 'bg-[#171B24] border-amber-400/40 hover:border-amber-300'
+                      : 'bg-[#091526] border-sky-400/15 hover:border-sky-400/40'
                 }`}
               >
-                <PixelAnimalCanvas player={player} size={42} animate={false} />
+                <span
+                  className={`font-mono text-[8px] font-bold leading-none mb-0.5 ${
+                    idx === 0 ? 'text-amber-300' : 'text-sky-300/60'
+                  }`}
+                >
+                  {idx === 0 ? 'POR' : `J${idx}`}
+                </span>
+                <PixelAnimalCanvas player={player} size={40} animate={false} />
                 <span className="text-[9px] text-white truncate w-full text-center mt-0.5">
                   {player.name}
                 </span>
@@ -501,53 +554,84 @@ export function LineupScreen({
 
           {selectedSlotPlayer && (
             <div className="text-xs text-sky-200/85 pb-2 mb-2 border-b border-sky-400/15 shrink-0">
-              Cambiando a <strong className="text-white">{selectedSlotPlayer.name}</strong> ({selectedSlotPlayer.role}) · FUE{' '}
-              <span className="font-mono text-amber-300">{selectedSlotPlayer.stats.strength}</span> · VEL{' '}
-              <span className="font-mono text-sky-300">{selectedSlotPlayer.stats.speed}</span> · TIR{' '}
-              <span className="font-mono text-rose-300">{selectedSlotPlayer.stats.shooting}</span>
+              Cambiando{' '}
+              <strong className={activeSwapSlot === 0 ? 'text-amber-300' : 'text-white'}>
+                {selectedSlotPlayer.name}
+              </strong>{' '}
+              ({selectedSlotPlayer.role}) ·{' '}
+              {selectedSlotPlayer.isGoalkeeper && selectedSlotPlayer.gkStats ? (
+                <>
+                  VEL <span className="font-mono text-sky-300">{selectedSlotPlayer.gkStats.speed}</span>{' '}
+                  · PAR <span className="font-mono text-amber-300">{selectedSlotPlayer.gkStats.diving}</span>{' '}
+                  · REF <span className="font-mono text-emerald-300">{selectedSlotPlayer.gkStats.reflexes}</span>
+                </>
+              ) : (
+                <>
+                  FUE <span className="font-mono text-amber-300">{selectedSlotPlayer.stats.strength}</span>{' '}
+                  · VEL <span className="font-mono text-sky-300">{selectedSlotPlayer.stats.speed}</span>{' '}
+                  · TIR <span className="font-mono text-rose-300">{selectedSlotPlayer.stats.shooting}</span>
+                </>
+              )}
             </div>
           )}
 
           <div className="text-xs font-semibold text-sky-200/75 mb-1.5 shrink-0">
-            Banquillo desbloqueado ({unlockedPlayers.length})
+            {activeSwapSlot === 0
+              ? `Porteros desbloqueados (${unlockedPlayers.filter((p) => p.isGoalkeeper).length})`
+              : `Jugadores de campo desbloqueados (${unlockedPlayers.filter((p) => !p.isGoalkeeper).length})`}
           </div>
           <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-            {unlockedPlayers.map((p) => {
-              const inTeam = lineupIds.has(p.id);
-              const meta = RARITY_META[p.rarity];
-              return (
-                <button
-                  key={p.id}
-                  disabled={inTeam}
-                  onClick={() => handleSwapPlayer(p.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm border text-left transition-colors ${
-                    inTeam
-                      ? 'bg-[#081220]/70 border-sky-400/10 opacity-55 cursor-default'
-                      : 'bg-[#10243E] border-sky-400/20 hover:border-sky-400 cursor-pointer'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <PixelAnimalCanvas player={p} size={36} animate={false} />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate">
-                        {p.name}
-                      </div>
-                      <div className="text-[11px] truncate" style={{ color: meta.text }}>
-                        {meta.label} · {p.role}
+            {unlockedPlayers
+              .filter((p) => (activeSwapSlot === 0 ? p.isGoalkeeper : !p.isGoalkeeper))
+              .map((p) => {
+                const inTeam = lineupIds.has(p.id);
+                const meta = RARITY_META[p.rarity];
+                return (
+                  <button
+                    key={p.id}
+                    disabled={inTeam}
+                    onClick={() => handleSwapPlayer(p.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm border text-left transition-colors ${
+                      inTeam
+                        ? 'bg-[#081220]/70 border-sky-400/10 opacity-55 cursor-default'
+                        : 'bg-[#10243E] border-sky-400/20 hover:border-sky-400 cursor-pointer'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <PixelAnimalCanvas player={p} size={compact ? 28 : 36} animate={false} />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">
+                          {p.name}{' '}
+                          <span className="font-mono text-[10px] text-emerald-300">
+                            {p.level >= MAX_CHARACTER_LEVEL ? 'MAX' : `NV${p.level}`}
+                          </span>
+                        </div>
+                        <div className="text-[10px] truncate" style={{ color: meta.text }}>
+                          {meta.label} · {p.role}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums shrink-0">
-                    <span className="text-amber-300">{p.stats.strength}</span>
-                    <span className="text-sky-300">{p.stats.speed}</span>
-                    <span className="text-rose-300">{p.stats.shooting}</span>
-                    <span className="text-[10px] font-sans font-bold text-sky-300 ml-1">
-                      {inTeam ? 'TITULAR' : 'ELEGIR'}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                    <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums shrink-0">
+                      {p.isGoalkeeper && p.gkStats ? (
+                        <>
+                          <span className="text-sky-300">{p.gkStats.speed}</span>
+                          <span className="text-amber-300">{p.gkStats.diving}</span>
+                          <span className="text-emerald-300">{p.gkStats.reflexes}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-amber-300">{p.stats.strength}</span>
+                          <span className="text-sky-300">{p.stats.speed}</span>
+                          <span className="text-rose-300">{p.stats.shooting}</span>
+                        </>
+                      )}
+                      <span className="text-[10px] font-sans font-bold text-sky-300 ml-1">
+                        {inTeam ? 'TITULAR' : 'ELEGIR'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
           </div>
         </div>
       </div>

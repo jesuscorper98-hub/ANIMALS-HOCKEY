@@ -36,11 +36,11 @@ export function PixelAnimalCanvas({
 
     let rafId = 0;
     const start = performance.now();
-    // Ultra-crisp 256x256 internal buffer for sharp 48x48 Marvel pixel art
-    const internalSize = 256;
+    // Ultra-crisp 576x576 internal buffer for razor-sharp 96x96 Capcom/SNK HD Marvel pixel art
+    const internalSize = 576;
     canvas.width = internalSize;
     canvas.height = internalSize;
-    const pixelSize = 6.2;
+    const pixelSize = 14.5;
 
     const renderFrame = (now: number) => {
       const elapsed = (now - start) / 1000;
@@ -55,8 +55,8 @@ export function PixelAnimalCanvas({
       drawAnimalHockeySprite(
         ctx,
         player,
-        internalSize / 2,
-        internalSize * 0.57,
+        internalSize * 0.48,
+        internalSize * 0.59,
         pixelSize,
         animate ? elapsed : 0.4,
         {

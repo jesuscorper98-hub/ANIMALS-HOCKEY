@@ -21,6 +21,7 @@ import type {
 } from '../types/game';
 import { drawAnimalHockeySprite, type SpriteAction } from '../game/pixelSpriteEngine';
 import { soundEngine } from '../game/soundEngine';
+import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 
 interface HockeyMatchScreenProps {
   playerTeam: AnimalPlayer[];
@@ -42,9 +43,15 @@ const ICE_RIGHT = WORLD_W - RINK_PAD_X;
 const ICE_TOP = RINK_PAD_Y;
 const ICE_BOTTOM = WORLD_H - RINK_PAD_Y;
 const GOAL_DEPTH = 48;
-const GOAL_HALF_H = 92;
+const GOAL_HALF_H = 104;
 const GOAL_LINE_LEFT = ICE_LEFT + 95;
 const GOAL_LINE_RIGHT = ICE_RIGHT - 95;
+
+// Out-of-bounds playing field lines (Líneas de banda y líneas de fondo)
+const FIELD_LEFT = GOAL_LINE_LEFT;
+const FIELD_RIGHT = GOAL_LINE_RIGHT;
+const FIELD_TOP = ICE_TOP + 22;
+const FIELD_BOTTOM = ICE_BOTTOM - 22;
 
 // Wider horizontal logical camera view => shows more of the rink in mandatory landscape while keeping identical FOV across PC, Tablet & Mobile!
 const CAM_VIEW_W = 1240;
@@ -69,7 +76,10 @@ interface SkaterEntity {
   abilityCharge: number; // 0..100
   abilityUntil: number;
   shieldUntil: number;
+  paralyzeShieldUntil: number;
   frozenUntil: number;
+  shockedUntil: number;
+  webbedUntil: number;
   stunUntil: number;
   tackleUntil: number;
   tackleCooldownUntil: number;
@@ -77,6 +87,8 @@ interface SkaterEntity {
   tackleDirY: number;
   tackleHitDone: boolean;
   shootAnimUntil: number;
+  diveUntil: number;
+  gkHoldSince: number;
   penalizedUntil: number;
   pickupLockUntil: number;
   warnings: number;
@@ -104,6 +116,19 @@ interface IceParticle {
   maxLife: number;
   color: string;
   size: number;
+}
+
+interface AbilityVfx {
+  kind: 'ring' | 'bolt' | 'beam' | 'portal' | 'web' | 'nova';
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  color: string;
+  color2?: string;
+  radius: number;
+  createdAt: number;
+  expiresAt: number;
 }
 
 interface JoystickState {
@@ -151,6 +176,7 @@ export function HockeyMatchScreen({
   onExitToMenu,
 }: HockeyMatchScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const compact = useIsCompactMobile();
 
   // Device detection (touch mobile/tablet vs PC keyboard+mouse) with optional preview toggle
   const [isTouchMode, setIsTouchMode] = useState<boolean>(() => {
@@ -171,14 +197,16 @@ export function HockeyMatchScreen({
     playerSide: 'left' as 'left' | 'right',
     playerGoals: 0,
     aiGoals: 0,
-    controlledName: playerTeam[0]?.name ?? '',
-    controlledAbilityName: playerTeam[0]?.ability.name ?? '',
+    controlledName: playerTeam[1]?.name ?? playerTeam[0]?.name ?? '',
+    controlledIsGk: false,
+    controlledAbilityName: playerTeam[1]?.ability?.name ?? 'Portero',
     controlledAbilityCharge: 0,
     controlledAbilityColor: '#38BDF8',
     controlledStamina: 100,
     hasPuck: false,
     lobMode: false,
     goalBanner: null as { scorer: string; team: 'player' | 'ai' } | null,
+    setPieceBanner: null as { title: string; subtitle: string; team: 'player' | 'ai' } | null,
     refereeBanner: null as RefereeBanner | null,
   });
 
@@ -213,6 +241,7 @@ export function HockeyMatchScreen({
     skaters: SkaterEntity[];
     puck: PuckEntity;
     particles: IceParticle[];
+    activeVfx: AbilityVfx[];
     controlledId: string;
     clockSec: number;
     half: 1 | 2;
@@ -222,6 +251,8 @@ export function HockeyMatchScreen({
     aiGoals: number;
     goalFreezeUntil: number;
     goalBanner: { scorer: string; team: 'player' | 'ai' } | null;
+    setPieceFreezeUntil: number;
+    setPieceBanner: { title: string; subtitle: string; team: 'player' | 'ai'; expiresAt: number } | null;
     refereeBanner: RefereeBanner | null;
     refereeBusy: boolean;
     camX: number;
@@ -346,7 +377,10 @@ export function HockeyMatchScreen({
         abilityCharge: 35,
         abilityUntil: 0,
         shieldUntil: 0,
+        paralyzeShieldUntil: 0,
         frozenUntil: 0,
+        shockedUntil: 0,
+        webbedUntil: 0,
         stunUntil: 0,
         tackleUntil: 0,
         tackleCooldownUntil: 0,
@@ -354,6 +388,8 @@ export function HockeyMatchScreen({
         tackleDirY: 0,
         tackleHitDone: false,
         shootAnimUntil: 0,
+        diveUntil: 0,
+        gkHoldSince: 0,
         penalizedUntil: 0,
         pickupLockUntil: 0,
         warnings: 0,
@@ -378,7 +414,10 @@ export function HockeyMatchScreen({
         abilityCharge: 25,
         abilityUntil: 0,
         shieldUntil: 0,
+        paralyzeShieldUntil: 0,
         frozenUntil: 0,
+        shockedUntil: 0,
+        webbedUntil: 0,
         stunUntil: 0,
         tackleUntil: 0,
         tackleCooldownUntil: 0,
@@ -386,17 +425,19 @@ export function HockeyMatchScreen({
         tackleDirY: 0,
         tackleHitDone: false,
         shootAnimUntil: 0,
+        diveUntil: 0,
+        gkHoldSince: 0,
         penalizedUntil: 0,
         pickupLockUntil: 0,
         warnings: 0,
       });
     });
 
-    // Pick forward-most player initially
+    // Pick forward-most OUTFIELD player initially (never start on the goalkeeper!)
     const initialControlled =
       skaters
-        .filter((s) => s.team === 'player')
-        .sort((a, b) => b.x - a.x)[0]?.id ?? skaters[0].id;
+        .filter((s) => s.team === 'player' && !s.data.isGoalkeeper)
+        .sort((a, b) => b.x - a.x)[0]?.id ?? skaters[1]?.id ?? skaters[0].id;
 
     const emptyJoy: JoystickState = {
       active: false,
@@ -426,6 +467,7 @@ export function HockeyMatchScreen({
         trail: [],
       },
       particles: [],
+      activeVfx: [],
       controlledId: initialControlled,
       clockSec: MATCH_TOTAL_SEC,
       half: 1,
@@ -435,6 +477,8 @@ export function HockeyMatchScreen({
       aiGoals: 0,
       goalFreezeUntil: 0,
       goalBanner: null,
+      setPieceFreezeUntil: 0,
+      setPieceBanner: null,
       refereeBanner: null,
       refereeBusy: false,
       camX: WORLD_W / 2,
@@ -547,6 +591,27 @@ export function HockeyMatchScreen({
           tackler.penalizedUntil = doneNow + penaltySec * 1000;
           tackler.warnings += 1;
 
+          // Auto-switch immediately if the user's controlled skater just got sent to the penalty box!
+          if (tackler.team === 'player' && sim.controlledId === tackler.id) {
+            const activeMate = sim.skaters
+              .filter(
+                (m) =>
+                  m.team === 'player' &&
+                  !m.data.isGoalkeeper &&
+                  m.id !== tackler.id &&
+                  doneNow >= m.penalizedUntil,
+              )
+              .sort(
+                (a, b) =>
+                  Math.hypot(a.x - sim.puck.x, a.y - sim.puck.y) -
+                  Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
+              )[0];
+            if (activeMate) {
+              sim.controlledId = activeMate.id;
+              sim.mouseAiming = false;
+            }
+          }
+
           // Award free hit / falta to the victim's team at the infraction spot
           sim.puck.ownerId = victim.id;
           if (victim.team === 'player') {
@@ -632,43 +697,70 @@ export function HockeyMatchScreen({
 
       const isAbilityShot =
         now < shooter.abilityUntil &&
+        shooter.data.ability !== null &&
         (shooter.data.ability.effectType === 'power_shot' ||
           shooter.data.ability.effectType === 'high_lob' ||
+          shooter.data.ability.effectType === 'optic_laser' ||
+          shooter.data.ability.effectType === 'mjolnir_thunder' ||
+          shooter.data.ability.effectType === 'phoenix_nova' ||
+          shooter.data.ability.effectType === 'solar_supernova' ||
+          shooter.data.ability.effectType === 'hellfire_vortex' ||
           shooter.data.ability.effectType === 'team_aura');
 
-      const baseMin = 420;
-      const baseMax = 680 + shootStat * 4.4;
+      const baseMin = 450;
+      const baseMax = 740 + shootStat * 4.5;
       const clampedPower = Math.max(0.18, Math.min(1, powerRatio));
       let speed = baseMin + (baseMax - baseMin) * clampedPower;
 
-      if (isAbilityShot) {
+      if (isAbilityShot && shooter.data.ability) {
         speed *= shooter.data.ability.powerMult;
       }
 
       sim.puck.ownerId = null;
       sim.puck.vx = nx * speed;
       sim.puck.vy = ny * speed;
-      // Elevation (lobbed shot or high power lift!)
+      // STRICT Elevation: stays 100% flat on ice unless ELEVAR is pressed (or high_lob ability is active)!
       const shouldLob =
         elevate ||
-        clampedPower >= 0.74 ||
-        (now < shooter.abilityUntil && shooter.data.ability.effectType === 'high_lob');
-      sim.puck.vz = shouldLob ? 260 + clampedPower * 160 : 0;
-      sim.puck.z = shouldLob ? 4 : 0;
+        (now < shooter.abilityUntil && shooter.data.ability?.effectType === 'high_lob');
+      sim.puck.vz = shouldLob ? 255 + clampedPower * 170 : 0;
+      sim.puck.z = shouldLob ? 5 : 0;
       sim.puck.lastTouchTeam = shooter.team;
       sim.puck.lastTouchName = shooter.data.name;
 
-      shooter.pickupLockUntil = now + 280;
+      shooter.pickupLockUntil = now + 300;
       shooter.shootAnimUntil = now + 260;
 
       if (shooter.team === 'player') {
         if (clampedPower > 0.35) {
           sim.shotsTaken += 1;
-          shooter.abilityCharge = Math.min(100, shooter.abilityCharge + 12);
+          if (!shooter.data.isGoalkeeper) {
+            shooter.abilityCharge = Math.min(100, shooter.abilityCharge + 12);
+          }
           soundEngine.playShot(clampedPower);
         } else {
-          shooter.abilityCharge = Math.min(100, shooter.abilityCharge + 7);
+          if (!shooter.data.isGoalkeeper) {
+            shooter.abilityCharge = Math.min(100, shooter.abilityCharge + 7);
+          }
           soundEngine.playPass();
+        }
+
+        // Immediately hand control back to an outfield player once the Goalkeeper passes/clears the puck!
+        if (shooter.data.isGoalkeeper) {
+          const targetX = shooter.x + nx * 320;
+          const targetY = shooter.y + ny * 320;
+          const fieldMates = sim.skaters.filter(
+            (m) => m.team === 'player' && !m.data.isGoalkeeper && now >= m.penalizedUntil,
+          );
+          if (fieldMates.length > 0) {
+            fieldMates.sort(
+              (a, b) =>
+                Math.hypot(a.x - targetX, a.y - targetY) -
+                Math.hypot(b.x - targetX, b.y - targetY),
+            );
+            sim.controlledId = fieldMates[0].id;
+            sim.mouseAiming = false;
+          }
         }
       } else {
         soundEngine.playShot(clampedPower * 0.7);
@@ -677,7 +769,7 @@ export function HockeyMatchScreen({
       spawnParticles(
         sim.puck.x,
         sim.puck.y,
-        isAbilityShot ? shooter.data.ability.color : '#E0F2FE',
+        isAbilityShot && shooter.data.ability ? shooter.data.ability.color : '#E0F2FE',
         isAbilityShot ? 16 : 8,
         170,
       );
@@ -718,54 +810,432 @@ export function HockeyMatchScreen({
     [spawnParticles],
   );
 
-  // Activate Unique Animal Ability!
+  // Activate Unique Marvel Ability! (Goalkeepers have NO active ability)
   const triggerUniqueAbility = useCallback(
     (skater: SkaterEntity) => {
       const sim = simRef.current;
       if (!sim) return;
+      if (skater.data.isGoalkeeper || !skater.data.ability) return;
       const now = performance.now();
       if (skater.abilityCharge < 100 || now < skater.penalizedUntil) return;
 
+      const ab = skater.data.ability;
       skater.abilityCharge = 0;
-      skater.abilityUntil = now + skater.data.ability.durationMs;
+      skater.abilityUntil = now + ab.durationMs;
       if (skater.team === 'player') sim.abilitiesUsed += 1;
 
       soundEngine.playAbility();
-      spawnParticles(skater.x, skater.y, skater.data.ability.color, 22, 220);
+      spawnParticles(skater.x, skater.y, ab.color, 22, 220);
 
-      const eff = skater.data.ability.effectType;
+      const eff = ab.effectType;
+      const oppGoalX =
+        (skater.team === 'player' ? sim.playerSide === 'left' : sim.playerSide === 'right')
+          ? GOAL_LINE_RIGHT
+          : GOAL_LINE_LEFT;
+      const rivals = sim.skaters.filter(
+        (other) => other.team !== skater.team && now >= other.penalizedUntil,
+      );
+
+      // Default activation ring VFX
+      sim.activeVfx.push({
+        kind: 'ring',
+        x: skater.x,
+        y: skater.y,
+        color: ab.color,
+        radius: 170,
+        createdAt: now,
+        expiresAt: now + 520,
+      });
+
       if (eff === 'shield') {
-        skater.shieldUntil = now + skater.data.ability.durationMs;
+        skater.shieldUntil = now + ab.durationMs;
+      } else if (eff === 'paralyze_shield') {
+        // LEGENDARY PARALYZING SHIELD: protects skater AND paralyzes any approaching rival!
+        skater.shieldUntil = now + ab.durationMs;
+        skater.paralyzeShieldUntil = now + ab.durationMs;
+        sim.activeVfx.push({
+          kind: 'nova',
+          x: skater.x,
+          y: skater.y,
+          color: ab.color,
+          color2: '#FACC15',
+          radius: 220,
+          createdAt: now,
+          expiresAt: now + 700,
+        });
+        for (const other of rivals) {
+          const d = Math.hypot(other.x - skater.x, other.y - skater.y);
+          if (d < 210) {
+            other.shockedUntil = now + 2200;
+            other.stunUntil = now + 1500;
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = skater.id;
+            sim.activeVfx.push({
+              kind: 'bolt',
+              x: skater.x,
+              y: skater.y,
+              x2: other.x,
+              y2: other.y,
+              color: '#FACC15',
+              color2: '#38BDF8',
+              radius: 10,
+              createdAt: now,
+              expiresAt: now + 650,
+            });
+          }
+        }
       } else if (eff === 'freeze_wave') {
-        for (const other of sim.skaters) {
-          if (other.team !== skater.team) {
-            const d = Math.hypot(other.x - skater.x, other.y - skater.y);
-            if (d < 290) {
-              other.frozenUntil = now + 2600;
-              spawnParticles(other.x, other.y, '#7DD3FC', 12, 90);
+        for (const other of rivals) {
+          if (Math.hypot(other.x - skater.x, other.y - skater.y) < 310) {
+            other.frozenUntil = now + 2700;
+            spawnParticles(other.x, other.y, '#7DD3FC', 12, 95);
+          }
+        }
+      } else if (eff === 'chain_lightning') {
+        const targets = [...rivals]
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - skater.x, a.y - skater.y) -
+              Math.hypot(b.x - skater.x, b.y - skater.y),
+          )
+          .filter((o) => Math.hypot(o.x - skater.x, o.y - skater.y) < 380)
+          .slice(0, 2);
+        let fromX = skater.x;
+        let fromY = skater.y;
+        for (const t of targets) {
+          t.shockedUntil = now + 1850;
+          t.stunUntil = now + 1150;
+          if (sim.puck.ownerId === t.id) sim.puck.ownerId = null;
+          sim.activeVfx.push({
+            kind: 'bolt',
+            x: fromX,
+            y: fromY,
+            x2: t.x,
+            y2: t.y,
+            color: '#FDE047',
+            color2: '#38BDF8',
+            radius: 10,
+            createdAt: now,
+            expiresAt: now + 620,
+          });
+          spawnParticles(t.x, t.y, '#FDE047', 12, 140);
+          fromX = t.x;
+          fromY = t.y;
+        }
+      } else if (eff === 'web_snare' || eff === 'symbiote_tendrils') {
+        const webCol = eff === 'symbiote_tendrils' ? '#EF4444' : '#F8FAFC';
+        for (const other of rivals) {
+          if (Math.hypot(other.x - skater.x, other.y - skater.y) < 330) {
+            other.webbedUntil = now + 2800;
+            other.vx *= 0.25;
+            other.vy *= 0.25;
+            sim.activeVfx.push({
+              kind: 'web',
+              x: skater.x,
+              y: skater.y,
+              x2: other.x,
+              y2: other.y,
+              color: webCol,
+              radius: 12,
+              createdAt: now,
+              expiresAt: now + 750,
+            });
+            if (sim.puck.ownerId === other.id) {
+              sim.puck.ownerId = skater.id;
             }
           }
         }
-      } else if (eff === 'titan_push' || eff === 'whirlwind') {
-        skater.shieldUntil = now + 2000;
-        for (const other of sim.skaters) {
-          if (other.team !== skater.team) {
-            const d = Math.hypot(other.x - skater.x, other.y - skater.y);
-            if (d < 250) {
-              const ang = Math.atan2(other.y - skater.y, other.x - skater.x);
-              const push = 480 + skater.data.stats.strength * 3;
-              other.vx = Math.cos(ang) * push;
-              other.vy = Math.sin(ang) * push;
-              other.stunUntil = now + 900;
-              if (sim.puck.ownerId === other.id) {
-                sim.puck.ownerId = eff === 'whirlwind' ? skater.id : null;
-              }
+        if (Math.hypot(sim.puck.x - skater.x, sim.puck.y - skater.y) < 360) {
+          sim.puck.ownerId = skater.id;
+          sim.puck.z = 0;
+          sim.puck.vz = 0;
+        }
+      } else if (eff === 'optic_laser') {
+        const ang = Math.atan2(WORLD_H / 2 - skater.y, oppGoalX - skater.x);
+        const endX = skater.x + Math.cos(ang) * 560;
+        const endY = skater.y + Math.sin(ang) * 560;
+        sim.activeVfx.push({
+          kind: 'beam',
+          x: skater.x,
+          y: skater.y - 6,
+          x2: endX,
+          y2: endY,
+          color: ab.color,
+          color2: '#FFFFFF',
+          radius: 18,
+          createdAt: now,
+          expiresAt: now + 620,
+        });
+        for (const other of rivals) {
+          const toO = Math.hypot(other.x - skater.x, other.y - skater.y);
+          const angDiff = Math.abs(
+            Math.atan2(
+              Math.sin(Math.atan2(other.y - skater.y, other.x - skater.x) - ang),
+              Math.cos(Math.atan2(other.y - skater.y, other.x - skater.x) - ang),
+            ),
+          );
+          if (toO < 540 && angDiff < 0.34) {
+            other.stunUntil = now + 1150;
+            other.vx += Math.cos(ang) * 420;
+            other.vy += Math.sin(ang) * 420;
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = null;
+          }
+        }
+        if (sim.puck.ownerId === skater.id) {
+          firePuck(skater, oppGoalX - skater.x, WORLD_H / 2 - skater.y, 1, false);
+        }
+      } else if (eff === 'gamma_quake' || eff === 'titan_push' || eff === 'whirlwind') {
+        skater.shieldUntil = now + 2200;
+        sim.activeVfx.push({
+          kind: 'nova',
+          x: skater.x,
+          y: skater.y,
+          color: ab.color,
+          color2: '#FFFFFF',
+          radius: eff === 'gamma_quake' ? 310 : 250,
+          createdAt: now,
+          expiresAt: now + 640,
+        });
+        const range = eff === 'gamma_quake' ? 310 : 250;
+        for (const other of rivals) {
+          const d = Math.hypot(other.x - skater.x, other.y - skater.y);
+          if (d < range) {
+            const ang = Math.atan2(other.y - skater.y, other.x - skater.x);
+            const push = 520 + skater.data.stats.strength * 3.2;
+            other.vx = Math.cos(ang) * push;
+            other.vy = Math.sin(ang) * push;
+            other.stunUntil = now + 1050;
+            if (sim.puck.ownerId === other.id) {
+              sim.puck.ownerId = eff === 'whirlwind' || eff === 'gamma_quake' ? skater.id : null;
             }
           }
+        }
+      } else if (eff === 'mjolnir_thunder') {
+        skater.shieldUntil = now + 2000;
+        for (const other of rivals) {
+          if (Math.hypot(other.x - skater.x, other.y - skater.y) < 360) {
+            other.shockedUntil = now + 2100;
+            other.stunUntil = now + 1300;
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = null;
+            sim.activeVfx.push({
+              kind: 'bolt',
+              x: other.x,
+              y: other.y - 260,
+              x2: other.x,
+              y2: other.y,
+              color: '#38BDF8',
+              color2: '#FFFFFF',
+              radius: 14,
+              createdAt: now,
+              expiresAt: now + 720,
+            });
+            spawnParticles(other.x, other.y, '#7DD3FC', 14, 180);
+          }
+        }
+        if (sim.puck.ownerId === skater.id) {
+          firePuck(skater, oppGoalX - skater.x, WORLD_H / 2 - skater.y, 1, false);
+        }
+      } else if (eff === 'eldritch_portal') {
+        const oldX = skater.x;
+        const oldY = skater.y;
+        const dir = oppGoalX > skater.x ? 1 : -1;
+        const newX = Math.max(FIELD_LEFT + 70, Math.min(FIELD_RIGHT - 70, oldX + dir * 215));
+        const newY = Math.max(FIELD_TOP + 55, Math.min(FIELD_BOTTOM - 55, oldY));
+        sim.activeVfx.push({
+          kind: 'portal',
+          x: oldX,
+          y: oldY,
+          color: '#F97316',
+          color2: '#FEF08A',
+          radius: 42,
+          createdAt: now,
+          expiresAt: now + 900,
+        });
+        sim.activeVfx.push({
+          kind: 'portal',
+          x: newX,
+          y: newY,
+          color: '#F97316',
+          color2: '#FEF08A',
+          radius: 42,
+          createdAt: now,
+          expiresAt: now + 900,
+        });
+        skater.x = newX;
+        skater.y = newY;
+        skater.shieldUntil = now + 1500;
+        spawnParticles(newX, newY, '#F59E0B', 18, 170);
+      } else if (eff === 'chaos_hex') {
+        sim.activeVfx.push({
+          kind: 'nova',
+          x: skater.x,
+          y: skater.y,
+          color: '#E11D48',
+          color2: '#FDA4AF',
+          radius: 340,
+          createdAt: now,
+          expiresAt: now + 720,
+        });
+        for (const other of rivals) {
+          if (Math.hypot(other.x - skater.x, other.y - skater.y) < 350) {
+            other.vx = -other.vx * 1.4;
+            other.vy = -other.vy * 1.4;
+            other.stunUntil = now + 1350;
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = skater.id;
+          }
+        }
+        if (Math.hypot(sim.puck.x - skater.x, sim.puck.y - skater.y) < 390) {
+          sim.puck.ownerId = skater.id;
+          sim.puck.z = 0;
+        }
+      } else if (eff === 'hellfire_vortex') {
+        skater.shieldUntil = now + 2600;
+        sim.activeVfx.push({
+          kind: 'nova',
+          x: skater.x,
+          y: skater.y,
+          color: '#F97316',
+          color2: '#FEF08A',
+          radius: 280,
+          createdAt: now,
+          expiresAt: now + 720,
+        });
+        for (const other of rivals) {
+          const d = Math.hypot(other.x - skater.x, other.y - skater.y);
+          if (d < 290) {
+            const ang = Math.atan2(other.y - skater.y, other.x - skater.x);
+            other.vx = Math.cos(ang) * 560;
+            other.vy = Math.sin(ang) * 560;
+            other.stunUntil = now + 1150;
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = skater.id;
+          }
+        }
+      } else if (eff === 'time_freeze') {
+        sim.activeVfx.push({
+          kind: 'nova',
+          x: skater.x,
+          y: skater.y,
+          color: '#10B981',
+          color2: '#6EE7B7',
+          radius: 560,
+          createdAt: now,
+          expiresAt: now + 820,
+        });
+        for (const other of rivals) {
+          other.frozenUntil = now + 3200;
+          spawnParticles(other.x, other.y, '#34D399', 10, 95);
+        }
+      } else if (eff === 'infinity_snap') {
+        sim.activeVfx.push({
+          kind: 'nova',
+          x: skater.x,
+          y: skater.y,
+          color: '#A855F7',
+          color2: '#FACC15',
+          radius: 520,
+          createdAt: now,
+          expiresAt: now + 860,
+        });
+        for (const other of rivals) {
+          const d = Math.hypot(other.x - skater.x, other.y - skater.y);
+          if (d < 520) {
+            const ang = Math.atan2(other.y - skater.y, other.x - skater.x);
+            other.vx = Math.cos(ang) * 620;
+            other.vy = Math.sin(ang) * 620;
+            other.shockedUntil = now + 2200;
+            other.stunUntil = now + 1450;
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = skater.id;
+          }
+        }
+        for (const mate of sim.skaters) {
+          if (mate.team === skater.team) mate.stamina = 100;
+        }
+      } else if (eff === 'phoenix_nova' || eff === 'solar_supernova') {
+        skater.shieldUntil = now + 3000;
+        sim.activeVfx.push({
+          kind: 'nova',
+          x: skater.x,
+          y: skater.y,
+          color: eff === 'phoenix_nova' ? '#F97316' : '#FACC15',
+          color2: '#FFFFFF',
+          radius: 420,
+          createdAt: now,
+          expiresAt: now + 800,
+        });
+        for (const other of rivals) {
+          const d = Math.hypot(other.x - skater.x, other.y - skater.y);
+          if (d < 410) {
+            const ang = Math.atan2(other.y - skater.y, other.x - skater.x);
+            other.vx = Math.cos(ang) * 600;
+            other.vy = Math.sin(ang) * 600;
+            other.shockedUntil = now + 2000;
+            other.stunUntil = now + 1350;
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = null;
+          }
+        }
+        if (sim.puck.ownerId === skater.id) {
+          firePuck(skater, oppGoalX - skater.x, WORLD_H / 2 - skater.y, 1, false);
+        }
+      } else if (eff === 'bifrost_strike') {
+        const dir = oppGoalX > skater.x ? 1 : -1;
+        const targetX = Math.max(FIELD_LEFT + 70, Math.min(FIELD_RIGHT - 70, skater.x + dir * 220));
+        skater.x = targetX;
+        skater.shieldUntil = now + 2400;
+        sim.activeVfx.push({
+          kind: 'bolt',
+          x: targetX,
+          y: skater.y - 320,
+          x2: targetX,
+          y2: skater.y + 15,
+          color: '#38BDF8',
+          color2: '#FACC15',
+          radius: 26,
+          createdAt: now,
+          expiresAt: now + 780,
+        });
+        sim.activeVfx.push({
+          kind: 'nova',
+          x: targetX,
+          y: skater.y,
+          color: '#38BDF8',
+          color2: '#F472B6',
+          radius: 300,
+          createdAt: now,
+          expiresAt: now + 700,
+        });
+        for (const other of rivals) {
+          if (Math.hypot(other.x - targetX, other.y - skater.y) < 310) {
+            other.shockedUntil = now + 2200;
+            other.stunUntil = now + 1300;
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = skater.id;
+          }
+        }
+      } else if (eff === 'nanotech_swarm') {
+        skater.shieldUntil = now + ab.durationMs;
+        for (const other of rivals) {
+          if (Math.hypot(other.x - skater.x, other.y - skater.y) < 360) {
+            other.webbedUntil = now + 3000;
+            other.shockedUntil = now + 1600;
+            sim.activeVfx.push({
+              kind: 'web',
+              x: skater.x,
+              y: skater.y,
+              x2: other.x,
+              y2: other.y,
+              color: '#FACC15',
+              radius: 14,
+              createdAt: now,
+              expiresAt: now + 780,
+            });
+            if (sim.puck.ownerId === other.id) sim.puck.ownerId = skater.id;
+          }
+        }
+        if (Math.hypot(sim.puck.x - skater.x, sim.puck.y - skater.y) < 420) {
+          sim.puck.ownerId = skater.id;
+          sim.puck.z = 0;
         }
       } else if (eff === 'puck_magnet') {
         const dPuck = Math.hypot(sim.puck.x - skater.x, sim.puck.y - skater.y);
-        if (dPuck < 360) {
+        if (dPuck < 380) {
           sim.puck.ownerId = skater.id;
           sim.puck.z = 0;
           sim.puck.vz = 0;
@@ -774,18 +1244,13 @@ export function HockeyMatchScreen({
         }
       } else if (eff === 'team_aura') {
         for (const mate of sim.skaters) {
-          if (mate.team === skater.team) {
-            mate.abilityUntil = Math.max(mate.abilityUntil, now + 4000);
+          if (mate.team === skater.team && !mate.data.isGoalkeeper) {
+            mate.abilityUntil = Math.max(mate.abilityUntil, now + 4500);
             mate.stamina = 100;
           }
         }
       } else if (eff === 'power_shot' || eff === 'high_lob') {
-        // Immediate super shot if holding the puck!
         if (sim.puck.ownerId === skater.id) {
-          const oppGoalX =
-            (skater.team === 'player' ? sim.playerSide === 'left' : sim.playerSide === 'right')
-              ? GOAL_LINE_RIGHT
-              : GOAL_LINE_LEFT;
           firePuck(
             skater,
             oppGoalX - skater.x,
@@ -799,13 +1264,21 @@ export function HockeyMatchScreen({
     [spawnParticles, firePuck],
   );
 
-  // Switch controlled player to teammate nearest to the puck
+  // Switch controlled player to OUTFIELD teammate nearest to the puck (NEVER manually select Goalkeeper!)
   const switchControlledPlayer = useCallback(() => {
     const sim = simRef.current;
     if (!sim) return;
     const now = performance.now();
+    // If Goalkeeper currently holds the puck, keep control on GK until they distribute
+    const currentCtrl = sim.skaters.find((s) => s.id === sim.controlledId);
+    if (currentCtrl?.data.isGoalkeeper && sim.puck.ownerId === currentCtrl.id) return;
+
     const candidates = sim.skaters.filter(
-      (s) => s.team === 'player' && s.id !== sim.controlledId && now >= s.penalizedUntil,
+      (s) =>
+        s.team === 'player' &&
+        !s.data.isGoalkeeper &&
+        s.id !== sim.controlledId &&
+        now >= s.penalizedUntil,
     );
     if (candidates.length === 0) return;
     candidates.sort(
@@ -816,6 +1289,150 @@ export function HockeyMatchScreen({
     sim.controlledId = candidates[0].id;
     soundEngine.playClick();
   }, []);
+
+  // Out-of-bounds Set-Piece Handler: Saque de Banda (throw_in), Córner (corner), Saque de Puerta (goal_kick)
+  const triggerSetPiece = useCallback(
+    (
+      kind: 'throw_in' | 'corner' | 'goal_kick',
+      takingTeam: 'player' | 'ai',
+      outX: number,
+      outY: number,
+    ) => {
+      const sim = simRef.current;
+      if (!sim) return;
+      const now = performance.now();
+      soundEngine.playWhistle();
+
+      const teamLabel = takingTeam === 'player' ? 'TU EQUIPO' : 'EQUIPO IA';
+      const title =
+        kind === 'corner'
+          ? '¡CÓRNER!'
+          : kind === 'goal_kick'
+            ? 'SAQUE DE PUERTA'
+            : 'SAQUE DE BANDA';
+
+      let spotX = Math.max(FIELD_LEFT + 28, Math.min(FIELD_RIGHT - 28, outX));
+      let spotY = Math.max(FIELD_TOP + 22, Math.min(FIELD_BOTTOM - 22, outY));
+      let taker: SkaterEntity | undefined;
+
+      if (kind === 'goal_kick') {
+        // Goalkeeper takes Saque de Puerta from their crease!
+        const defLeft =
+          (takingTeam === 'player' && sim.playerSide === 'left') ||
+          (takingTeam === 'ai' && sim.playerSide === 'right');
+        spotX = defLeft ? FIELD_LEFT + 44 : FIELD_RIGHT - 44;
+        spotY = WORLD_H / 2;
+        taker = sim.skaters.find((s) => s.team === takingTeam && s.data.isGoalkeeper);
+        // Move outfield players into clean build-up positions out of the box
+        for (const s of sim.skaters) {
+          if (s.id === taker?.id) continue;
+          s.vx = 0;
+          s.vy = 0;
+          if (s.data.isGoalkeeper) continue;
+          if (s.team === takingTeam) {
+            s.x = defLeft
+              ? Math.max(FIELD_LEFT + 260, s.homeX + 120)
+              : Math.min(FIELD_RIGHT - 260, s.homeX - 120);
+            s.y = s.homeY;
+          } else {
+            s.x = defLeft
+              ? Math.max(FIELD_LEFT + 430, s.x)
+              : Math.min(FIELD_RIGHT - 430, s.x);
+          }
+        }
+      } else if (kind === 'corner') {
+        const isLeftCorner = outX < WORLD_W / 2;
+        const isTopCorner = outY < WORLD_H / 2;
+        spotX = isLeftCorner ? FIELD_LEFT + 22 : FIELD_RIGHT - 22;
+        spotY = isTopCorner ? FIELD_TOP + 22 : FIELD_BOTTOM - 22;
+        const fieldTakers = sim.skaters.filter(
+          (s) => s.team === takingTeam && !s.data.isGoalkeeper && now >= s.penalizedUntil,
+        );
+        fieldTakers.sort(
+          (a, b) => Math.hypot(a.x - spotX, a.y - spotY) - Math.hypot(b.x - spotX, b.y - spotY),
+        );
+        taker = fieldTakers[0];
+
+        // Position teammates & defenders around the penalty box for a real corner play!
+        const boxCenterX = isLeftCorner ? FIELD_LEFT + 195 : FIELD_RIGHT - 195;
+        let attIdx = 0;
+        let defIdx = 0;
+        for (const s of sim.skaters) {
+          if (s.id === taker?.id || s.data.isGoalkeeper) continue;
+          s.vx = 0;
+          s.vy = 0;
+          if (s.team === takingTeam) {
+            s.x = boxCenterX + (isLeftCorner ? 40 : -40) * (attIdx % 2);
+            s.y = WORLD_H / 2 - 120 + attIdx * 110;
+            attIdx++;
+          } else {
+            s.x = boxCenterX + (isLeftCorner ? -45 : 45);
+            s.y = WORLD_H / 2 - 110 + defIdx * 80;
+            defIdx++;
+          }
+        }
+      } else {
+        // Saque de Banda (Throw-in) at sideline
+        spotX = Math.max(FIELD_LEFT + 70, Math.min(FIELD_RIGHT - 70, outX));
+        spotY = outY < WORLD_H / 2 ? FIELD_TOP + 20 : FIELD_BOTTOM - 20;
+        const fieldTakers = sim.skaters.filter(
+          (s) => s.team === takingTeam && !s.data.isGoalkeeper && now >= s.penalizedUntil,
+        );
+        fieldTakers.sort(
+          (a, b) => Math.hypot(a.x - spotX, a.y - spotY) - Math.hypot(b.x - spotX, b.y - spotY),
+        );
+        taker = fieldTakers[0];
+        // Space opponents back cleanly from the sideline throw-in
+        for (const s of sim.skaters) {
+          if (s.team !== takingTeam && !s.data.isGoalkeeper) {
+            const d = Math.hypot(s.x - spotX, s.y - spotY);
+            if (d < 165) {
+              const ang = Math.atan2(WORLD_H / 2 - spotY, WORLD_W / 2 - spotX);
+              s.x = Math.max(FIELD_LEFT + 60, Math.min(FIELD_RIGHT - 60, spotX + Math.cos(ang) * 175));
+              s.y = Math.max(FIELD_TOP + 45, Math.min(FIELD_BOTTOM - 45, spotY + Math.sin(ang) * 175));
+            }
+          }
+          s.vx = 0;
+          s.vy = 0;
+        }
+      }
+
+      if (taker) {
+        taker.x = spotX;
+        taker.y = spotY;
+        taker.vx = 0;
+        taker.vy = 0;
+        taker.stunUntil = 0;
+        taker.facing = spotX < WORLD_W / 2 ? 1 : -1;
+        taker.gkHoldSince = now;
+        sim.puck.ownerId = taker.id;
+        sim.puck.x = taker.x + taker.facing * 20;
+        sim.puck.y = taker.y + 8;
+        sim.puck.z = 0;
+        sim.puck.vx = 0;
+        sim.puck.vy = 0;
+        sim.puck.vz = 0;
+        sim.puck.trail = [];
+        sim.puck.lastTouchTeam = takingTeam;
+        sim.puck.lastTouchName = taker.data.name;
+
+        if (takingTeam === 'player') {
+          sim.controlledId = taker.id;
+          sim.mouseAiming = false;
+        }
+      }
+
+      sim.setPieceFreezeUntil = now + 820;
+      sim.setPieceBanner = {
+        title,
+        subtitle: `${teamLabel}${taker ? ` · ${taker.data.name}` : ''}`,
+        team: takingTeam,
+        expiresAt: now + 1700,
+      };
+      spawnParticles(spotX, spotY, takingTeam === 'player' ? '#38BDF8' : '#FB7185', 14, 140);
+    },
+    [spawnParticles],
+  );
 
   // Keyboard Listeners (PC: WASD + Arrows + Shift + Space + Q/E + Tab/C + J/K/X + Esc)
   useEffect(() => {
@@ -946,10 +1563,11 @@ export function HockeyMatchScreen({
 
       const activePlay = !sim.paused && !sim.halftimeOpen && !sim.finished;
       const inGoalFreeze = now < sim.goalFreezeUntil;
+      const inSetPieceFreeze = now < sim.setPieceFreezeUntil;
 
       if (activePlay) {
         // 1. Match Clock & Automatic Halftime at 1:30
-        if (!inGoalFreeze) {
+        if (!inGoalFreeze && !inSetPieceFreeze) {
           sim.clockSec -= dt;
           if (!sim.halftimeTriggered && sim.clockSec <= HALFTIME_SEC) {
             sim.clockSec = HALFTIME_SEC;
@@ -990,17 +1608,20 @@ export function HockeyMatchScreen({
             });
             return;
           }
-        } else if (sim.goalBanner && now >= sim.goalFreezeUntil - 40) {
+        } else if (inGoalFreeze && sim.goalBanner && now >= sim.goalFreezeUntil - 40) {
           sim.goalBanner = null;
           resetFaceoff(sim.playerSide);
         }
 
-        // Expire referee banner
+        // Expire referee & set-piece banners
         if (sim.refereeBanner && now > sim.refereeBanner.expiresAt) {
           sim.refereeBanner = null;
         }
+        if (sim.setPieceBanner && now > sim.setPieceBanner.expiresAt) {
+          sim.setPieceBanner = null;
+        }
 
-        // Instant auto-switch control whenever any teammate on the player's team holds the puck!
+        // Instant auto-switch control whenever any teammate (including GK!) holds the puck
         if (sim.puck.ownerId) {
           const owner = sim.skaters.find((s) => s.id === sim.puck.ownerId);
           if (owner) {
@@ -1016,14 +1637,43 @@ export function HockeyMatchScreen({
           }
         }
 
+        // Auto-switch if controlled skater is PENALIZED (sent off) OR is Goalkeeper without puck!
+        const currentCtrl = sim.skaters.find((s) => s.id === sim.controlledId);
+        if (
+          currentCtrl &&
+          (now < currentCtrl.penalizedUntil ||
+            (currentCtrl.data.isGoalkeeper && sim.puck.ownerId !== currentCtrl.id))
+        ) {
+          const outfield = sim.skaters
+            .filter(
+              (m) =>
+                m.team === 'player' &&
+                !m.data.isGoalkeeper &&
+                now >= m.penalizedUntil,
+            )
+            .sort(
+              (a, b) =>
+                Math.hypot(a.x - sim.puck.x, a.y - sim.puck.y) -
+                Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
+            );
+          if (outfield[0]) {
+            sim.controlledId = outfield[0].id;
+            sim.mouseAiming = false;
+          }
+        }
+
         // 2. Update all 10 skaters
-        if (!inGoalFreeze) {
+        if (!inGoalFreeze && !inSetPieceFreeze) {
           const playerGoalX = sim.playerSide === 'left' ? GOAL_LINE_LEFT : GOAL_LINE_RIGHT;
           const aiGoalX = sim.playerSide === 'left' ? GOAL_LINE_RIGHT : GOAL_LINE_LEFT;
 
           for (const s of sim.skaters) {
-            // Passive ability trickle
-            s.abilityCharge = Math.min(100, s.abilityCharge + dt * 2.1);
+            // Passive ability trickle (outfield players only; goalkeepers have no active ability)
+            if (!s.data.isGoalkeeper && s.data.ability) {
+              s.abilityCharge = Math.min(100, s.abilityCharge + dt * 2.1);
+            } else {
+              s.abilityCharge = 0;
+            }
 
             // Penalty box timeout (player sits out on sideline briefly)
             if (now < s.penalizedUntil) {
@@ -1033,26 +1683,72 @@ export function HockeyMatchScreen({
               continue;
             }
 
-            // Frozen or stunned slowdown
+            // Active Legendary Paralyze Shield proximity aura: shocks approaching rivals!
+            if (now < s.paralyzeShieldUntil) {
+              for (const rival of sim.skaters) {
+                if (
+                  rival.team !== s.team &&
+                  now >= rival.penalizedUntil &&
+                  now >= rival.shockedUntil
+                ) {
+                  if (Math.hypot(rival.x - s.x, rival.y - s.y) < 126) {
+                    rival.shockedUntil = now + 1800;
+                    rival.stunUntil = now + 1100;
+                    if (sim.puck.ownerId === rival.id) sim.puck.ownerId = null;
+                    sim.activeVfx.push({
+                      kind: 'bolt',
+                      x: s.x,
+                      y: s.y,
+                      x2: rival.x,
+                      y2: rival.y,
+                      color: '#FACC15',
+                      color2: '#38BDF8',
+                      radius: 9,
+                      createdAt: now,
+                      expiresAt: now + 380,
+                    });
+                    spawnParticles(rival.x, rival.y, '#FACC15', 8, 130);
+                  }
+                }
+              }
+            }
+
+            // Status effects: frozen, shocked (paralyzed), webbed, stunned
             const isFrozen = now < s.frozenUntil;
-            const isStunned = now < s.stunUntil;
+            const isShocked = now < s.shockedUntil;
+            const isWebbed = now < s.webbedUntil;
+            const isStunned = now < s.stunUntil || isShocked;
             const isTackling = now < s.tackleUntil;
+            const isDiving = now < s.diveUntil;
             const isSpeedAbility =
               now < s.abilityUntil &&
-              (s.data.ability.effectType === 'speed_boost' ||
-                s.data.ability.effectType === 'ghost_dribble' ||
-                s.data.ability.effectType === 'team_aura');
+              (s.data.ability?.effectType === 'speed_boost' ||
+                s.data.ability?.effectType === 'ghost_dribble' ||
+                s.data.ability?.effectType === 'hellfire_vortex' ||
+                s.data.ability?.effectType === 'solar_supernova' ||
+                s.data.ability?.effectType === 'bifrost_strike' ||
+                s.data.ability?.effectType === 'team_aura');
 
-            // Stat-driven speed calculation!
-            let maxSpeed = 165 + s.data.stats.speed * 2.05;
-            if (isSpeedAbility) maxSpeed *= 1.32;
-            if (isFrozen) maxSpeed *= 0.42;
+            // Stat-driven speed calculation (uses gkStats.speed for dedicated Goalkeepers!)
+            const baseSpeedStat = s.data.isGoalkeeper
+              ? (s.data.gkStats?.speed ?? s.data.stats.speed)
+              : s.data.stats.speed;
+            let maxSpeed = (s.data.isGoalkeeper ? 176 : 168) + baseSpeedStat * 2.15;
+            if (isSpeedAbility) maxSpeed *= 1.34;
+            if (isFrozen) maxSpeed *= 0.38;
+            if (isWebbed) maxSpeed *= 0.34;
 
             let moveX = 0;
             let moveY = 0;
             let wantSprint = false;
 
-            if (s.id === sim.controlledId && !isStunned && !isTackling) {
+            if (
+              s.id === sim.controlledId &&
+              (!s.data.isGoalkeeper || sim.puck.ownerId === s.id) &&
+              !isStunned &&
+              !isTackling &&
+              !isDiving
+            ) {
               // Human controlled input (Keyboard + Left Virtual Joystick)
               if (sim.keys.has('KeyA') || sim.keys.has('ArrowLeft')) moveX -= 1;
               if (sim.keys.has('KeyD') || sim.keys.has('ArrowRight')) moveX += 1;
@@ -1064,33 +1760,238 @@ export function HockeyMatchScreen({
                 moveY = sim.leftJoy.dy;
               }
               wantSprint = sim.sprintHeld;
-            } else if (!isStunned && !isTackling) {
-              // Autonomous teammate & rival AI logic
+            } else if (!isStunned && !isTackling && !isDiving) {
+              // Autonomous teammate, rival, and Smart Goalkeeper AI logic
               const isOwnPlayerTeam = s.team === 'player';
               const ownGoalX = isOwnPlayerTeam ? playerGoalX : aiGoalX;
               const oppGoalX = isOwnPlayerTeam ? aiGoalX : playerGoalX;
-              const teamHasPuck =
-                sim.puck.ownerId !== null &&
-                sim.skaters.find((x) => x.id === sim.puck.ownerId)?.team === s.team;
+              const inwardDir = ownGoalX < WORLD_W / 2 ? 1 : -1;
+              const puckOwner = sim.puck.ownerId
+                ? sim.skaters.find((x) => x.id === sim.puck.ownerId)
+                : null;
+              const teamHasPuck = puckOwner?.team === s.team;
 
-              // Find closest non-goalie teammate to puck
-              const teammates = sim.skaters.filter(
-                (m) => m.team === s.team && now >= m.penalizedUntil,
+              // Find closest outfield (non-GK) teammate to puck
+              const outfieldTeammates = sim.skaters.filter(
+                (m) => m.team === s.team && !m.data.isGoalkeeper && now >= m.penalizedUntil,
               );
-              const closestToPuck = [...teammates].sort(
+              const closestToPuck = [...outfieldTeammates].sort(
                 (a, b) =>
                   Math.hypot(a.x - sim.puck.x, a.y - sim.puck.y) -
                   Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
               )[0];
 
-              if (sim.puck.ownerId === s.id) {
-                // AI Skater with puck: drive to opponent goal, use ability or shoot!
+              if (s.data.isGoalkeeper) {
+                // ==================== SMART GOALKEEPER AI (VELOCIDAD / PARADA / REFLEJOS) ====================
+                const gkStats = s.data.gkStats ?? { speed: 60, diving: 60, reflexes: 60 };
+                const puckSpd = Math.hypot(sim.puck.vx, sim.puck.vy);
+                const distToPuck = Math.hypot(sim.puck.x - s.x, sim.puck.y - s.y);
+                const puckDistToGoal = Math.hypot(
+                  sim.puck.x - ownGoalX,
+                  sim.puck.y - WORLD_H / 2,
+                );
+
+                if (sim.puck.ownerId === s.id) {
+                  // AI Goalkeeper holding puck: distribute smartly to an open outfield teammate!
+                  moveX = ownGoalX + inwardDir * 72 - s.x;
+                  moveY = WORLD_H / 2 - s.y;
+                  if (s.team === 'ai' && now - s.gkHoldSince > 460) {
+                    const targetMate = [...outfieldTeammates].sort((a, b) => {
+                      const aForward = (a.x - ownGoalX) * inwardDir;
+                      const bForward = (b.x - ownGoalX) * inwardDir;
+                      return bForward - aForward;
+                    })[0];
+                    if (targetMate) {
+                      firePuck(
+                        s,
+                        targetMate.x - s.x,
+                        targetMate.y - s.y,
+                        0.62,
+                        Math.random() < 0.25,
+                      );
+                    } else {
+                      firePuck(s, inwardDir, (Math.random() - 0.5) * 0.5, 0.72, false);
+                    }
+                  }
+                } else {
+                  // 1) Incoming shot interception & stat-driven SAVE (Diving + Reflexes)
+                  const incomingShot =
+                    !sim.puck.ownerId &&
+                    sim.puck.vx * inwardDir < -115 &&
+                    puckDistToGoal < 680;
+
+                  if (incomingShot) {
+                    const interceptX = ownGoalX + inwardDir * 34;
+                    const tToLine = Math.max(
+                      0.02,
+                      Math.min(
+                        0.9,
+                        Math.abs(interceptX - sim.puck.x) / Math.max(90, Math.abs(sim.puck.vx)),
+                      ),
+                    );
+                    const predY = Math.max(
+                      WORLD_H / 2 - GOAL_HALF_H - 12,
+                      Math.min(
+                        WORLD_H / 2 + GOAL_HALF_H + 12,
+                        sim.puck.y + sim.puck.vy * tToLine,
+                      ),
+                    );
+                    moveX = interceptX - s.x;
+                    moveY = predY - s.y;
+                    wantSprint = true;
+                    // Reflexes boost lateral reaction burst on incoming shots
+                    maxSpeed *= 1.05 + (gkStats.reflexes / 100) * 0.42;
+
+                    // Stat-driven SAVE resolution when puck enters goalkeeper reach
+                    const saveReach = 38 + gkStats.diving * 0.34;
+                    const maxReachZ = 42 + gkStats.diving * 0.16;
+                    if (
+                      distToPuck <= saveReach &&
+                      sim.puck.z <= maxReachZ &&
+                      now >= s.pickupLockUntil
+                    ) {
+                      const saveSkill = (gkStats.diving * 0.56 + gkStats.reflexes * 0.44) / 100;
+                      const offCenterPenalty = (Math.abs(sim.puck.y - s.y) / saveReach) * 0.42;
+                      const shotThreat =
+                        Math.min(1.12, puckSpd / 980) * 0.62 +
+                        (sim.puck.z / 90) * 0.22 +
+                        offCenterPenalty;
+                      const saveMargin = saveSkill + 0.08 - shotThreat;
+
+                      if (saveMargin > 0.3) {
+                        // CLEAN CATCH!
+                        sim.puck.ownerId = s.id;
+                        sim.puck.z = 0;
+                        sim.puck.vz = 0;
+                        sim.puck.lastTouchTeam = s.team;
+                        sim.puck.lastTouchName = s.data.name;
+                        s.gkHoldSince = now;
+                        soundEngine.playPass();
+                        spawnParticles(s.x, s.y, '#38BDF8', 14, 130);
+                        if (s.team === 'player') {
+                          sim.controlledId = s.id;
+                          sim.mouseAiming = false;
+                        }
+                      } else if (saveMargin > -0.1) {
+                        // ATHLETIC DIVING PARRY / DEFLECTION (can push past endline for a CORNER!)
+                        s.diveUntil = now + 430;
+                        s.pickupLockUntil = now + 290;
+                        const deflectY =
+                          sim.puck.y >= s.y ? 1 : -1;
+                        // Deflect wide & slightly backward or forward depending on dive angle
+                        const deflectBack = Math.random() < 0.42 ? -0.45 : 0.65;
+                        const deflectSpd = Math.max(360, puckSpd * 0.64);
+                        const dLen = Math.hypot(inwardDir * deflectBack, deflectY * 0.92);
+                        sim.puck.vx = ((inwardDir * deflectBack) / dLen) * deflectSpd;
+                        sim.puck.vy = ((deflectY * 0.92) / dLen) * deflectSpd;
+                        sim.puck.vz = 85;
+                        sim.puck.lastTouchTeam = s.team;
+                        sim.puck.lastTouchName = s.data.name;
+                        s.vx = inwardDir * 70;
+                        s.vy = deflectY * (220 + gkStats.diving * 1.4);
+                        soundEngine.playBoardHit();
+                        spawnParticles(s.x, s.y, '#FBBF24', 18, 210);
+                      } else {
+                        // Unstoppable rocket — GK dives heroically but puck beats the glove!
+                        s.diveUntil = now + 410;
+                        s.pickupLockUntil = now + 260;
+                        s.vy = (sim.puck.y >= s.y ? 1 : -1) * (180 + gkStats.diving);
+                      }
+                    }
+                  } else {
+                    // 2) Smart Sweeper Decision: RUSH OUT vs STAY ON GOAL LINE
+                    const opponents = sim.skaters.filter(
+                      (op) => op.team !== s.team && now >= op.penalizedUntil,
+                    );
+                    const nearestOpp = [...opponents].sort(
+                      (a, b) =>
+                        Math.hypot(a.x - sim.puck.x, a.y - sim.puck.y) -
+                        Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
+                    )[0];
+
+                    // Count outfield defenders currently between puck and own goal
+                    const defendersCovering = outfieldTeammates.filter(
+                      (d) => (d.x - ownGoalX) * inwardDir < (sim.puck.x - ownGoalX) * inwardDir + 35,
+                    ).length;
+
+                    const looseInBox =
+                      !sim.puck.ownerId &&
+                      puckDistToGoal < 290 &&
+                      Math.abs(sim.puck.y - WORLD_H / 2) < 250;
+
+                    const gkTimeToPuck = distToPuck / Math.max(120, maxSpeed * 1.25);
+                    const oppTimeToPuck = nearestOpp
+                      ? Math.hypot(sim.puck.x - nearestOpp.x, sim.puck.y - nearestOpp.y) /
+                        (175 + nearestOpp.data.stats.speed * 2.0)
+                      : 99;
+
+                    const isBreakaway1v1 =
+                      puckOwner != null &&
+                      puckOwner.team !== s.team &&
+                      puckDistToGoal < 340 &&
+                      defendersCovering === 0;
+
+                    if (looseInBox && gkTimeToPuck < oppTimeToPuck * 0.96) {
+                      // SMART RUSH OUT: Goalkeeper sees they beat the attacker to the loose puck!
+                      moveX = sim.puck.x - s.x;
+                      moveY = sim.puck.y - s.y;
+                      wantSprint = true;
+                    } else if (isBreakaway1v1 && puckOwner) {
+                      // SMART 1v1 ANGLE-CUT: Step out along angle bisector to shrink the goal!
+                      const advance = Math.min(118, Math.max(48, puckDistToGoal * 0.36));
+                      const targetX = ownGoalX + inwardDir * advance;
+                      const targetY = Math.max(
+                        WORLD_H / 2 - GOAL_HALF_H - 18,
+                        Math.min(
+                          WORLD_H / 2 + GOAL_HALF_H + 18,
+                          WORLD_H / 2 + (puckOwner.y - WORLD_H / 2) * 0.52,
+                        ),
+                      );
+                      moveX = targetX - s.x;
+                      moveY = targetY - s.y;
+                      wantSprint = true;
+
+                      // Close-range smother/poke check on 1v1 striker!
+                      if (distToPuck < 58 && now >= s.pickupLockUntil) {
+                        const smotherChance = (gkStats.reflexes + gkStats.diving) / 2800;
+                        if (Math.random() < smotherChance) {
+                          sim.puck.ownerId = s.id;
+                          sim.puck.lastTouchTeam = s.team;
+                          sim.puck.lastTouchName = s.data.name;
+                          s.gkHoldSince = now;
+                          puckOwner.pickupLockUntil = now + 520;
+                          soundEngine.playBoardHit();
+                          spawnParticles(s.x, s.y, '#38BDF8', 16, 175);
+                          if (s.team === 'player') {
+                            sim.controlledId = s.id;
+                            sim.mouseAiming = false;
+                          }
+                        }
+                      }
+                    } else {
+                      // STAY DISCIPLINED ON CREASE ARC (defenders covering or puck far away)
+                      const depthOut = 34 + Math.min(34, (puckDistToGoal / 680) * 34);
+                      const guardX = ownGoalX + inwardDir * depthOut;
+                      const guardY = Math.max(
+                        WORLD_H / 2 - GOAL_HALF_H + 14,
+                        Math.min(
+                          WORLD_H / 2 + GOAL_HALF_H - 14,
+                          WORLD_H / 2 + (sim.puck.y - WORLD_H / 2) * 0.42,
+                        ),
+                      );
+                      moveX = guardX - s.x;
+                      moveY = guardY - s.y;
+                    }
+                  }
+                }
+              } else if (sim.puck.ownerId === s.id) {
+                // AI Outfield Skater with puck: drive to opponent goal, use ability or shoot!
                 const distToGoal = Math.hypot(oppGoalX - s.x, WORLD_H / 2 - s.y);
                 moveX = oppGoalX - s.x;
                 moveY = WORLD_H / 2 + Math.sin(now / 700 + s.slotIdx) * 90 - s.y;
                 wantSprint = distToGoal > 240;
 
-                if (s.abilityCharge >= 100 && Math.random() < 0.025 * aiSkill) {
+                if (s.data.ability && s.abilityCharge >= 100 && Math.random() < 0.038 * aiSkill) {
                   triggerUniqueAbility(s);
                 }
 
@@ -1108,25 +2009,22 @@ export function HockeyMatchScreen({
                     );
                   }
                 }
-              } else if (s.slotIdx === 0 && Math.abs(s.homeX - ownGoalX) < 260) {
-                // Goalie / deep anchor protects the crease
-                const guardX = ownGoalX + (ownGoalX < WORLD_W / 2 ? 42 : -42);
-                const guardY = Math.max(
-                  WORLD_H / 2 - GOAL_HALF_H + 16,
-                  Math.min(WORLD_H / 2 + GOAL_HALF_H - 16, sim.puck.y),
-                );
-                moveX = guardX - s.x;
-                moveY = guardY - s.y;
-                // Clear puck if very close
-                if (Math.hypot(sim.puck.x - s.x, sim.puck.y - s.y) < 95 && !sim.puck.ownerId) {
-                  moveX = sim.puck.x - s.x;
-                  moveY = sim.puck.y - s.y;
-                }
               } else if (!teamHasPuck && closestToPuck?.id === s.id) {
                 // Chase puck or puck carrier
                 moveX = sim.puck.x - s.x;
                 moveY = sim.puck.y - s.y;
                 wantSprint = s.team === 'ai' && aiSkill > 0.65;
+
+                // AI defensive/disruptive ability use when closing in on puck!
+                if (
+                  s.team === 'ai' &&
+                  s.data.ability &&
+                  s.abilityCharge >= 100 &&
+                  Math.hypot(sim.puck.x - s.x, sim.puck.y - s.y) < 260 &&
+                  Math.random() < 0.024 * aiSkill
+                ) {
+                  triggerUniqueAbility(s);
+                }
 
                 // AI occasional slide tackle on carrier
                 if (
@@ -1141,8 +2039,8 @@ export function HockeyMatchScreen({
                 // Support tactical position shifted dynamically with puck X
                 const shiftX = ((sim.puck.x - WORLD_W / 2) / (WORLD_W / 2)) * 270;
                 const targetX = Math.max(
-                  ICE_LEFT + 90,
-                  Math.min(ICE_RIGHT - 90, s.homeX + shiftX),
+                  FIELD_LEFT + 70,
+                  Math.min(FIELD_RIGHT - 70, s.homeX + shiftX),
                 );
                 const targetY =
                   s.homeY + ((sim.puck.y - WORLD_H / 2) / (WORLD_H / 2)) * 80;
@@ -1165,7 +2063,7 @@ export function HockeyMatchScreen({
             }
 
             // Ice physics acceleration & glide friction
-            if (isTackling) {
+            if (isTackling || isDiving) {
               s.vx *= Math.pow(0.22, dt);
               s.vy *= Math.pow(0.22, dt);
             } else if (isStunned) {
@@ -1235,9 +2133,9 @@ export function HockeyMatchScreen({
 
                 // Strength stat determines who pushes whom harder!
                 const aGhost =
-                  now < a.abilityUntil && a.data.ability.effectType === 'ghost_dribble';
+                  now < a.abilityUntil && a.data.ability?.effectType === 'ghost_dribble';
                 const bGhost =
-                  now < b.abilityUntil && b.data.ability.effectType === 'ghost_dribble';
+                  now < b.abilityUntil && b.data.ability?.effectType === 'ghost_dribble';
                 if (aGhost || bGhost) continue;
 
                 const aStr = a.data.stats.strength + (now < a.shieldUntil ? 45 : 0);
@@ -1445,59 +2343,89 @@ export function HockeyMatchScreen({
               spawnParticles(puck.x, puck.y, '#FBBF24', 28, 260);
               spawnParticles(puck.x, puck.y, '#38BDF8', 22, 220);
             } else {
-              // Rink boards bounce
-              if (puck.x < ICE_LEFT + 10) {
-                puck.x = ICE_LEFT + 10;
-                puck.vx = Math.abs(puck.vx) * 0.78;
-                soundEngine.playBoardHit();
-              }
-              if (puck.x > ICE_RIGHT - 10) {
-                puck.x = ICE_RIGHT - 10;
-                puck.vx = -Math.abs(puck.vx) * 0.78;
-                soundEngine.playBoardHit();
-              }
-              if (puck.y < ICE_TOP + 10) {
-                puck.y = ICE_TOP + 10;
-                puck.vy = Math.abs(puck.vy) * 0.78;
-                soundEngine.playBoardHit();
-              }
-              if (puck.y > ICE_BOTTOM - 10) {
-                puck.y = ICE_BOTTOM - 10;
-                puck.vy = -Math.abs(puck.vy) * 0.78;
-                soundEngine.playBoardHit();
-              }
+              // ==================== OUT-OF-BOUNDS LINES: SAQUE DE BANDA / CÓRNER / SAQUE DE PUERTA ====================
+              const outTopOrBottom = puck.y < FIELD_TOP - 4 || puck.y > FIELD_BOTTOM + 4;
+              const outLeftEndline = !inGoalMouthY && puck.x < FIELD_LEFT - 6;
+              const outRightEndline = !inGoalMouthY && puck.x > FIELD_RIGHT + 6;
 
-              // Bounce off back/posts of goals
-              const hitLeftBack =
-                puck.x < GOAL_LINE_LEFT &&
-                puck.x > GOAL_LINE_LEFT - GOAL_DEPTH - 8 &&
-                Math.abs(puck.y - WORLD_H / 2) < GOAL_HALF_H + 8 &&
-                !inGoalMouthY;
-              if (hitLeftBack) {
-                puck.vy = -puck.vy * 0.75;
-              }
+              if (outTopOrBottom) {
+                const takingTeam: 'player' | 'ai' =
+                  puck.lastTouchTeam === 'player' ? 'ai' : 'player';
+                triggerSetPiece('throw_in', takingTeam, puck.x, puck.y);
+              } else if (outLeftEndline) {
+                const defendingTeam: 'player' | 'ai' =
+                  sim.playerSide === 'left' ? 'player' : 'ai';
+                const attackingTeam: 'player' | 'ai' =
+                  defendingTeam === 'player' ? 'ai' : 'player';
+                if (puck.lastTouchTeam === defendingTeam) {
+                  triggerSetPiece('corner', attackingTeam, FIELD_LEFT, puck.y);
+                } else {
+                  triggerSetPiece('goal_kick', defendingTeam, FIELD_LEFT, WORLD_H / 2);
+                }
+              } else if (outRightEndline) {
+                const defendingTeam: 'player' | 'ai' =
+                  sim.playerSide === 'right' ? 'player' : 'ai';
+                const attackingTeam: 'player' | 'ai' =
+                  defendingTeam === 'player' ? 'ai' : 'player';
+                if (puck.lastTouchTeam === defendingTeam) {
+                  triggerSetPiece('corner', attackingTeam, FIELD_RIGHT, puck.y);
+                } else {
+                  triggerSetPiece('goal_kick', defendingTeam, FIELD_RIGHT, WORLD_H / 2);
+                }
+              } else {
+                // Bounce off goal posts / exterior of net
+                const hitLeftPost =
+                  puck.x < GOAL_LINE_LEFT &&
+                  puck.x > GOAL_LINE_LEFT - GOAL_DEPTH - 8 &&
+                  Math.abs(puck.y - WORLD_H / 2) < GOAL_HALF_H + 8 &&
+                  !inGoalMouthY;
+                const hitRightPost =
+                  puck.x > GOAL_LINE_RIGHT &&
+                  puck.x < GOAL_LINE_RIGHT + GOAL_DEPTH + 8 &&
+                  Math.abs(puck.y - WORLD_H / 2) < GOAL_HALF_H + 8 &&
+                  !inGoalMouthY;
+                if (hitLeftPost || hitRightPost) {
+                  puck.vy = -puck.vy * 0.75;
+                  soundEngine.playBoardHit();
+                }
 
-              // Skater puck pickup (if puck isn't flying too high above sticks!)
-              if (puck.z < 24) {
-                for (const s of sim.skaters) {
-                  if (now < s.pickupLockUntil || now < s.stunUntil || now < s.penalizedUntil) {
-                    continue;
-                  }
-                  const d = Math.hypot(s.x - puck.x, s.y - puck.y);
-                  const pickupRadius = now < s.shieldUntil ? 44 : 33;
-                  if (d < pickupRadius) {
-                    puck.ownerId = s.id;
-                    puck.lastTouchTeam = s.team;
-                    puck.lastTouchName = s.data.name;
-                    puck.z = 0;
-                    puck.vz = 0;
-                    // Immediately switch player control on pickup so teammate never acts as AI with the puck
-                    if (s.team === 'player' && sim.controlledId !== s.id) {
-                      sim.controlledId = s.id;
-                      sim.mouseAiming = false;
-                      spawnParticles(s.x, s.y, '#FBBF24', 8, 95);
+                // Skater puck pickup (if puck isn't flying too high above sticks!)
+                if (puck.z < 24) {
+                  const freePuckSpd = Math.hypot(puck.vx, puck.vy);
+                  for (const s of sim.skaters) {
+                    if (
+                      now < s.pickupLockUntil ||
+                      now < s.stunUntil ||
+                      now < s.penalizedUntil ||
+                      now < s.diveUntil
+                    ) {
+                      continue;
                     }
-                    break;
+                    // Fast shots on Goalkeepers are resolved by stat-driven Diving/Reflexes Save logic above!
+                    if (s.data.isGoalkeeper && freePuckSpd > 250) {
+                      continue;
+                    }
+                    const d = Math.hypot(s.x - puck.x, s.y - puck.y);
+                    const pickupRadius = s.data.isGoalkeeper
+                      ? 38
+                      : now < s.shieldUntil
+                        ? 44
+                        : 33;
+                    if (d < pickupRadius) {
+                      puck.ownerId = s.id;
+                      puck.lastTouchTeam = s.team;
+                      puck.lastTouchName = s.data.name;
+                      puck.z = 0;
+                      puck.vz = 0;
+                      if (s.data.isGoalkeeper) s.gkHoldSince = now;
+                      // Immediately switch player control on pickup (including when player's GK catches the puck!)
+                      if (s.team === 'player' && sim.controlledId !== s.id) {
+                        sim.controlledId = s.id;
+                        sim.mouseAiming = false;
+                        spawnParticles(s.x, s.y, '#FBBF24', 8, 95);
+                      }
+                      break;
+                    }
                   }
                 }
               }
@@ -1505,7 +2433,7 @@ export function HockeyMatchScreen({
           }
         }
 
-        // Update particles
+        // Update particles & expire ability VFX
         for (let i = sim.particles.length - 1; i >= 0; i--) {
           const pt = sim.particles[i];
           pt.x += pt.vx * dt;
@@ -1514,6 +2442,11 @@ export function HockeyMatchScreen({
           pt.vy *= 0.94;
           pt.life -= dt;
           if (pt.life <= 0) sim.particles.splice(i, 1);
+        }
+        for (let i = sim.activeVfx.length - 1; i >= 0; i--) {
+          if (now >= sim.activeVfx[i].expiresAt) {
+            sim.activeVfx.splice(i, 1);
+          }
         }
       }
 
@@ -1579,21 +2512,75 @@ export function HockeyMatchScreen({
         ctx.fillRect(gx, ICE_TOP, 96, ICE_BOTTOM - ICE_TOP);
       }
 
-      // Goal lines (red)
+      // Out-of-Bounds Field Perimeter Lines (Saque de Banda / Córner / Saque de Puerta)
+      // Subtle shaded apron outside the white touchlines & endlines
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+      ctx.fillRect(ICE_LEFT, ICE_TOP, ICE_RIGHT - ICE_LEFT, FIELD_TOP - ICE_TOP);
+      ctx.fillRect(ICE_LEFT, FIELD_BOTTOM, ICE_RIGHT - ICE_LEFT, ICE_BOTTOM - FIELD_BOTTOM);
+      ctx.fillRect(ICE_LEFT, FIELD_TOP, FIELD_LEFT - ICE_LEFT, FIELD_BOTTOM - FIELD_TOP);
+      ctx.fillRect(FIELD_RIGHT, FIELD_TOP, ICE_RIGHT - FIELD_RIGHT, FIELD_BOTTOM - FIELD_TOP);
+
+      // Crisp white painted out-of-bounds rectangle
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(
+        FIELD_LEFT,
+        FIELD_TOP,
+        FIELD_RIGHT - FIELD_LEFT,
+        FIELD_BOTTOM - FIELD_TOP,
+      );
+
+      // 4 Corner Quarter-Circle Arcs + Corner Flags
+      const cornerR = 34;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(FIELD_LEFT, FIELD_TOP, cornerR, 0, Math.PI / 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(FIELD_RIGHT, FIELD_TOP, cornerR, Math.PI / 2, Math.PI);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(FIELD_LEFT, FIELD_BOTTOM, cornerR, -Math.PI / 2, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(FIELD_RIGHT, FIELD_BOTTOM, cornerR, Math.PI, (Math.PI * 3) / 2);
+      ctx.stroke();
+
+      const cornerCoords = [
+        [FIELD_LEFT, FIELD_TOP],
+        [FIELD_RIGHT, FIELD_TOP],
+        [FIELD_LEFT, FIELD_BOTTOM],
+        [FIELD_RIGHT, FIELD_BOTTOM],
+      ];
+      for (const [cx, cy] of cornerCoords) {
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(cx - 2, cy - 14, 4, 16);
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(cx + 2, cy - 14, 11, 7);
+      }
+
+      // Goal lines (red, inside field lines)
       ctx.fillStyle = '#DC2626';
-      ctx.fillRect(GOAL_LINE_LEFT, ICE_TOP, 4, ICE_BOTTOM - ICE_TOP);
-      ctx.fillRect(GOAL_LINE_RIGHT - 4, ICE_TOP, 4, ICE_BOTTOM - ICE_TOP);
+      ctx.fillRect(GOAL_LINE_LEFT, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
+      ctx.fillRect(GOAL_LINE_RIGHT - 4, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
+
+      // Goalkeeper Penalty Boxes (clear visual zone where GK rushes & sweeps)
+      ctx.strokeStyle = 'rgba(29, 78, 216, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(FIELD_LEFT, WORLD_H / 2 - 195, 220, 390);
+      ctx.strokeRect(FIELD_RIGHT - 220, WORLD_H / 2 - 195, 220, 390);
 
       // Blue Zone Lines
-      const blue1 = ICE_LEFT + (ICE_RIGHT - ICE_LEFT) * 0.34;
-      const blue2 = ICE_LEFT + (ICE_RIGHT - ICE_LEFT) * 0.66;
+      const blue1 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.34;
+      const blue2 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.66;
       ctx.fillStyle = '#2563EB';
-      ctx.fillRect(blue1, ICE_TOP, 8, ICE_BOTTOM - ICE_TOP);
-      ctx.fillRect(blue2, ICE_TOP, 8, ICE_BOTTOM - ICE_TOP);
+      ctx.fillRect(blue1, FIELD_TOP, 8, FIELD_BOTTOM - FIELD_TOP);
+      ctx.fillRect(blue2, FIELD_TOP, 8, FIELD_BOTTOM - FIELD_TOP);
 
       // Center red dashed line
       ctx.fillStyle = '#EF4444';
-      for (let ry = ICE_TOP; ry < ICE_BOTTOM; ry += 20) {
+      for (let ry = FIELD_TOP; ry < FIELD_BOTTOM; ry += 20) {
         ctx.fillRect(WORLD_W / 2 - 4, ry, 8, 12);
       }
 
@@ -1612,10 +2599,10 @@ export function HockeyMatchScreen({
       ctx.strokeStyle = '#DC2626';
       ctx.lineWidth = 3;
       const fSpots = [
-        [GOAL_LINE_LEFT + 240, ICE_TOP + 210],
-        [GOAL_LINE_LEFT + 240, ICE_BOTTOM - 210],
-        [GOAL_LINE_RIGHT - 240, ICE_TOP + 210],
-        [GOAL_LINE_RIGHT - 240, ICE_BOTTOM - 210],
+        [GOAL_LINE_LEFT + 240, FIELD_TOP + 185],
+        [GOAL_LINE_LEFT + 240, FIELD_BOTTOM - 185],
+        [GOAL_LINE_RIGHT - 240, FIELD_TOP + 185],
+        [GOAL_LINE_RIGHT - 240, FIELD_BOTTOM - 185],
       ];
       for (const [fx, fy] of fSpots) {
         ctx.beginPath();
@@ -1626,7 +2613,7 @@ export function HockeyMatchScreen({
       }
 
       // Goal Creases
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.38)';
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.42)';
       ctx.beginPath();
       ctx.arc(GOAL_LINE_LEFT, WORLD_H / 2, 76, -Math.PI / 2, Math.PI / 2);
       ctx.fill();
@@ -1700,9 +2687,9 @@ export function HockeyMatchScreen({
         const ax = aimX / len;
         const ay = aimY / len;
         const lineLen = 58 + chargeRatio * 95;
-        const willElevate = sim.lobToggle || chargeRatio >= 0.74;
+        const willElevate = sim.lobToggle;
 
-        // Aim arrow
+        // Aim arrow (Gold ONLY when ELEVAR is toggled on; Blue for flat ice rockets!)
         ctx.save();
         ctx.strokeStyle = willElevate ? '#FBBF24' : '#0284C7';
         ctx.lineWidth = 4;
@@ -1761,6 +2748,7 @@ export function HockeyMatchScreen({
 
           let action: SpriteAction = isMoving ? 'skate' : 'idle';
           if (inGoalFreeze) action = 'celebrate';
+          else if (now < s.diveUntil) action = 'dive';
           else if (now < s.tackleUntil) action = 'tackle';
           else if (now < s.shootAnimUntil) action = 'shoot';
 
@@ -1780,24 +2768,116 @@ export function HockeyMatchScreen({
           if (isCtrl) {
             ctx.fillStyle = '#FBBF24';
             ctx.beginPath();
-            ctx.moveTo(s.x, s.y - 36);
-            ctx.lineTo(s.x - 7, s.y - 46);
-            ctx.lineTo(s.x + 7, s.y - 46);
+            ctx.moveTo(s.x, s.y - 44);
+            ctx.lineTo(s.x - 7, s.y - 54);
+            ctx.lineTo(s.x + 7, s.y - 54);
             ctx.closePath();
             ctx.fill();
           }
           ctx.restore();
 
-          // High-res pixel-art animal hockey sprite!
-          drawAnimalHockeySprite(ctx, s.data, s.x, s.y, 1.85, tSec, {
+          // Ultra-HD 96x96 pixel-art Marvel hockey sprite!
+          drawAnimalHockeySprite(ctx, s.data, s.x, s.y - 5, 2.05, tSec, {
             action,
             facing: s.facing,
             abilityActive: now < s.abilityUntil,
             hasShield: now < s.shieldUntil,
+            paralyzeShield: now < s.paralyzeShieldUntil,
             frozen: now < s.frozenUntil,
+            shocked: now < s.shockedUntil,
+            webbed: now < s.webbedUntil,
             penalized: now < s.penalizedUntil,
           });
         }
+      }
+
+      // Draw Live Interactive 2D Ability VFX (Portals, Lightning Bolts, Optic Beams, Spider Webs, Cosmic Novas!)
+      for (const vfx of sim.activeVfx) {
+        const prog = Math.max(
+          0,
+          Math.min(1, (now - vfx.createdAt) / Math.max(1, vfx.expiresAt - vfx.createdAt)),
+        );
+        const alpha = 1 - prog;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        if (vfx.kind === 'ring' || vfx.kind === 'nova') {
+          const r = 24 + prog * vfx.radius;
+          ctx.strokeStyle = vfx.color;
+          ctx.lineWidth = vfx.kind === 'nova' ? 9 * (1 - prog * 0.5) : 5;
+          ctx.beginPath();
+          ctx.arc(vfx.x, vfx.y, r, 0, Math.PI * 2);
+          ctx.stroke();
+          if (vfx.kind === 'nova') {
+            ctx.fillStyle = vfx.color;
+            ctx.globalAlpha = alpha * 0.22;
+            ctx.fill();
+            if (vfx.color2) {
+              ctx.globalAlpha = alpha * 0.9;
+              ctx.strokeStyle = vfx.color2;
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.arc(vfx.x, vfx.y, r * 0.72, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+        } else if (vfx.kind === 'bolt' && vfx.x2 !== undefined && vfx.y2 !== undefined) {
+          // Jagged pixel-style lightning bolt connecting origin -> target!
+          const segs = 6;
+          ctx.strokeStyle = vfx.color;
+          ctx.lineWidth = Math.max(4, vfx.radius * 0.45);
+          ctx.beginPath();
+          ctx.moveTo(vfx.x, vfx.y);
+          for (let k = 1; k < segs; k++) {
+            const f = k / segs;
+            const jx = (Math.sin(now * 0.04 + k * 7) * 18);
+            const jy = (Math.cos(now * 0.05 + k * 5) * 14);
+            ctx.lineTo(vfx.x + (vfx.x2 - vfx.x) * f + jx, vfx.y + (vfx.y2 - vfx.y) * f + jy);
+          }
+          ctx.lineTo(vfx.x2, vfx.y2);
+          ctx.stroke();
+          if (vfx.color2) {
+            ctx.strokeStyle = vfx.color2;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
+        } else if (vfx.kind === 'beam' && vfx.x2 !== undefined && vfx.y2 !== undefined) {
+          ctx.strokeStyle = vfx.color;
+          ctx.lineWidth = vfx.radius * (1 - prog * 0.4);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(vfx.x, vfx.y);
+          ctx.lineTo(vfx.x2, vfx.y2);
+          ctx.stroke();
+          ctx.strokeStyle = vfx.color2 ?? '#FFFFFF';
+          ctx.lineWidth = Math.max(3, vfx.radius * 0.35);
+          ctx.stroke();
+        } else if (vfx.kind === 'web' && vfx.x2 !== undefined && vfx.y2 !== undefined) {
+          ctx.strokeStyle = vfx.color;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(vfx.x, vfx.y);
+          ctx.lineTo(vfx.x2, vfx.y2);
+          ctx.stroke();
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(vfx.x2, vfx.y2, 22, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (vfx.kind === 'portal') {
+          const rot = now * 0.012;
+          ctx.strokeStyle = vfx.color;
+          ctx.lineWidth = 6;
+          ctx.setLineDash([12, 6]);
+          ctx.beginPath();
+          ctx.arc(vfx.x, vfx.y, vfx.radius, rot, rot + Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = vfx.color2 ?? '#FEF08A';
+          ctx.globalAlpha = alpha * 0.32;
+          ctx.beginPath();
+          ctx.arc(vfx.x, vfx.y, vfx.radius * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
 
       // Draw ice & ability particles
@@ -1917,13 +2997,21 @@ export function HockeyMatchScreen({
           playerGoals: sim.playerGoals,
           aiGoals: sim.aiGoals,
           controlledName: controlled.data.name,
-          controlledAbilityName: controlled.data.ability.name,
+          controlledIsGk: controlled.data.isGoalkeeper,
+          controlledAbilityName: controlled.data.ability?.name ?? 'Portero',
           controlledAbilityCharge: Math.floor(controlled.abilityCharge),
-          controlledAbilityColor: controlled.data.ability.color,
+          controlledAbilityColor: controlled.data.ability?.color ?? '#FBBF24',
           controlledStamina: Math.floor(controlled.stamina),
           hasPuck: sim.puck.ownerId === controlled.id,
           lobMode: sim.lobToggle,
           goalBanner: sim.goalBanner,
+          setPieceBanner: sim.setPieceBanner
+            ? {
+                title: sim.setPieceBanner.title,
+                subtitle: sim.setPieceBanner.subtitle,
+                team: sim.setPieceBanner.team,
+              }
+            : null,
           refereeBanner: sim.refereeBanner,
         });
       }
@@ -1939,6 +3027,7 @@ export function HockeyMatchScreen({
     aiTeam,
     onFinishMatch,
     resetFaceoff,
+    triggerSetPiece,
     firePuck,
     triggerSlideTackle,
     triggerUniqueAbility,
@@ -1947,7 +3036,7 @@ export function HockeyMatchScreen({
   ]);
 
   // ==================== UNIFIED POINTER / DUAL FLOATING JOYSTICK HANDLERS ====================
-  const JOY_MAX_RADIUS = 58;
+  const JOY_MAX_RADIUS = compact ? 44 : 58;
   const JOY_CANCEL_DEADZONE = 0.16;
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -2119,58 +3208,80 @@ export function HockeyMatchScreen({
       />
 
       {/* ==================== TOP SCOREBOARD HUD ==================== */}
-      <div className="pointer-events-none fixed top-0 inset-x-0 z-20 flex items-start justify-between px-3 pt-2.5 sm:px-5 sm:pt-3">
+      <div
+        className={`pointer-events-none fixed top-0 inset-x-0 z-20 flex items-start justify-between ${
+          compact ? 'px-2 pt-1.5' : 'px-3 pt-2.5 sm:px-5 sm:pt-3'
+        }`}
+      >
         {/* Left Control Hint / Mode Toggle */}
         <div className="pointer-events-auto flex items-center gap-2">
           <button
             onClick={() => setIsTouchMode((v) => !v)}
             title="Cambiar vista controles Táctil / PC"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#09182D]/90 border border-sky-400/35 text-[11px] font-mono text-sky-200 hover:text-white rounded-sm cursor-pointer"
+            className={`flex items-center gap-1 bg-[#101326]/92 border border-amber-400/45 font-mono text-amber-200 hover:text-white rounded-sm cursor-pointer ${
+              compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
+            }`}
           >
-            <Gamepad2 className="w-3.5 h-3.5 text-sky-400" />
+            <Gamepad2 className="w-3.5 h-3.5 text-amber-400" />
             <span className="hidden sm:inline">{isTouchMode ? 'MÓVIL' : 'PC'}</span>
           </button>
         </div>
 
         {/* Center Scoreboard: Score on Left — 3:00 Timer — Score on Right (matches your field side!) */}
-        <div className="flex items-center bg-[#081526]/95 border-2 border-sky-400/50 rounded-sm shadow-xl overflow-hidden">
+        <div className="flex items-center bg-[#101326]/95 border-2 border-amber-400/60 rounded-sm shadow-xl overflow-hidden">
           <div
-            className={`px-3 sm:px-4 py-1.5 flex items-center gap-2 ${
-              hudState.playerSide === 'left' ? 'bg-sky-600/30' : 'bg-rose-600/30'
+            className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
+              hudState.playerSide === 'left' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
             }`}
           >
             <span
-              className={`font-pixel text-[10px] sm:text-xs ${
-                hudState.playerSide === 'left' ? 'text-sky-300' : 'text-rose-300'
+              className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
+                hudState.playerSide === 'left' ? 'text-emerald-300' : 'text-rose-300'
               }`}
             >
               {leftTeamLabel}
             </span>
-            <span className="font-pixel text-lg sm:text-2xl text-white tabular-nums">
+            <span
+              className={`font-pixel text-white tabular-nums ${
+                compact ? 'text-sm' : 'text-lg sm:text-2xl'
+              }`}
+            >
               {leftTeamScore}
             </span>
           </div>
 
-          <div className="px-3 sm:px-4 py-1 text-center border-x border-sky-400/25">
-            <div className="font-mono font-bold text-base sm:text-xl text-amber-300 tabular-nums leading-none">
+          <div
+            className={`text-center border-x border-amber-400/30 ${
+              compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1'
+            }`}
+          >
+            <div
+              className={`font-mono font-bold text-amber-300 tabular-nums leading-none ${
+                compact ? 'text-xs' : 'text-base sm:text-xl'
+              }`}
+            >
               {formatClock(hudState.clockSec)}
             </div>
-            <div className="text-[9px] font-mono text-sky-300/80 mt-0.5">
+            <div className={`font-mono text-slate-300/85 mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
               {hudState.half}ª PARTE
             </div>
           </div>
 
           <div
-            className={`px-3 sm:px-4 py-1.5 flex items-center gap-2 ${
-              hudState.playerSide === 'right' ? 'bg-sky-600/30' : 'bg-rose-600/30'
+            className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
+              hudState.playerSide === 'right' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
             }`}
           >
-            <span className="font-pixel text-lg sm:text-2xl text-white tabular-nums">
+            <span
+              className={`font-pixel text-white tabular-nums ${
+                compact ? 'text-sm' : 'text-lg sm:text-2xl'
+              }`}
+            >
               {rightTeamScore}
             </span>
             <span
-              className={`font-pixel text-[10px] sm:text-xs ${
-                hudState.playerSide === 'right' ? 'text-sky-300' : 'text-rose-300'
+              className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
+                hudState.playerSide === 'right' ? 'text-emerald-300' : 'text-rose-300'
               }`}
             >
               {rightTeamLabel}
@@ -2186,9 +3297,11 @@ export function HockeyMatchScreen({
               setPaused((p) => !p);
             }}
             aria-label="Pausar partido"
-            className="flex items-center gap-1.5 px-3 py-2 bg-[#09182D]/90 hover:bg-[#132C4E] border border-sky-400/40 text-sky-100 rounded-sm cursor-pointer"
+            className={`flex items-center gap-1 bg-[#101326]/92 hover:bg-[#1E2547] border border-amber-400/45 text-amber-100 rounded-sm cursor-pointer ${
+              compact ? 'px-2 py-1' : 'px-3 py-2'
+            }`}
           >
-            <Pause className="w-4 h-4" />
+            <Pause className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
             <span className="hidden sm:inline font-pixel text-[10px]">PAUSA</span>
           </button>
         </div>
@@ -2210,6 +3323,26 @@ export function HockeyMatchScreen({
           >
             <div className="font-pixel text-xs">{hudState.refereeBanner.headline}</div>
             <div className="text-[11px] opacity-90 mt-0.5">{hudState.refereeBanner.detail}</div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== SET-PIECE BANNER (SAQUE DE BANDA / CÓRNER / SAQUE DE PUERTA) ==================== */}
+      {hudState.setPieceBanner && !hudState.goalBanner && (
+        <div className="pointer-events-none fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30">
+          <div
+            className={`px-6 py-2.5 border-2 rounded-sm shadow-2xl text-center ${
+              hudState.setPieceBanner.team === 'player'
+                ? 'bg-sky-950/95 border-amber-400 text-white'
+                : 'bg-rose-950/95 border-rose-400 text-rose-100'
+            }`}
+          >
+            <div className="font-pixel text-sm sm:text-base text-amber-300 tracking-wide">
+              {hudState.setPieceBanner.title}
+            </div>
+            <div className="font-mono text-[11px] text-sky-100 mt-0.5">
+              {hudState.setPieceBanner.subtitle}
+            </div>
           </div>
         </div>
       )}
@@ -2294,40 +3427,56 @@ export function HockeyMatchScreen({
         </div>
       )}
 
-      {/* ==================== BOTTOM HUD: CONTROLLED PLAYER & ACTION BUTTONS ==================== */}
-      <div className="pointer-events-none fixed bottom-3 inset-x-3 sm:inset-x-5 z-20 flex items-end justify-between gap-3">
-        {/* Bottom-left: Controlled Skater Status + Stamina + Controls Guide */}
-        <div className="bg-[#081526]/90 border border-sky-400/35 px-3 py-2 rounded-sm max-w-xs">
-          <div className="flex items-center justify-between gap-3 text-xs">
-            <span className="font-pixel text-[11px] text-white truncate">
+      {/* ==================== BOTTOM HUD: CONTROLLED PLAYER & ACTION BUTTONS (SCALED FOR IPHONE) ==================== */}
+      <div
+        className={`pointer-events-none fixed z-20 flex items-end justify-between gap-2 ${
+          compact ? 'bottom-1.5 inset-x-2' : 'bottom-3 inset-x-3 sm:inset-x-5'
+        }`}
+      >
+        {/* Bottom-left: Controlled Skater Status + Stamina */}
+        <div
+          className={`bg-[#101326]/92 border border-emerald-400/40 rounded-sm ${
+            compact ? 'px-2 py-1 max-w-[165px]' : 'px-3 py-2 max-w-xs'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span
+              className={`font-pixel text-white truncate ${
+                compact ? 'text-[9px]' : 'text-[11px]'
+              }`}
+            >
               {hudState.controlledName}
             </span>
-            <span className="font-mono text-[10px] text-sky-300 tabular-nums">
-              ENERGÍA {hudState.controlledStamina}%
+            <span
+              className={`font-mono text-emerald-300 tabular-nums ${
+                compact ? 'text-[8px]' : 'text-[10px]'
+              }`}
+            >
+              {hudState.controlledStamina}%
             </span>
           </div>
           <div className="w-full h-1.5 bg-slate-900 mt-1 overflow-hidden">
             <div
-              className="h-full bg-sky-400 transition-all duration-100"
+              className="h-full bg-emerald-400 transition-all duration-100"
               style={{ width: `${hudState.controlledStamina}%` }}
             />
           </div>
-          {!isTouchMode ? (
-            <div className="mt-1.5 text-[10px] text-sky-200/80 leading-snug">
-              WASD/Flechas mover · Clic Izq/J apuntar+cargar · Clic Der/X cancelar · Shift sprint · Espacio racha · Q habilidad · Tab cambiar
-            </div>
-          ) : (
-            <div className="mt-1.5 text-[10px] text-sky-200/80">
-              Izq: Mover · Der: Apuntar/Cargar (vuelve al centro para cancelar)
-            </div>
-          )}
+          {!compact &&
+            (!isTouchMode ? (
+              <div className="mt-1.5 text-[10px] text-slate-300/85 leading-snug">
+                WASD/Flechas mover · Clic Izq/J tirar · Clic Der/X cancelar · K elevar · Shift sprint · Espacio racha · Q habilidad · Tab cambiar
+              </div>
+            ) : (
+              <div className="mt-1.5 text-[10px] text-slate-300/85">
+                Izq: Mover · Der: Apuntar/Cargar (centro cancela)
+              </div>
+            ))}
         </div>
 
-        {/* Bottom-right: Dedicated Action Buttons (Sprint above right joystick, Racha/Tackle, Elevate, Ability, Switch) */}
-        <div className="pointer-events-auto flex flex-col items-end gap-2">
-          {/* Top action row above right thumb zone: SPRINT + RACHA */}
-          <div className="flex items-center gap-2">
-            {/* Elevate / Lob toggle */}
+        {/* Bottom-right: Dedicated Action Buttons */}
+        <div className={`pointer-events-auto flex flex-col items-end ${compact ? 'gap-1' : 'gap-2'}`}>
+          {/* Top action row: ELEVAR + RACHA + SPRINT */}
+          <div className={`flex items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
             <button
               onPointerDown={(e) => {
                 e.stopPropagation();
@@ -2336,17 +3485,20 @@ export function HockeyMatchScreen({
                   soundEngine.playClick();
                 }
               }}
-              className={`flex flex-col items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-sm border-2 transition-transform active:scale-95 cursor-pointer ${
+              className={`flex flex-col items-center justify-center rounded-sm border-2 transition-transform active:scale-95 cursor-pointer ${
+                compact ? 'w-11 h-11' : 'w-14 h-14 sm:w-16 sm:h-16'
+              } ${
                 hudState.lobMode
-                  ? 'bg-amber-400 text-slate-950 border-white'
-                  : 'bg-[#0C213B]/92 text-amber-200 border-amber-400/50'
+                  ? 'bg-amber-400 text-slate-950 border-white shadow-md'
+                  : 'bg-[#131830]/92 text-amber-200 border-amber-400/55'
               }`}
             >
-              <ArrowUpCircle className="w-5 h-5" />
-              <span className="font-pixel text-[8px] mt-0.5">ELEVAR</span>
+              <ArrowUpCircle className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+              <span className={`font-pixel mt-0.5 ${compact ? 'text-[6px]' : 'text-[8px]'}`}>
+                ELEVAR
+              </span>
             </button>
 
-            {/* Slide Tackle / Racha Button */}
             <button
               onPointerDown={(e) => {
                 e.stopPropagation();
@@ -2354,13 +3506,16 @@ export function HockeyMatchScreen({
                 const ctrl = sim?.skaters.find((s) => s.id === sim.controlledId);
                 if (ctrl) triggerSlideTackle(ctrl);
               }}
-              className="flex flex-col items-center justify-center w-16 h-16 sm:w-18 sm:h-18 rounded-sm bg-rose-600/90 hover:bg-rose-500 active:scale-95 text-white border-2 border-rose-200 shadow-lg cursor-pointer"
+              className={`flex flex-col items-center justify-center rounded-sm bg-rose-600/92 hover:bg-rose-500 active:scale-95 text-white border-2 border-rose-200 shadow-lg cursor-pointer ${
+                compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-18 sm:h-18'
+              }`}
             >
-              <ShieldAlert className="w-6 h-6" />
-              <span className="font-pixel text-[9px] mt-0.5">RACHA</span>
+              <ShieldAlert className={compact ? 'w-4 h-4' : 'w-6 h-6'} />
+              <span className={`font-pixel mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                RACHA
+              </span>
             </button>
 
-            {/* Sprint Button (distinct iconic design placed above right joystick!) */}
             <button
               onPointerDown={(e) => {
                 e.stopPropagation();
@@ -2373,58 +3528,92 @@ export function HockeyMatchScreen({
               onPointerLeave={() => {
                 if (simRef.current) simRef.current.sprintHeld = false;
               }}
-              className="flex flex-col items-center justify-center w-16 h-16 sm:w-18 sm:h-18 rounded-sm bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 border-2 border-white shadow-lg cursor-pointer"
+              className={`flex flex-col items-center justify-center rounded-sm bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 border-2 border-white shadow-lg cursor-pointer ${
+                compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-18 sm:h-18'
+              }`}
             >
-              <Zap className="w-6 h-6 fill-slate-950" />
-              <span className="font-pixel text-[9px] mt-0.5">SPRINT</span>
+              <Zap className={compact ? 'w-4 h-4 fill-slate-950' : 'w-6 h-6 fill-slate-950'} />
+              <span className={`font-pixel mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                SPRINT
+              </span>
             </button>
           </div>
 
           {/* Bottom row: Switch Player + Unique Ability Button */}
-          <div className="flex items-center gap-2">
+          <div className={`flex items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
             <button
               onPointerDown={(e) => {
                 e.stopPropagation();
                 switchControlledPlayer();
               }}
-              className="flex items-center gap-1.5 px-3 py-2.5 bg-[#0C213B]/92 hover:bg-[#143359] text-sky-100 border border-sky-400/50 rounded-sm cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4 text-sky-300" />
-              <span className="font-pixel text-[9px]">CAMBIAR</span>
-            </button>
-
-            <button
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                const sim = simRef.current;
-                const ctrl = sim?.skaters.find((s) => s.id === sim.controlledId);
-                if (ctrl) triggerUniqueAbility(ctrl);
-              }}
-              disabled={hudState.controlledAbilityCharge < 100}
-              style={{
-                borderColor:
-                  hudState.controlledAbilityCharge >= 100
-                    ? hudState.controlledAbilityColor
-                    : '#334155',
-              }}
-              className={`flex items-center gap-2 px-3.5 py-2.5 rounded-sm border-2 transition-transform active:scale-95 ${
-                hudState.controlledAbilityCharge >= 100
-                  ? 'bg-amber-400 text-slate-950 cursor-pointer shadow-lg'
-                  : 'bg-[#09172A]/90 text-sky-300/75 cursor-not-allowed'
+              className={`flex items-center gap-1 bg-[#131830]/92 hover:bg-[#1F274D] text-sky-100 border border-sky-400/55 rounded-sm cursor-pointer ${
+                compact ? 'px-2 py-1.5' : 'px-3 py-2.5'
               }`}
             >
-              <Snowflake className="w-4 h-4 shrink-0" />
-              <div className="text-left leading-tight">
-                <div className="font-pixel text-[9px] truncate max-w-[115px]">
-                  {hudState.controlledAbilityName}
-                </div>
-                <div className="font-mono text-[10px] font-bold tabular-nums">
-                  {hudState.controlledAbilityCharge >= 100
-                    ? '¡LISTA!'
-                    : `${hudState.controlledAbilityCharge}%`}
+              <RefreshCw className={compact ? 'w-3 h-3 text-sky-300' : 'w-4 h-4 text-sky-300'} />
+              <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>CAMBIAR</span>
+            </button>
+
+            {hudState.controlledIsGk ? (
+              <div
+                className={`flex items-center gap-1.5 rounded-sm border-2 border-amber-400/75 bg-amber-950/88 text-amber-200 ${
+                  compact ? 'px-2 py-1' : 'px-3.5 py-2'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <div className="text-left leading-tight">
+                  <div className={`font-pixel text-amber-300 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                    PORTERO
+                  </div>
+                  <div className={`font-mono text-amber-100/90 ${compact ? 'text-[8px]' : 'text-[10px]'}`}>
+                    DESPEJA
+                  </div>
                 </div>
               </div>
-            </button>
+            ) : (
+              <button
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  const sim = simRef.current;
+                  const ctrl = sim?.skaters.find((s) => s.id === sim.controlledId);
+                  if (ctrl) triggerUniqueAbility(ctrl);
+                }}
+                disabled={hudState.controlledAbilityCharge < 100}
+                style={{
+                  borderColor:
+                    hudState.controlledAbilityCharge >= 100
+                      ? hudState.controlledAbilityColor
+                      : '#334155',
+                }}
+                className={`flex items-center gap-1.5 rounded-sm border-2 transition-transform active:scale-95 ${
+                  compact ? 'px-2 py-1.5' : 'px-3.5 py-2.5'
+                } ${
+                  hudState.controlledAbilityCharge >= 100
+                    ? 'bg-amber-400 text-slate-950 cursor-pointer shadow-lg'
+                    : 'bg-[#101326]/92 text-slate-300/80 cursor-not-allowed'
+                }`}
+              >
+                <Snowflake className={compact ? 'w-3.5 h-3.5 shrink-0' : 'w-4 h-4 shrink-0'} />
+                <div className="text-left leading-tight">
+                  <div
+                    className={`font-pixel truncate ${
+                      compact ? 'text-[7px] max-w-[82px]' : 'text-[9px] max-w-[115px]'
+                    }`}
+                  >
+                    {hudState.controlledAbilityName}
+                  </div>
+                  <div
+                    className={`font-mono font-bold tabular-nums ${
+                      compact ? 'text-[8px]' : 'text-[10px]'
+                    }`}
+                  >
+                    {hudState.controlledAbilityCharge >= 100
+                      ? '¡LISTA!'
+                      : `${hudState.controlledAbilityCharge}%`}
+                  </div>
+                </div>
+              </button>
+            )}
           </div>
         </div>
       </div>

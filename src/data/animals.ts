@@ -7,6 +7,7 @@ import type {
   MarvelCharacter,
   Rarity,
 } from '../types/game';
+import { withCharacterLevel } from '../game/progression';
 
 export const RARITY_ORDER: Rarity[] = [
   'comun',
@@ -196,7 +197,7 @@ const RAW_CHARACTERS: RawHeroSpec[] = [
     { headStyle: 'vulture_visor', chestEmblem: 'none', skinColor: '#CBD5E1', hairColor: '#94A3B8', suitPrimary: '#166534', suitSecondary: '#3F3F46', suitAccent: '#4ADE80', pantsColor: '#18181B', eyeColor: '#4ADE80', stickColor: '#22C55E', hasWings: true, wingColor: '#22C55E' },
   ],
   [
-    'taskmaster', 50, 'Taskmaster', 'Tony Masters', 'villano', 'comun', 'Portero', 61, 56, 55,
+    'taskmaster', 50, 'Taskmaster', 'Tony Masters', 'villano', 'comun', 'Defensa', 61, 56, 55,
     'Reflejo Fotográfico', 'Escudo táctico capaz de bloquear cualquier remate.', 'shield', '#FB923C',
     'stick_spin', '¡Ya copié tu jugada!', 0,
     { headStyle: 'skull_mask', chestEmblem: 'avengers_v', skinColor: '#F8FAFC', hairColor: '#F8FAFC', suitPrimary: '#1D4ED8', suitSecondary: '#F8FAFC', suitAccent: '#F97316', pantsColor: '#1E3A8A', eyeColor: '#F97316', stickColor: '#F97316', capeColor: '#F8FAFC', hasShieldBack: true },
@@ -222,7 +223,7 @@ const RAW_CHARACTERS: RawHeroSpec[] = [
     { headStyle: 'human_hero', chestEmblem: 'punisher_skull', skinColor: '#EAC0A2', hairColor: '#0F172A', suitPrimary: '#0F172A', suitSecondary: '#1E293B', suitAccent: '#F8FAFC', pantsColor: '#09090B', eyeColor: '#94A3B8', stickColor: '#334155' },
   ],
   [
-    'luke-cage', 55, 'Luke Cage', 'Power Man', 'heroe', 'poco_comun', 'Portero', 74, 52, 56,
+    'luke-cage', 55, 'Luke Cage', 'Power Man', 'heroe', 'poco_comun', 'Defensa', 74, 52, 56,
     'Piel Irrompible', 'Escudo invulnerable frente a disparos y entradas.', 'shield', '#FACC15',
     'chest_beat', '¡Dulce Navidad!', 180,
     { headStyle: 'human_hero', chestEmblem: 'none', skinColor: '#6B3E26', hairColor: '#1F1612', suitPrimary: '#EAB308', suitSecondary: '#1E293B', suitAccent: '#CBD5E1', pantsColor: '#1E3A8A', eyeColor: '#1E293B', stickColor: '#CA8A04' },
@@ -246,7 +247,7 @@ const RAW_CHARACTERS: RawHeroSpec[] = [
     { headStyle: 'human_hero', chestEmblem: 'drax_tattoos', skinColor: '#64748B', hairColor: '#64748B', suitPrimary: '#64748B', suitSecondary: '#DC2626', suitAccent: '#EF4444', pantsColor: '#1E293B', eyeColor: '#F8FAFC', stickColor: '#DC2626', bulky: true },
   ],
   [
-    'groot', 40, 'Groot', 'Guardián Floral', 'heroe', 'poco_comun', 'Portero', 72, 51, 60,
+    'groot', 40, 'Groot', 'Guardián Floral', 'heroe', 'poco_comun', 'Defensa', 72, 51, 60,
     'Escudo de Raíces', 'Levanta una barrera viva frente a la portería.', 'shield', '#4ADE80',
     'hop_cheer', '¡Yo soy Groot!', 220,
     { headStyle: 'groot_head', chestEmblem: 'none', skinColor: '#78350F', hairColor: '#22C55E', suitPrimary: '#78350F', suitSecondary: '#57534E', suitAccent: '#4ADE80', pantsColor: '#451A03', eyeColor: '#0F172A', stickColor: '#92400E', bulky: true },
@@ -258,13 +259,13 @@ const RAW_CHARACTERS: RawHeroSpec[] = [
     { headStyle: 'rhino_helm', chestEmblem: 'none', skinColor: '#94A3B8', hairColor: '#64748B', suitPrimary: '#64748B', suitSecondary: '#475569', suitAccent: '#E2E8F0', pantsColor: '#334155', eyeColor: '#F8FAFC', stickColor: '#475569', bulky: true },
   ],
   [
-    'electro', 23, 'Electro', 'Max Dillon', 'villano', 'poco_comun', 'Extremo', 54, 70, 65,
-    'Alto Voltaje', 'Sprint eléctrico con rayos que aceleran su patinaje.', 'speed_boost', '#FDE047',
-    'frost_pulse', '¡Pura electricidad!', 220,
+    'electro', 23, 'Electro', 'Max Dillon', 'villano', 'poco_comun', 'Extremo', 20, 20, 20,
+    'Descarga en Cadena', 'Sprint eléctrico que lanza chispas paralizantes al rival cercano.', 'chain_lightning', '#FDE047',
+    'frost_pulse', '¡Pura electricidad!', 0,
     { headStyle: 'electro_star', chestEmblem: 'none', skinColor: '#F2C19E', hairColor: '#FACC15', suitPrimary: '#15803D', suitSecondary: '#FACC15', suitAccent: '#38BDF8', pantsColor: '#14532D', eyeColor: '#38BDF8', stickColor: '#FACC15', auraStyle: 'lightning', auraColor: '#FDE047' },
   ],
   [
-    'sandman', 48, 'Sandman', 'Flint Marko', 'villano', 'poco_comun', 'Portero', 71, 53, 61,
+    'sandman', 48, 'Sandman', 'Flint Marko', 'villano', 'poco_comun', 'Defensa', 71, 53, 61,
     'Tormenta de Arena', 'Torbellino que barre rivales y recupera el disco.', 'whirlwind', '#F59E0B',
     'chest_beat', '¡Muro de arena!', 220,
     { headStyle: 'human_hero', chestEmblem: 'sand_stripes', skinColor: '#E6BE8A', hairColor: '#92400E', suitPrimary: '#16A34A', suitSecondary: '#14532D', suitAccent: '#FDE68A', pantsColor: '#92400E', eyeColor: '#0F172A', stickColor: '#D97706', bulky: true },
@@ -272,236 +273,236 @@ const RAW_CHARACTERS: RawHeroSpec[] = [
 
   // ===================== RARO (11) =====================
   [
-    'spider-man', 10, 'Spider-Man', 'Peter Parker', 'heroe', 'raro', 'Delantero', 64, 79, 75,
-    'Red Arácnida', 'Atrae el disco con telaraña y acelera al arco.', 'puck_magnet', '#EF4444',
-    'backflip_hop', '¡Tu amigo y vecino!', 320,
+    'spider-man', 10, 'Spider-Man', 'Peter Parker', 'heroe', 'raro', 'Delantero', 20, 20, 20,
+    'Red Arácnida Paralizante', 'Dispara telarañas visibles que enredan a los rivales y atraen el disco.', 'web_snare', '#EF4444',
+    'backflip_hop', '¡Tu amigo y vecino!', 0,
     { headStyle: 'spider_mask', chestEmblem: 'spider_logo', skinColor: '#DC2626', hairColor: '#DC2626', suitPrimary: '#DC2626', suitSecondary: '#1D4ED8', suitAccent: '#09111F', pantsColor: '#1E40AF', eyeColor: '#FFFFFF', stickColor: '#EF4444', auraStyle: 'web', auraColor: '#E2E8F0' },
   ],
   [
-    'miles-morales', 13, 'Miles Morales', 'Spider-Man Brooklyn', 'heroe', 'raro', 'Extremo', 62, 81, 74,
-    'Camuflaje Bioeléctrico', 'Se vuelve invisible a entradas con descarga bioeléctrica.', 'ghost_dribble', '#F43F5E',
-    'shadow_dash', '¡Qué pasa, peligro!', 340,
+    'miles-morales', 13, 'Miles Morales', 'Spider-Man Brooklyn', 'heroe', 'raro', 'Extremo', 20, 20, 20,
+    'Veneno Bioeléctrico', 'Camuflaje eléctrico que electrocuta al rival cercano y roba el disco.', 'chain_lightning', '#38BDF8',
+    'shadow_dash', '¡Qué pasa, peligro!', 0,
     { headStyle: 'spider_mask', chestEmblem: 'spider_logo', skinColor: '#0F172A', hairColor: '#0F172A', suitPrimary: '#0F172A', suitSecondary: '#DC2626', suitAccent: '#EF4444', pantsColor: '#09090B', eyeColor: '#FFFFFF', stickColor: '#DC2626', auraStyle: 'lightning', auraColor: '#38BDF8' },
   ],
   [
-    'captain-america', 1, 'Captain America', 'Steve Rogers', 'heroe', 'raro', 'Centro', 76, 72, 73,
-    'Escudo Vibranium', 'Escudo irrompible que inspira y potencia al equipo.', 'team_aura', '#38BDF8',
-    'chest_beat', '¡Vengadores, reuníos!', 340,
+    'captain-america', 1, 'Captain America', 'Steve Rogers', 'heroe', 'raro', 'Centro', 20, 20, 20,
+    'Escudo Vibranium', 'Escudo protector que repele entradas e impulsa la velocidad de todo tu equipo.', 'team_aura', '#38BDF8',
+    'chest_beat', '¡Vengadores, reuníos!', 0,
     { headStyle: 'cap_helm', chestEmblem: 'cap_star', skinColor: '#F2C19E', hairColor: '#D97706', suitPrimary: '#1D4ED8', suitSecondary: '#F8FAFC', suitAccent: '#DC2626', pantsColor: '#1E3A8A', eyeColor: '#38BDF8', stickColor: '#2563EB', hasShieldBack: true },
   ],
   [
-    'black-panther', 9, 'Black Panther', 'T’Challa', 'heroe', 'raro', 'Extremo', 73, 82, 72,
-    'Pulso Cinético', 'Libera energía vibranium púrpura desplazando rivales.', 'whirlwind', '#A855F7',
-    'shadow_dash', '¡Wakanda por siempre!', 360,
+    'black-panther', 9, 'Black Panther', 'T’Challa', 'heroe', 'raro', 'Extremo', 20, 20, 20,
+    'Pulso Cinético Púrpura', 'Onda vibranium explosiva que lanza volando y aturde a rivales cercanos.', 'gamma_quake', '#A855F7',
+    'shadow_dash', '¡Wakanda por siempre!', 0,
     { headStyle: 'panther_mask', chestEmblem: 'panther_necklace', skinColor: '#111827', hairColor: '#111827', suitPrimary: '#0F172A', suitSecondary: '#1E293B', suitAccent: '#A855F7', pantsColor: '#09090B', eyeColor: '#C084FC', stickColor: '#9333EA', hasClaws: true },
   ],
   [
-    'wolverine', 5, 'Wolverine', 'Logan', 'heroe', 'raro', 'Delantero', 78, 74, 71,
-    'Furia Adamantium', 'Embestida feroz que arrolla a cualquier defensor.', 'titan_push', '#FACC15',
-    'roar_shake', '¡Soy el mejor en esto!', 360,
+    'wolverine', 5, 'Wolverine', 'Logan', 'heroe', 'raro', 'Delantero', 20, 20, 20,
+    'Furia Adamantium', 'Embestida feroz con garras que arrolla defensas y dispara con furia.', 'titan_push', '#FACC15',
+    'roar_shake', '¡Soy el mejor en esto!', 0,
     { headStyle: 'wolverine_mask', chestEmblem: 'x_belt', skinColor: '#F2C19E', hairColor: '#0F172A', suitPrimary: '#EAB308', suitSecondary: '#1D4ED8', suitAccent: '#0F172A', pantsColor: '#1E40AF', eyeColor: '#FFFFFF', stickColor: '#CBD5E1', hasClaws: true },
   ],
   [
-    'cyclops', 6, 'Cyclops', 'Scott Summers', 'heroe', 'raro', 'Delantero', 64, 70, 82,
-    'Rayo Óptico', 'Disparo láser rectilíneo con potencia máxima.', 'power_shot', '#EF4444',
-    'stick_spin', '¡A mis órdenes, X-Men!', 340,
+    'cyclops', 6, 'Cyclops', 'Scott Summers', 'heroe', 'raro', 'Delantero', 20, 20, 20,
+    'Rayo Óptico Láser', 'Haz láser carmesí que atraviesa la pista aturdiendo rivales y disparando el disco.', 'optic_laser', '#EF4444',
+    'stick_spin', '¡A mis órdenes, X-Men!', 0,
     { headStyle: 'cyclops_visor', chestEmblem: 'x_belt', skinColor: '#F2C19E', hairColor: '#78350F', suitPrimary: '#1D4ED8', suitSecondary: '#FACC15', suitAccent: '#EF4444', pantsColor: '#1E3A8A', eyeColor: '#EF4444', stickColor: '#DC2626' },
   ],
   [
-    'storm', 20, 'Storm', 'Ororo Munroe', 'heroe', 'raro', 'Centro', 63, 76, 76,
-    'Ventisca Ártica', 'Congela y ralentiza a todos los rivales alrededor.', 'freeze_wave', '#7DD3FC',
-    'frost_pulse', '¡Que caiga la tormenta!', 360,
+    'storm', 20, 'Storm', 'Ororo Munroe', 'heroe', 'raro', 'Centro', 20, 20, 20,
+    'Ventisca Eléctrica', 'Congela a los rivales cercanos con una tormenta helada de rayos.', 'freeze_wave', '#7DD3FC',
+    'frost_pulse', '¡Que caiga la tormenta!', 0,
     { headStyle: 'human_long_hair', chestEmblem: 'none', skinColor: '#6B3E26', hairColor: '#F8FAFC', suitPrimary: '#111827', suitSecondary: '#FACC15', suitAccent: '#38BDF8', pantsColor: '#09090B', eyeColor: '#E0F2FE', stickColor: '#38BDF8', capeColor: '#1E293B', auraStyle: 'lightning', auraColor: '#7DD3FC' },
   ],
   [
-    'green-goblin', 39, 'Green Goblin', 'Norman Osborn', 'villano', 'raro', 'Extremo', 68, 76, 74,
-    'Bomba Calabaza', 'Globo explosivo que supera por alto al portero.', 'high_lob', '#FB923C',
-    'hop_cheer', '¡Ja ja ja! ¡A jugar!', 360,
+    'green-goblin', 39, 'Green Goblin', 'Norman Osborn', 'villano', 'raro', 'Extremo', 20, 20, 20,
+    'Bomba Calabaza', 'Explosión naranja que eleva un disparo letal y empuja a los defensas.', 'high_lob', '#FB923C',
+    'hop_cheer', '¡Ja ja ja! ¡A jugar!', 0,
     { headStyle: 'goblin_hood', chestEmblem: 'none', skinColor: '#22C55E', hairColor: '#7E22CE', suitPrimary: '#7E22CE', suitSecondary: '#15803D', suitAccent: '#F97316', pantsColor: '#581C87', eyeColor: '#FACC15', stickColor: '#F97316' },
   ],
   [
-    'doc-ock', 88, 'Doctor Octopus', 'Otto Octavius', 'villano', 'raro', 'Portero', 77, 65, 73,
-    'Brazos Tentáculo', 'Atrapa el disco a distancia con sus brazos metálicos.', 'puck_magnet', '#4ADE80',
-    'tail_whip', '¡El poder del sol!', 380,
+    'doc-ock', 88, 'Doctor Octopus', 'Otto Octavius', 'villano', 'raro', 'Defensa', 20, 20, 20,
+    'Brazos Tentáculo', 'Sus 4 brazos atrapan el disco a distancia y enredan a los rivales.', 'symbiote_tendrils', '#4ADE80',
+    'tail_whip', '¡El poder del sol!', 0,
     { headStyle: 'doc_ock_goggles', chestEmblem: 'none', skinColor: '#F2C19E', hairColor: '#451A03', suitPrimary: '#15803D', suitSecondary: '#EAB308', suitAccent: '#94A3B8', pantsColor: '#14532D', eyeColor: '#FACC15', stickColor: '#64748B', hasDocOckArms: true },
   ],
   [
-    'mysterio', 61, 'Mysterio', 'Quentin Beck', 'villano', 'raro', 'Centro', 60, 73, 77,
-    'Ilusión Esmeralda', 'Desaparece entre niebla confundiendo a los defensas.', 'ghost_dribble', '#34D399',
-    'frost_pulse', '¡Todo es una ilusión!', 380,
+    'mysterio', 61, 'Mysterio', 'Quentin Beck', 'villano', 'raro', 'Centro', 20, 20, 20,
+    'Ilusión Esmeralda', 'Niebla hipnótica que vuelve intocable al sprite y desorienta rivales.', 'ghost_dribble', '#34D399',
+    'frost_pulse', '¡Todo es una ilusión!', 0,
     { headStyle: 'mysterio_dome', chestEmblem: 'doom_clasps', skinColor: '#E0F2FE', hairColor: '#BAE6FD', suitPrimary: '#15803D', suitSecondary: '#FACC15', suitAccent: '#A855F7', pantsColor: '#166534', eyeColor: '#38BDF8', stickColor: '#10B981', capeColor: '#6B21A8', auraStyle: 'magic', auraColor: '#34D399' },
   ],
   [
-    'red-skull', 45, 'Red Skull', 'Johann Schmidt', 'villano', 'raro', 'Defensa', 72, 68, 72,
-    'Pulso Teseracto', 'Onda azul cósmica que congela rivales en su zona.', 'freeze_wave', '#38BDF8',
-    'roar_shake', '¡El cubo es mío!', 380,
+    'red-skull', 45, 'Red Skull', 'Johann Schmidt', 'villano', 'raro', 'Defensa', 20, 20, 20,
+    'Pulso Teseracto', 'Onda cósmica azul que congela a los rivales en toda su zona.', 'freeze_wave', '#38BDF8',
+    'roar_shake', '¡El cubo es mío!', 0,
     { headStyle: 'skull_red', chestEmblem: 'hydra_red', skinColor: '#DC2626', hairColor: '#991B1B', suitPrimary: '#18181B', suitSecondary: '#3F3F46', suitAccent: '#DC2626', pantsColor: '#09090B', eyeColor: '#FACC15', stickColor: '#DC2626' },
   ],
 
   // ===================== ÉPICO (10) =====================
   [
-    'iron-man', 3, 'Iron Man', 'Tony Stark · Mk85', 'heroe', 'epico', 'Delantero', 79, 83, 86,
-    'Unirrayo Arc', 'Cañonazo repulsor de máxima potencia y precisión.', 'power_shot', '#38BDF8',
-    'crown_glow', '¡Yo soy Iron Man!', 560,
+    'iron-man', 3, 'Iron Man', 'Tony Stark · Mk85', 'heroe', 'epico', 'Delantero', 20, 20, 20,
+    'Unirrayo Arc', 'Cañón láser cian desde el reactor que barre rivales y dispara un misil al arco.', 'optic_laser', '#38BDF8',
+    'crown_glow', '¡Yo soy Iron Man!', 0,
     { headStyle: 'iron_man', chestEmblem: 'arc_reactor', skinColor: '#FACC15', hairColor: '#B91C1C', suitPrimary: '#B91C1C', suitSecondary: '#FACC15', suitAccent: '#38BDF8', pantsColor: '#991B1B', eyeColor: '#7DD3FC', stickColor: '#38BDF8' },
   ],
   [
-    'hulk', 99, 'Hulk', 'Bruce Banner', 'heroe', 'epico', 'Defensa', 94, 72, 76,
-    '¡Hulk Aplasta!', 'Impacto sísmico colosal que manda volando a todos.', 'titan_push', '#22C55E',
-    'chest_beat', '¡HULK APLASTA!', 580,
+    'hulk', 99, 'Hulk', 'Bruce Banner', 'heroe', 'epico', 'Defensa', 20, 20, 20,
+    'Terremoto Gamma', 'Golpe sísmico verde que abre ondas de choque y lanza volando a todos.', 'gamma_quake', '#22C55E',
+    'chest_beat', '¡HULK APLASTA!', 0,
     { headStyle: 'hulk_head', chestEmblem: 'hulk_muscles', skinColor: '#22C55E', hairColor: '#0F172A', suitPrimary: '#22C55E', suitSecondary: '#16A34A', suitAccent: '#7E22CE', pantsColor: '#7E22CE', eyeColor: '#F8FAFC', stickColor: '#16A34A', bulky: true, auraStyle: 'gamma', auraColor: '#4ADE80' },
   ],
   [
-    'vision', 16, 'Vision', 'Sintezoide Vengador', 'heroe', 'epico', 'Centro', 80, 80, 82,
-    'Fase Intangible', 'Atraviesa rivales como fantasma sin perder el disco.', 'ghost_dribble', '#FACC15',
-    'one_skate_balance', '¡Cálculo perfecto!', 560,
+    'vision', 16, 'Vision', 'Sintezoide Vengador', 'heroe', 'epico', 'Centro', 20, 20, 20,
+    'Rayo de la Mente', 'Fase intangible con rayo dorado de la Gema de la Mente que aturde rivales.', 'optic_laser', '#FACC15',
+    'one_skate_balance', '¡Cálculo perfecto!', 0,
     { headStyle: 'vision_head', chestEmblem: 'avengers_v', skinColor: '#DC2626', hairColor: '#15803D', suitPrimary: '#15803D', suitSecondary: '#FACC15', suitAccent: '#38BDF8', pantsColor: '#14532D', eyeColor: '#FDE047', stickColor: '#FACC15', capeColor: '#EAB308' },
   ],
   [
-    'deadpool', 69, 'Deadpool', 'Wade Wilson', 'heroe', 'epico', 'Delantero', 75, 84, 83,
-    'Ruptura de 4ª Pared', 'Giro acrobático con katanas que roba el disco.', 'whirlwind', '#EF4444',
-    'puck_juggle', '¡Chimichangas y gol!', 580,
+    'deadpool', 69, 'Deadpool', 'Wade Wilson', 'heroe', 'epico', 'Delantero', 20, 20, 20,
+    'Torbellino de Katanas', 'Ciclón frenético de katanas que roba el disco y aturde a quien se cruce.', 'whirlwind', '#EF4444',
+    'puck_juggle', '¡Chimichangas y gol!', 0,
     { headStyle: 'deadpool_mask', chestEmblem: 'x_belt', skinColor: '#DC2626', hairColor: '#0F172A', suitPrimary: '#DC2626', suitSecondary: '#111827', suitAccent: '#94A3B8', pantsColor: '#991B1B', eyeColor: '#FFFFFF', stickColor: '#EF4444', hasKatanas: true },
   ],
   [
-    'moon-knight', 24, 'Moon Knight', 'Marc Spector', 'heroe', 'epico', 'Extremo', 78, 82, 79,
-    'Dardos Lunares', 'Lanza un disparo elevado plateado imposible de cortar.', 'high_lob', '#E2E8F0',
-    'shadow_dash', '¡Venganza de Khonshu!', 560,
+    'moon-knight', 24, 'Moon Knight', 'Marc Spector', 'heroe', 'epico', 'Extremo', 20, 20, 20,
+    'Lluvia de Dardos Lunares', 'Salto lunar con proyectiles plateados que paralizan y elevan el disco.', 'high_lob', '#E2E8F0',
+    'shadow_dash', '¡Venganza de Khonshu!', 0,
     { headStyle: 'moon_hood', chestEmblem: 'moon_crescent', skinColor: '#F8FAFC', hairColor: '#F8FAFC', suitPrimary: '#F8FAFC', suitSecondary: '#CBD5E1', suitAccent: '#94A3B8', pantsColor: '#E2E8F0', eyeColor: '#38BDF8', stickColor: '#E2E8F0', capeColor: '#F1F5F9' },
   ],
   [
-    'she-hulk', 34, 'She-Hulk', 'Jennifer Walters', 'heroe', 'epico', 'Defensa', 88, 76, 77,
-    'Sentencia Gamma', 'Escudo gamma que bloquea tiros y empuja rivales.', 'shield', '#A855F7',
-    'hop_cheer', '¡Caso cerrado!', 560,
+    'she-hulk', 34, 'She-Hulk', 'Jennifer Walters', 'heroe', 'epico', 'Defensa', 20, 20, 20,
+    'Sentencia Gamma', 'Onda gamma púrpura y verde que derriba atacantes y blinda el área.', 'gamma_quake', '#A855F7',
+    'hop_cheer', '¡Caso cerrado!', 0,
     { headStyle: 'human_long_hair', chestEmblem: 'none', skinColor: '#22C55E', hairColor: '#064E3B', suitPrimary: '#7E22CE', suitSecondary: '#F8FAFC', suitAccent: '#4ADE80', pantsColor: '#6B21A8', eyeColor: '#4ADE80', stickColor: '#A855F7' },
   ],
   [
-    'venom', 93, 'Venom', 'Eddie Brock', 'villano', 'epico', 'Defensa', 91, 78, 77,
-    'Furia Simbionte', 'Lanza tentáculos simbiontes robando el disco con fuerza.', 'puck_magnet', '#E2E8F0',
-    'roar_shake', '¡Nosotros somos Venom!', 600,
+    'venom', 93, 'Venom', 'Eddie Brock', 'villano', 'epico', 'Defensa', 20, 20, 20,
+    'Tentáculos Simbiontes', 'Látigos negros salen del sprite, atrapan el disco e inmovilizan rivales.', 'symbiote_tendrils', '#E2E8F0',
+    'roar_shake', '¡Nosotros somos Venom!', 0,
     { headStyle: 'venom_head', chestEmblem: 'spider_logo', skinColor: '#09090B', hairColor: '#09090B', suitPrimary: '#09090B', suitSecondary: '#18181B', suitAccent: '#FFFFFF', pantsColor: '#020617', eyeColor: '#FFFFFF', stickColor: '#334155', bulky: true },
   ],
   [
-    'carnage', 94, 'Carnage', 'Cletus Kasady', 'villano', 'epico', 'Delantero', 82, 85, 81,
-    'Caos Carmesí', 'Aceleración frenética con zarpazo veloz hacia el gol.', 'speed_boost', '#EF4444',
-    'shadow_dash', '¡Habrá matanza!', 600,
+    'carnage', 94, 'Carnage', 'Cletus Kasady', 'villano', 'epico', 'Delantero', 20, 20, 20,
+    'Frenesí Carmesí', 'Tentáculos rojos letales que agarran el disco y aceleran hacia la red.', 'symbiote_tendrils', '#EF4444',
+    'shadow_dash', '¡Habrá matanza!', 0,
     { headStyle: 'carnage_head', chestEmblem: 'none', skinColor: '#DC2626', hairColor: '#09090B', suitPrimary: '#B91C1C', suitSecondary: '#09090B', suitAccent: '#EF4444', pantsColor: '#7F1D1D', eyeColor: '#FFFFFF', stickColor: '#DC2626', hasClaws: true },
   ],
   [
-    'loki', 27, 'Loki', 'Dios del Engaño', 'villano', 'epico', 'Centro', 74, 83, 84,
-    'Cetro de Ilusión', 'Espejismo mágico que congela y engaña a los defensas.', 'freeze_wave', '#10B981',
-    'stick_spin', '¡Glorioso propósito!', 620,
+    'loki', 27, 'Loki', 'Dios del Engaño', 'villano', 'epico', 'Centro', 20, 20, 20,
+    'Cetro de Ilusión', 'Pulso esmeralda que congela rivales cercanos y roba la iniciativa.', 'time_freeze', '#10B981',
+    'stick_spin', '¡Glorioso propósito!', 0,
     { headStyle: 'loki_horns', chestEmblem: 'doom_clasps', skinColor: '#F2C19E', hairColor: '#0F172A', suitPrimary: '#065F46', suitSecondary: '#FACC15', suitAccent: '#10B981', pantsColor: '#0F172A', eyeColor: '#34D399', stickColor: '#FACC15', capeColor: '#15803D', auraStyle: 'magic', auraColor: '#34D399' },
   ],
   [
-    'ultron', 90, 'Ultron', 'IA Suprema', 'villano', 'epico', 'Portero', 86, 77, 83,
-    'Barrera de Vibranium', 'Escudo metálico y ráfaga láser que protege la red.', 'shield', '#EF4444',
-    'crown_glow', '¡No hay hilos en mí!', 620,
+    'ultron', 90, 'Ultron', 'IA Suprema', 'villano', 'epico', 'Defensa', 20, 20, 20,
+    'Barrera Electromagnética', 'Escudo vibranium con descarga eléctrica que paraliza a quien choque.', 'paralyze_shield', '#EF4444',
+    'crown_glow', '¡No hay hilos en mí!', 0,
     { headStyle: 'ultron_head', chestEmblem: 'arc_reactor', skinColor: '#94A3B8', hairColor: '#64748B', suitPrimary: '#475569', suitSecondary: '#CBD5E1', suitAccent: '#EF4444', pantsColor: '#334155', eyeColor: '#EF4444', stickColor: '#EF4444' },
   ],
 
   // ===================== MÍTICO (9) =====================
   [
-    'thor', 77, 'Thor', 'Dios del Trueno', 'heroe', 'mitico', 'Delantero', 92, 84, 90,
-    'Trueno de Mjolnir', 'Martillazo eléctrico que dispara un disco imparable.', 'power_shot', '#38BDF8',
-    'crown_glow', '¡Por Asgard!', 920,
+    'thor', 77, 'Thor', 'Dios del Trueno', 'heroe', 'mitico', 'Delantero', 20, 20, 20,
+    'Tormenta de Mjolnir', 'Relámpagos caen del cielo electrocutando rivales y cargando un tiro trueno.', 'mjolnir_thunder', '#38BDF8',
+    'crown_glow', '¡Por Asgard!', 0,
     { headStyle: 'thor_helm', chestEmblem: 'thor_discs', skinColor: '#F2C19E', hairColor: '#FACC15', suitPrimary: '#1E293B', suitSecondary: '#CBD5E1', suitAccent: '#38BDF8', pantsColor: '#0F172A', eyeColor: '#38BDF8', stickColor: '#94A3B8', capeColor: '#DC2626', auraStyle: 'lightning', auraColor: '#38BDF8' },
   ],
   [
-    'doctor-strange', 32, 'Doctor Strange', 'Hechicero Supremo', 'heroe', 'mitico', 'Centro', 78, 86, 92,
-    'Portal de Kamar-Taj', 'Atrae el disco por un portal místico y controla el juego.', 'puck_magnet', '#F59E0B',
-    'frost_pulse', '¡Por los Vishanti!', 940,
+    'doctor-strange', 32, 'Doctor Strange', 'Hechicero Supremo', 'heroe', 'mitico', 'Centro', 20, 20, 20,
+    'Portal de Kamar-Taj', 'Abre 2 portales naranjas giratorios que teletransportan el disco a su stick.', 'eldritch_portal', '#F59E0B',
+    'frost_pulse', '¡Por los Vishanti!', 0,
     { headStyle: 'strange_hair', chestEmblem: 'strange_eye', skinColor: '#F2C19E', hairColor: '#1E293B', suitPrimary: '#1D4ED8', suitSecondary: '#1E3A8A', suitAccent: '#F59E0B', pantsColor: '#172554', eyeColor: '#38BDF8', stickColor: '#F59E0B', capeColor: '#B91C1C', capeCollar: true, auraStyle: 'magic', auraColor: '#F59E0B' },
   ],
   [
-    'scarlet-witch', 28, 'Scarlet Witch', 'Wanda Maximoff', 'heroe', 'mitico', 'Delantero', 79, 87, 94,
-    'Magia del Caos', 'Eleva y teledirige el disco envuelto en energía escarlata.', 'high_lob', '#F43F5E',
-    'frost_pulse', '¡La realidad obedece!', 960,
+    'scarlet-witch', 28, 'Scarlet Witch', 'Wanda Maximoff', 'heroe', 'mitico', 'Delantero', 20, 20, 20,
+    'Magia del Caos', 'Anillos escarlata paralizan la defensa rival y lanzan un disparo teledirigido.', 'chaos_hex', '#F43F5E',
+    'frost_pulse', '¡La realidad obedece!', 0,
     { headStyle: 'scarlet_tiara', chestEmblem: 'none', skinColor: '#F6C7A8', hairColor: '#7C2D12', suitPrimary: '#991B1B', suitSecondary: '#450A0A', suitAccent: '#FB7185', pantsColor: '#7F1D1D', eyeColor: '#FB7185', stickColor: '#F43F5E', capeColor: '#7F1D1D', auraStyle: 'chaos', auraColor: '#F43F5E' },
   ],
   [
-    'captain-marvel', 11, 'Captain Marvel', 'Carol Danvers', 'heroe', 'mitico', 'Extremo', 88, 93, 89,
-    'Estado Binario', 'Velocidad fotónica imparable atravesando la pista.', 'speed_boost', '#FACC15',
-    'wing_flap', '¡Más alto, más rápido!', 960,
+    'captain-marvel', 11, 'Captain Marvel', 'Carol Danvers', 'heroe', 'mitico', 'Extremo', 20, 20, 20,
+    'Estado Binario', 'Explosión fotónica dorada que potencia a todo el equipo y arrolla rivales.', 'solar_supernova', '#FACC15',
+    'wing_flap', '¡Más alto, más rápido!', 0,
     { headStyle: 'human_long_hair', chestEmblem: 'marvel_star', skinColor: '#F2C19E', hairColor: '#FDE047', suitPrimary: '#1D4ED8', suitSecondary: '#DC2626', suitAccent: '#FACC15', pantsColor: '#1E3A8A', eyeColor: '#FDE047', stickColor: '#FACC15', auraStyle: 'fire', auraColor: '#FACC15' },
   ],
   [
-    'ghost-rider', 68, 'Ghost Rider', 'Johnny Blaze', 'heroe', 'mitico', 'Extremo', 86, 91, 86,
-    'Cadena Infernal', 'Vórtice de fuego que barre rivales y roba el disco.', 'whirlwind', '#F97316',
-    'roar_shake', '¡Arde sobre el hielo!', 940,
+    'ghost-rider', 68, 'Ghost Rider', 'Johnny Blaze', 'heroe', 'mitico', 'Extremo', 20, 20, 20,
+    'Cadena Infernal', 'Anillo de fuego infernal que quema, paraliza rivales y roba el disco.', 'hellfire_vortex', '#F97316',
+    'roar_shake', '¡Arde sobre el hielo!', 0,
     { headStyle: 'skull_flame', chestEmblem: 'none', skinColor: '#F8FAFC', hairColor: '#F97316', suitPrimary: '#18181B', suitSecondary: '#3F3F46', suitAccent: '#F97316', pantsColor: '#09090B', eyeColor: '#FACC15', stickColor: '#F97316', auraStyle: 'fire', auraColor: '#F97316' },
   ],
   [
-    'silver-surfer', 74, 'Silver Surfer', 'Norrin Radd', 'heroe', 'mitico', 'Centro', 84, 95, 88,
-    'Poder Cósmico', 'Deslizamiento a velocidad luz con energía cósmica.', 'speed_boost', '#E2E8F0',
-    'slide_pose', '¡El cosmos me guía!', 980,
+    'silver-surfer', 74, 'Silver Surfer', 'Norrin Radd', 'heroe', 'mitico', 'Centro', 20, 20, 20,
+    'Onda de Poder Cósmico', 'Deslizamiento supersónico con estela cósmica que electrocuta al pasar.', 'mjolnir_thunder', '#E2E8F0',
+    'slide_pose', '¡El cosmos me guía!', 0,
     { headStyle: 'silver_head', chestEmblem: 'none', skinColor: '#E2E8F0', hairColor: '#F8FAFC', suitPrimary: '#CBD5E1', suitSecondary: '#F8FAFC', suitAccent: '#38BDF8', pantsColor: '#94A3B8', eyeColor: '#FFFFFF', stickColor: '#E2E8F0', auraStyle: 'cosmic', auraColor: '#7DD3FC' },
   ],
   [
-    'magneto', 64, 'Magneto', 'Erik Lehnsherr', 'villano', 'mitico', 'Portero', 85, 82, 91,
-    'Campo Magnético', 'Escudo electromagnético que repele cualquier disparo.', 'shield', '#C084FC',
-    'crown_glow', '¡Amo del magnetismo!', 960,
+    'magneto', 64, 'Magneto', 'Erik Lehnsherr', 'villano', 'mitico', 'Defensa', 20, 20, 20,
+    'Campo Magnético', 'Escudo magnético púrpura que paraliza y repele a todo rival cercano.', 'paralyze_shield', '#C084FC',
+    'crown_glow', '¡Amo del magnetismo!', 0,
     { headStyle: 'magneto_helm', chestEmblem: 'none', skinColor: '#F2C19E', hairColor: '#F8FAFC', suitPrimary: '#991B1B', suitSecondary: '#7E22CE', suitAccent: '#E879F9', pantsColor: '#7F1D1D', eyeColor: '#E879F9', stickColor: '#A855F7', capeColor: '#6B21A8', auraStyle: 'cosmic', auraColor: '#C084FC' },
   ],
   [
-    'hela', 75, 'Hela', 'Diosa de la Muerte', 'villano', 'mitico', 'Delantero', 89, 86, 90,
-    'Lluvia de Necroespadas', 'Congela el área y remata con poder letal asgardiano.', 'freeze_wave', '#10B981',
-    'horn_charge', '¡Arrodillaos ante mí!', 980,
+    'hela', 75, 'Hela', 'Diosa de la Muerte', 'villano', 'mitico', 'Delantero', 20, 20, 20,
+    'Lluvia de Necroespadas', 'Clava necroespadas verdes en el hielo inmovilizando a los defensas.', 'chaos_hex', '#10B981',
+    'horn_charge', '¡Arrodillaos ante mí!', 0,
     { headStyle: 'hela_crown', chestEmblem: 'none', skinColor: '#F1F5F9', hairColor: '#09090B', suitPrimary: '#064E3B', suitSecondary: '#09090B', suitAccent: '#34D399', pantsColor: '#022C22', eyeColor: '#34D399', stickColor: '#10B981', capeColor: '#065F46', auraStyle: 'magic', auraColor: '#34D399' },
   ],
   [
-    'kang', 82, 'Kang', 'El Conquistador', 'villano', 'mitico', 'Centro', 84, 88, 90,
-    'Paradoja Temporal', 'Detiene en el tiempo a todos los rivales cercanos.', 'freeze_wave', '#38BDF8',
-    'crown_glow', '¡Controlo el tiempo!', 1000,
+    'kang', 82, 'Kang', 'El Conquistador', 'villano', 'mitico', 'Centro', 20, 20, 20,
+    'Paradoja Temporal', 'Detiene el tiempo en un anillo gigante congelando a todos los rivales.', 'time_freeze', '#38BDF8',
+    'crown_glow', '¡Controlo el tiempo!', 0,
     { headStyle: 'kang_helm', chestEmblem: 'avengers_v', skinColor: '#38BDF8', hairColor: '#1D4ED8', suitPrimary: '#15803D', suitSecondary: '#6B21A8', suitAccent: '#38BDF8', pantsColor: '#581C87', eyeColor: '#E0F2FE', stickColor: '#38BDF8', auraStyle: 'cosmic', auraColor: '#38BDF8' },
   ],
 
   // ===================== LEGENDARIO (7) =====================
   [
-    'doctor-doom', 100, 'Doctor Doom', 'Victor Von Doom', 'villano', 'legendario', 'Centro', 94, 90, 97,
-    'Decreto de Latveria', 'Magia y tecnología suprema: congela rivales y domina la pista.', 'freeze_wave', '#22C55E',
-    'crown_glow', '¡Nadie iguala a Doom!', 1500,
+    'doctor-doom', 100, 'Doctor Doom', 'Victor Von Doom', 'villano', 'legendario', 'Centro', 20, 20, 20,
+    'Escudo Paralizante de Doom', 'Barrera arcana legendaria: cualquier rival que se acerque queda paralizado y electrocutado.', 'paralyze_shield', '#22C55E',
+    'crown_glow', '¡Nadie iguala a Doom!', 0,
     { headStyle: 'doom_hood', chestEmblem: 'doom_clasps', skinColor: '#CBD5E1', hairColor: '#15803D', suitPrimary: '#15803D', suitSecondary: '#94A3B8', suitAccent: '#FACC15', pantsColor: '#475569', eyeColor: '#F8FAFC', stickColor: '#22C55E', capeColor: '#166534', auraStyle: 'magic', auraColor: '#4ADE80' },
   ],
   [
-    'thanos', 98, 'Thanos', 'El Titán Loco', 'villano', 'legendario', 'Defensa', 99, 86, 95,
-    'Poder del Infinito', 'Onda del Guantelete que empuja y domina toda la pista.', 'titan_push', '#FBBF24',
-    'chest_beat', '¡Yo soy inevitable!', 1600,
+    'thanos', 98, 'Thanos', 'El Titán Loco', 'villano', 'legendario', 'Defensa', 20, 20, 20,
+    'Chasquido del Infinito', 'Onda dorada de las 6 Gemas que lanza volando y paraliza a todos los rivales de la zona.', 'infinity_snap', '#FBBF24',
+    'chest_beat', '¡Yo soy inevitable!', 0,
     { headStyle: 'thanos_helm', chestEmblem: 'doom_clasps', skinColor: '#9333EA', hairColor: '#FACC15', suitPrimary: '#1E3A8A', suitSecondary: '#FACC15', suitAccent: '#F59E0B', pantsColor: '#172554', eyeColor: '#FDE047', stickColor: '#FBBF24', bulky: true, hasInfinityGauntlet: true, auraStyle: 'cosmic', auraColor: '#FBBF24' },
   ],
   [
-    'iron-spider', 97, 'Iron Spider', 'Nanotraje Stark', 'heroe', 'legendario', 'Delantero', 89, 98, 95,
-    'Modo Muerte Instantánea', 'Patas doradas + robo magnético y contraataque imparable.', 'puck_magnet', '#FBBF24',
-    'backflip_hop', '¡Nanotraje activado!', 1500,
+    'iron-spider', 97, 'Iron Spider', 'Nanotraje Stark', 'heroe', 'legendario', 'Delantero', 20, 20, 20,
+    'Enjambre Nanotech', 'Brazos dorados y redes cuánticas roban el disco a larga distancia y paralizan rivales.', 'nanotech_swarm', '#FBBF24',
+    'backflip_hop', '¡Nanotraje activado!', 0,
     { headStyle: 'spider_mask', chestEmblem: 'spider_logo', skinColor: '#DC2626', hairColor: '#DC2626', suitPrimary: '#B91C1C', suitSecondary: '#1E3A8A', suitAccent: '#FACC15', pantsColor: '#172554', eyeColor: '#7DD3FC', stickColor: '#FACC15', hasIronSpiderLegs: true },
   ],
   [
-    'thor-stormbreaker', 96, 'Thor Stormbreaker', 'Rey del Trueno', 'heroe', 'legendario', 'Delantero', 97, 92, 98,
-    'Tormenta Bifrost', 'Aura de trueno que potencia a todo el equipo al máximo.', 'team_aura', '#38BDF8',
-    'crown_glow', '¡Traedme a Thanos!', 1600,
+    'thor-stormbreaker', 96, 'Thor Stormbreaker', 'Rey del Trueno', 'heroe', 'legendario', 'Delantero', 20, 20, 20,
+    'Rayo del Bifrost', 'Columna legendaria de rayos que fulmina rivales y sobrecarga a todo tu equipo.', 'bifrost_strike', '#38BDF8',
+    'crown_glow', '¡Traedme a Thanos!', 0,
     { headStyle: 'thor_helm', chestEmblem: 'thor_discs', skinColor: '#F2C19E', hairColor: '#D97706', suitPrimary: '#0F172A', suitSecondary: '#38BDF8', suitAccent: '#7DD3FC', pantsColor: '#020617', eyeColor: '#7DD3FC', stickColor: '#38BDF8', capeColor: '#B91C1C', auraStyle: 'lightning', auraColor: '#38BDF8' },
   ],
   [
-    'phoenix-force', 95, 'Phoenix Force', 'Jean Grey', 'heroe', 'legendario', 'Extremo', 90, 95, 99,
-    'Llamarada Fénix', 'Disparo meteoro llameante que atraviesa cualquier muro.', 'power_shot', '#F97316',
-    'wing_flap', '¡Soy fuego y vida!', 1550,
+    'phoenix-force', 95, 'Phoenix Force', 'Jean Grey', 'heroe', 'legendario', 'Extremo', 20, 20, 20,
+    'Supernova Fénix', 'Explosión cósmica de llamas que paraliza rivales cercanos y dispara un meteoro imparable.', 'phoenix_nova', '#F97316',
+    'wing_flap', '¡Soy fuego y vida!', 0,
     { headStyle: 'human_long_hair', chestEmblem: 'phoenix_bird', skinColor: '#F6C7A8', hairColor: '#EA580C', suitPrimary: '#B91C1C', suitSecondary: '#FACC15', suitAccent: '#FDE047', pantsColor: '#991B1B', eyeColor: '#FDE047', stickColor: '#F97316', auraStyle: 'fire', auraColor: '#F97316' },
   ],
   [
-    'galactus', 91, 'Galactus', 'Devorador de Mundos', 'villano', 'legendario', 'Portero', 99, 85, 94,
-    'Barrera Cósmica', 'Escudo monumental devorador de disparos frente a su red.', 'shield', '#C084FC',
-    'crown_glow', '¡El universo se inclina!', 1600,
+    'galactus', 91, 'Galactus', 'Devorador de Mundos', 'villano', 'legendario', 'Defensa', 20, 20, 20,
+    'Barrera Cósmica Paralizante', 'Escudo monumental devorador: paraliza al instante a cualquier rival que se acerque.', 'paralyze_shield', '#C084FC',
+    'crown_glow', '¡El universo se inclina!', 0,
     { headStyle: 'galactus_helm', chestEmblem: 'avengers_v', skinColor: '#E2E8F0', hairColor: '#7E22CE', suitPrimary: '#6B21A8', suitSecondary: '#1D4ED8', suitAccent: '#E879F9', pantsColor: '#4C1D95', eyeColor: '#F8FAFC', stickColor: '#A855F7', bulky: true, auraStyle: 'cosmic', auraColor: '#C084FC' },
   ],
   [
-    'sentry', 92, 'Sentry', 'Un Millón de Soles', 'heroe', 'legendario', 'Centro', 96, 97, 94,
-    'Resplandor Solar', 'Velocidad solar + aura dorada que impulsa al equipo.', 'team_aura', '#FDE047',
-    'crown_glow', '¡Un millón de soles!', 1550,
+    'sentry', 92, 'Sentry', 'Un Millón de Soles', 'heroe', 'legendario', 'Centro', 20, 20, 20,
+    'Supernova de Un Millón de Soles', 'Destello dorado cegador que empuja y aturde rivales mientras acelera a todo tu equipo.', 'solar_supernova', '#FDE047',
+    'crown_glow', '¡Un millón de soles!', 0,
     { headStyle: 'human_long_hair', chestEmblem: 'sentry_s', skinColor: '#F2C19E', hairColor: '#FDE047', suitPrimary: '#EAB308', suitSecondary: '#1D4ED8', suitAccent: '#FEF08A', pantsColor: '#CA8A04', eyeColor: '#FEF08A', stickColor: '#FDE047', capeColor: '#1D4ED8', auraStyle: 'fire', auraColor: '#FDE047' },
   ],
 ];
 
-export const CHARACTERS: MarvelCharacter[] = RAW_CHARACTERS.map(
+const FIELD_CHARACTERS: MarvelCharacter[] = RAW_CHARACTERS.map(
   (
     [
       id,
@@ -511,16 +512,16 @@ export const CHARACTERS: MarvelCharacter[] = RAW_CHARACTERS.map(
       alignment,
       rarity,
       role,
-      strength,
-      speed,
-      shooting,
+      _strength,
+      _speed,
+      _shooting,
       abilityName,
       abilityDesc,
       effectType,
       abilityColor,
       animStyle,
       greeting,
-      unlockCost,
+      _unlockCost,
       costume,
     ],
     idx,
@@ -532,31 +533,39 @@ export const CHARACTERS: MarvelCharacter[] = RAW_CHARACTERS.map(
     alignment,
     rarity,
     role,
-    stats: { strength, speed, shooting },
+    isGoalkeeper: false,
+    level: 1,
+    // Todos los Vengadores empiezan en Nivel 1 con 20 en cada estadística (suben hasta 100 en Nivel 10 MAX)
+    stats: { strength: 20, speed: 20, shooting: 20 },
     ability: {
       name: abilityName,
       description: abilityDesc,
       effectType,
       color: abilityColor,
+      tierLabel: RARITY_META[rarity].shortLabel,
       durationMs:
         rarity === 'legendario'
-          ? 5600
+          ? 6200
           : rarity === 'mitico'
-            ? 5100
+            ? 5500
             : rarity === 'epico'
-              ? 4600
-              : 4100,
+              ? 4900
+              : rarity === 'raro'
+                ? 4400
+                : rarity === 'poco_comun'
+                  ? 4000
+                  : 3600,
       powerMult:
         rarity === 'legendario'
-          ? 1.56
+          ? 1.72
           : rarity === 'mitico'
-            ? 1.46
+            ? 1.58
             : rarity === 'epico'
-              ? 1.38
+              ? 1.46
               : rarity === 'raro'
-                ? 1.3
+                ? 1.36
                 : rarity === 'poco_comun'
-                  ? 1.24
+                  ? 1.26
                   : 1.18,
     },
     animation: {
@@ -564,10 +573,215 @@ export const CHARACTERS: MarvelCharacter[] = RAW_CHARACTERS.map(
       speed: 0.92 + (idx % 5) * 0.11,
       greeting,
     },
-    unlockCost,
+    unlockCost: 0,
     costume,
   }),
 );
+
+// ==================== 12 DEDICATED MARVEL GOALKEEPERS (2 PER RARITY) ====================
+// Sin habilidad activa. Sus 3 estadísticas exclusivas son: Velocidad, Parada y Reflejos.
+type RawGkDef = [
+  string, // id
+  number, // number
+  string, // name
+  string, // alias
+  Alignment,
+  Rarity,
+  number, // speed (Velocidad)
+  number, // diving (Parada)
+  number, // reflexes (Reflejos)
+  AnimationStyle,
+  string, // greeting
+  number, // unlockCost
+  HeroCostume,
+];
+
+const RAW_GOALKEEPERS: RawGkDef[] = [
+  // COMÚN (2 Porteros)
+  [
+    'mbaku', 61, "M'Baku", 'Líder Jabari', 'heroe', 'comun', 54, 62, 58,
+    'chest_beat', '¡Nadie pasa a los Jabari!', 0,
+    {
+      headStyle: 'mbaku_mask', chestEmblem: 'jabari_fur',
+      skinColor: '#6B4226', hairColor: '#1E1B18', suitPrimary: '#78350F', suitSecondary: '#E2E8F0',
+      suitAccent: '#D97706', pantsColor: '#451A03', eyeColor: '#FEF3C7', stickColor: '#B45309',
+      bulky: true,
+    },
+  ],
+  [
+    'korg', 62, 'Korg', 'Guerrero Kronan', 'heroe', 'comun', 50, 64, 57,
+    'hop_cheer', '¡Hola colega, aquí no entra!', 0,
+    {
+      headStyle: 'korg_rock', chestEmblem: 'none',
+      skinColor: '#94A3B8', hairColor: '#64748B', suitPrimary: '#475569', suitSecondary: '#92400E',
+      suitAccent: '#F59E0B', pantsColor: '#334155', eyeColor: '#FDE047', stickColor: '#64748B',
+      bulky: true,
+    },
+  ],
+
+  // POCO COMÚN (2 Porteros)
+  [
+    'wong', 63, 'Wong', 'Hechicero Guardián', 'heroe', 'poco_comun', 60, 68, 70,
+    'frost_pulse', '¡El Sanctum está sellado!', 180,
+    {
+      headStyle: 'wong_head', chestEmblem: 'mystic_sash',
+      skinColor: '#E5B88B', hairColor: '#1E293B', suitPrimary: '#7C2D12', suitSecondary: '#F59E0B',
+      suitAccent: '#FBBF24', pantsColor: '#431407', eyeColor: '#FDE047', stickColor: '#F59E0B',
+      auraStyle: 'magic', auraColor: '#F59E0B',
+    },
+  ],
+  [
+    'blob', 65, 'Blob', 'Fred Dukes', 'villano', 'poco_comun', 48, 76, 64,
+    'roar_shake', '¡Nada mueve al Blob!', 195,
+    {
+      headStyle: 'blob_head', chestEmblem: 'none',
+      skinColor: '#F1C29B', hairColor: '#451A03', suitPrimary: '#1E293B', suitSecondary: '#B45309',
+      suitAccent: '#FBBF24', pantsColor: '#0F172A', eyeColor: '#1E293B', stickColor: '#78350F',
+      bulky: true,
+    },
+  ],
+
+  // RARO (2 Porteros)
+  [
+    'colossus', 66, 'Colossus', 'Piotr Rasputin', 'heroe', 'raro', 66, 80, 75,
+    'chest_beat', '¡Muro de acero orgánico!', 360,
+    {
+      headStyle: 'colossus_steel', chestEmblem: 'steel_bands',
+      skinColor: '#CBD5E1', hairColor: '#0F172A', suitPrimary: '#DC2626', suitSecondary: '#FACC15',
+      suitAccent: '#E2E8F0', pantsColor: '#B91C1C', eyeColor: '#E0F2FE', stickColor: '#94A3B8',
+      bulky: true,
+    },
+  ],
+  [
+    'the-thing', 67, 'The Thing', 'Ben Grimm', 'heroe', 'raro', 63, 82, 74,
+    'roar_shake', '¡Es hora de las tortas!', 380,
+    {
+      headStyle: 'thing_rock', chestEmblem: 'f4_emblem',
+      skinColor: '#EA580C', hairColor: '#C2410C', suitPrimary: '#EA580C', suitSecondary: '#2563EB',
+      suitAccent: '#FDBA74', pantsColor: '#1D4ED8', eyeColor: '#38BDF8', stickColor: '#1E40AF',
+      bulky: true,
+    },
+  ],
+
+  // ÉPICO (2 Porteros)
+  [
+    'invisible-woman', 68, 'Mujer Invisible', 'Sue Storm', 'heroe', 'epico', 78, 84, 86,
+    'frost_pulse', '¡Campo de fuerza impenetrable!', 580,
+    {
+      headStyle: 'invisible_woman', chestEmblem: 'f4_emblem',
+      skinColor: '#FCD5B5', hairColor: '#FDE047', suitPrimary: '#2563EB', suitSecondary: '#F8FAFC',
+      suitAccent: '#38BDF8', pantsColor: '#1E3A8A', eyeColor: '#38BDF8', stickColor: '#7DD3FC',
+      auraStyle: 'cosmic', auraColor: '#38BDF8',
+    },
+  ],
+  [
+    'juggernaut', 69, 'Juggernaut', 'Cain Marko', 'villano', 'epico', 68, 90, 79,
+    'horn_charge', '¡Soy el Imparable Juggernaut!', 600,
+    {
+      headStyle: 'juggernaut_dome', chestEmblem: 'none',
+      skinColor: '#E5B293', hairColor: '#7C2D12', suitPrimary: '#9A3412', suitSecondary: '#7C2D12',
+      suitAccent: '#F59E0B', pantsColor: '#451A03', eyeColor: '#FEF08A', stickColor: '#B45309',
+      bulky: true,
+    },
+  ],
+
+  // MÍTICO (2 Porteros)
+  [
+    'heimdall', 70, 'Heimdall', 'Guardián del Bifrost', 'heroe', 'mitico', 82, 90, 92,
+    'crown_glow', '¡Mis ojos ven cada tiro!', 860,
+    {
+      headStyle: 'heimdall_helm', chestEmblem: 'asgard_crest',
+      skinColor: '#5C3A21', hairColor: '#1C1917', suitPrimary: '#D97706', suitSecondary: '#B45309',
+      suitAccent: '#FEF08A', pantsColor: '#78350F', eyeColor: '#FB923C', stickColor: '#FBBF24',
+      capeColor: '#B91C1C', auraStyle: 'cosmic', auraColor: '#FBBF24',
+    },
+  ],
+  [
+    'abomination', 71, 'Abomination', 'Emil Blonsky', 'villano', 'mitico', 76, 93, 86,
+    'roar_shake', '¡Aplastaré cada disco!', 880,
+    {
+      headStyle: 'abomination_head', chestEmblem: 'hulk_muscles',
+      skinColor: '#4D7C0F', hairColor: '#365314', suitPrimary: '#4D7C0F', suitSecondary: '#3F6212',
+      suitAccent: '#BEF264', pantsColor: '#1E293B', eyeColor: '#FEF08A', stickColor: '#65A30D',
+      bulky: true, auraStyle: 'gamma', auraColor: '#84CC16',
+    },
+  ],
+
+  // LEGENDARIO (2 Porteros)
+  [
+    'odin', 72, 'Odin', 'Padre de Todo', 'heroe', 'legendario', 87, 97, 95,
+    'crown_glow', '¡Por la gloria de Asgard!', 1300,
+    {
+      headStyle: 'odin_helm', chestEmblem: 'asgard_crest',
+      skinColor: '#F5CBA7', hairColor: '#F8FAFC', suitPrimary: '#CA8A04', suitSecondary: '#991B1B',
+      suitAccent: '#FEF08A', pantsColor: '#78350F', eyeColor: '#38BDF8', stickColor: '#FDE047',
+      capeColor: '#991B1B', bulky: true, auraStyle: 'lightning', auraColor: '#FDE047',
+    },
+  ],
+  [
+    'the-watcher', 73, 'The Watcher', 'Uatu el Vigilante', 'heroe', 'legendario', 90, 95, 99,
+    'crown_glow', '¡He visto cada tiro posible!', 1350,
+    {
+      headStyle: 'watcher_head', chestEmblem: 'asgard_crest',
+      skinColor: '#E2E8F0', hairColor: '#CBD5E1', suitPrimary: '#1D4ED8', suitSecondary: '#FACC15',
+      suitAccent: '#7DD3FC', pantsColor: '#1E3A8A', eyeColor: '#FFFFFF', stickColor: '#38BDF8',
+      capeColor: '#1E40AF', capeCollar: true, auraStyle: 'cosmic', auraColor: '#38BDF8',
+    },
+  ],
+];
+
+const GOALKEEPERS: MarvelCharacter[] = RAW_GOALKEEPERS.map(
+  (
+    [
+      id,
+      number,
+      name,
+      alias,
+      alignment,
+      rarity,
+      _speed,
+      _diving,
+      _reflexes,
+      animStyle,
+      greeting,
+      _unlockCost,
+      costume,
+    ],
+    idx,
+  ) => ({
+    id,
+    number,
+    name,
+    alias,
+    alignment,
+    rarity,
+    role: 'Portero',
+    isGoalkeeper: true,
+    level: 1,
+    // Todos los porteros también empiezan en Nivel 1 con 20 en todo (mejorables hasta Nivel 10 MAX = 100)
+    stats: {
+      strength: 20,
+      speed: 20,
+      shooting: 20,
+    },
+    gkStats: {
+      speed: 20,
+      diving: 20,
+      reflexes: 20,
+    },
+    ability: null,
+    animation: {
+      style: animStyle,
+      speed: 0.9 + (idx % 4) * 0.08,
+      greeting,
+    },
+    unlockCost: 0,
+    costume,
+  }),
+);
+
+// 60 outfield Marvel heroes & villains + 12 dedicated Marvel Goalkeepers (2 per rarity) = 72 characters!
+export const CHARACTERS: MarvelCharacter[] = [...FIELD_CHARACTERS, ...GOALKEEPERS];
 
 // Keep backward-compatible alias exports
 export const ANIMALS = CHARACTERS;
@@ -577,9 +791,7 @@ export const CHARACTER_BY_ID: Record<string, MarvelCharacter> = Object.fromEntri
 );
 export const ANIMAL_BY_ID = CHARACTER_BY_ID;
 
-// Starter 12 unlocked Common Marvel heroes & villains + iconic Captain America & Spider-Man unlocked?
-// Let's unlock the 12 Common characters + Captain America + Spider-Man + Iron Man right from the start (15 unlocked!)
-// so the user immediately sees iconic Avengers on the rink and can unlock the remaining 45 heroes & villains!
+// Starter unlocked characters: all 14 Common characters (12 field + 2 goalkeepers M'Baku & Korg) + Cap + Spider-Man + Iron Man
 export const INITIAL_UNLOCKED_IDS: string[] = [
   ...CHARACTERS.filter((c) => c.rarity === 'comun').map((c) => c.id),
   'captain-america',
@@ -587,8 +799,9 @@ export const INITIAL_UNLOCKED_IDS: string[] = [
   'iron-man',
 ];
 
+// Slot 0 is ALWAYS the dedicated Goalkeeper! Slots 1-4 are outfield skaters.
 export const DEFAULT_LINEUP: LineupSlot[] = [
-  { playerId: 'taskmaster', x: 0.14, y: 0.5 }, // Portero con escudo
+  { playerId: 'mbaku', x: 0.1, y: 0.5 }, // Portero exclusivo
   { playerId: 'winter-soldier', x: 0.34, y: 0.28 }, // Defensa
   { playerId: 'captain-america', x: 0.52, y: 0.52 }, // Centro
   { playerId: 'spider-man', x: 0.72, y: 0.24 }, // Extremo
@@ -599,21 +812,48 @@ export function getPlayersByRarity(rarity: Rarity): MarvelCharacter[] {
   return CHARACTERS.filter((c) => c.rarity === rarity);
 }
 
+const AI_LEVEL_BY_DIFFICULTY: Record<Rarity, number> = {
+  comun: 1,
+  poco_comun: 3,
+  raro: 5,
+  epico: 7,
+  mitico: 8,
+  legendario: 10,
+};
+
 /**
- * Picks 5 REAL Marvel characters from the roster matching the chosen rarity difficulty.
+ * Picks 5 DIFFERENT real Marvel characters from the roster matching the chosen rarity difficulty:
+ * Slot 0 = 1 randomized real Goalkeeper of that rarity, Slots 1-4 = 4 randomized real outfield skaters.
+ * Avoids repeating the previous match's squad so every game features varied rivals!
  */
-export function pickAiTeamForDifficulty(difficulty: Rarity): MarvelCharacter[] {
-  const pool = [...getPlayersByRarity(difficulty)];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  const picked = pool.slice(0, 5);
-  picked.sort((a, b) => {
-    const aGoalie = a.role === 'Portero' ? 2 : a.role === 'Defensa' ? 1 : 0;
-    const bGoalie = b.role === 'Portero' ? 2 : b.role === 'Defensa' ? 1 : 0;
-    if (bGoalie !== aGoalie) return bGoalie - aGoalie;
-    return b.stats.strength - a.stats.strength;
-  });
-  return picked;
+export function pickAiTeamForDifficulty(
+  difficulty: Rarity,
+  previousIds: string[] = [],
+): MarvelCharacter[] {
+  const prevSet = new Set(previousIds);
+  const gks = CHARACTERS.filter((c) => c.rarity === difficulty && c.isGoalkeeper);
+  const skaters = CHARACTERS.filter((c) => c.rarity === difficulty && !c.isGoalkeeper);
+
+  // Rotate goalkeeper cleanly so both goalkeepers of that rarity take turns!
+  const freshGks = gks.filter((g) => !prevSet.has(g.id));
+  const gkPool = freshGks.length > 0 ? freshGks : gks;
+  const chosenGk = gkPool[Math.floor(Math.random() * gkPool.length)] ?? gks[0];
+
+  // Strongly prioritize outfield rivals who did NOT appear in the previous match!
+  const freshSkaters = skaters.filter((s) => !prevSet.has(s.id));
+  const oldSkaters = skaters.filter((s) => prevSet.has(s.id));
+  const shuffle = <T,>(arr: T[]): T[] => {
+    const out = [...arr];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+
+  const orderedSkaters = [...shuffle(freshSkaters), ...shuffle(oldSkaters)];
+  const pickedSkaters = orderedSkaters.slice(0, 4);
+  const aiLevel = AI_LEVEL_BY_DIFFICULTY[difficulty];
+
+  return [chosenGk, ...pickedSkaters].map((c) => withCharacterLevel(c, aiLevel));
 }

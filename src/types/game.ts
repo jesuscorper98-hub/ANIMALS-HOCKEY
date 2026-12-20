@@ -9,6 +9,7 @@ export type Rarity =
 export type Alignment = 'heroe' | 'villano';
 
 export type AbilityEffectType =
+  // Común & Core
   | 'power_shot'
   | 'shield'
   | 'speed_boost'
@@ -18,7 +19,24 @@ export type AbilityEffectType =
   | 'ghost_dribble'
   | 'high_lob'
   | 'team_aura'
-  | 'whirlwind';
+  | 'whirlwind'
+  // Poco Común / Raro / Épico / Mítico / Legendario upgraded interactive effects
+  | 'chain_lightning'
+  | 'web_snare'
+  | 'optic_laser'
+  | 'gamma_quake'
+  | 'symbiote_tendrils'
+  | 'mjolnir_thunder'
+  | 'eldritch_portal'
+  | 'chaos_hex'
+  | 'hellfire_vortex'
+  | 'time_freeze'
+  | 'paralyze_shield'
+  | 'infinity_snap'
+  | 'phoenix_nova'
+  | 'bifrost_strike'
+  | 'nanotech_swarm'
+  | 'solar_supernova';
 
 export type AnimationStyle =
   | 'hop_cheer'
@@ -82,7 +100,19 @@ export type HeadStyle =
   | 'vulture_visor'
   | 'shocker_mask'
   | 'hulk_head'
-  | 'silver_head';
+  | 'silver_head'
+  | 'mbaku_mask'
+  | 'korg_rock'
+  | 'wong_head'
+  | 'blob_head'
+  | 'colossus_steel'
+  | 'thing_rock'
+  | 'invisible_woman'
+  | 'juggernaut_dome'
+  | 'heimdall_helm'
+  | 'abomination_head'
+  | 'odin_helm'
+  | 'watcher_head';
 
 export type ChestEmblem =
   | 'none'
@@ -105,7 +135,12 @@ export type ChestEmblem =
   | 'hydra_red'
   | 'avengers_v'
   | 'drax_tattoos'
-  | 'sand_stripes';
+  | 'sand_stripes'
+  | 'f4_emblem'
+  | 'asgard_crest'
+  | 'steel_bands'
+  | 'mystic_sash'
+  | 'jabari_fur';
 
 export interface HeroCostume {
   headStyle: HeadStyle;
@@ -120,7 +155,7 @@ export interface HeroCostume {
   stickColor: string;
   capeColor?: string;
   capeCollar?: boolean;
-  bulky?: boolean; // Hulk, Thanos, Rhino, Venom, Galactus
+  bulky?: boolean;
   hasWings?: boolean;
   wingColor?: string;
   hasShieldBack?: boolean;
@@ -141,6 +176,16 @@ export interface PlayerAbility {
   color: string;
   durationMs: number;
   powerMult: number;
+  tierLabel?: string;
+}
+
+export interface GoalkeeperStats {
+  /** Velocidad de desplazamiento y salidas */
+  speed: number;
+  /** Parada: alcance de estirada y bloqueo de tiros potentes */
+  diving: number;
+  /** Reflejos: reacción rápida ante disparos a bocajarro */
+  reflexes: number;
 }
 
 export interface MarvelCharacter {
@@ -151,12 +196,17 @@ export interface MarvelCharacter {
   alignment: Alignment;
   rarity: Rarity;
   role: 'Portero' | 'Defensa' | 'Centro' | 'Extremo' | 'Delantero';
+  isGoalkeeper: boolean;
+  /** Nivel actual (1..10, donde Nivel 1 = 20 en todo y Nivel 10 = 100 NIVEL MAX) */
+  level: number;
   stats: {
     strength: number;
     speed: number;
     shooting: number;
   };
-  ability: PlayerAbility;
+  gkStats?: GoalkeeperStats;
+  /** Los porteros no tienen habilidad activa (null) */
+  ability: PlayerAbility | null;
   animation: {
     style: AnimationStyle;
     speed: number;
@@ -178,11 +228,32 @@ export interface LineupSlot {
 
 export type AppScreen =
   | 'MENU'
+  | 'SHOP'
   | 'PLAYERS'
   | 'LINEUP'
   | 'PRE_MATCH'
   | 'MATCH'
   | 'POST_MATCH';
+
+export interface DailyShopOffer {
+  offerId: string;
+  playerId: string;
+  points: number;
+  coinCost: number;
+}
+
+export interface DailyFreeReward {
+  kind: 'coins' | 'points';
+  amount: number;
+  playerId?: string;
+}
+
+export interface PackOpenResult {
+  coinsWon: number;
+  pointsAwards: Array<{ playerId: string; amount: number }>;
+  newCharacter: MarvelCharacter | null;
+  rolledRarity: Rarity | null;
+}
 
 export interface RefereeVerdict {
   isFoul: boolean;
