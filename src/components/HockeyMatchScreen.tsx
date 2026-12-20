@@ -43,7 +43,7 @@ const ICE_RIGHT = WORLD_W - RINK_PAD_X;
 const ICE_TOP = RINK_PAD_Y;
 const ICE_BOTTOM = WORLD_H - RINK_PAD_Y;
 const GOAL_DEPTH = 48;
-const GOAL_HALF_H = 88;
+const GOAL_HALF_H = 94;
 const GOAL_LINE_LEFT = ICE_LEFT + 95;
 const GOAL_LINE_RIGHT = ICE_RIGHT - 95;
 
@@ -91,6 +91,7 @@ interface SkaterEntity {
   gkHoldSince: number;
   penalizedUntil: number;
   pickupLockUntil: number;
+  receivedCrossUntil: number;
   warnings: number;
 }
 
@@ -104,6 +105,15 @@ interface PuckEntity {
   ownerId: string | null;
   lastTouchTeam: 'player' | 'ai' | null;
   lastTouchName: string;
+  shotOriginX: number;
+  shotOriginY: number;
+  shotPower: number;
+  shotAt: number;
+  shotWasCutback: boolean;
+  passFromTeam: 'player' | 'ai' | null;
+  passFromX: number;
+  passFromY: number;
+  passFromTime: number;
   trail: Array<{ x: number; y: number; z: number; color: string }>;
 }
 
@@ -340,6 +350,7 @@ export function HockeyMatchScreen({
         s.facing = teamSide === 'left' ? 1 : -1;
         s.stunUntil = 0;
         s.tackleUntil = 0;
+        s.receivedCrossUntil = 0;
         if (clearPenalties) s.penalizedUntil = 0;
       }
       sim.puck.x = WORLD_W / 2;
@@ -349,6 +360,12 @@ export function HockeyMatchScreen({
       sim.puck.vy = 0;
       sim.puck.vz = 0;
       sim.puck.ownerId = null;
+      sim.puck.shotOriginX = WORLD_W / 2;
+      sim.puck.shotOriginY = WORLD_H / 2;
+      sim.puck.shotPower = 0;
+      sim.puck.shotAt = 0;
+      sim.puck.shotWasCutback = false;
+      sim.puck.passFromTeam = null;
       sim.puck.trail = [];
     },
     [computeHomePositions],
@@ -392,6 +409,7 @@ export function HockeyMatchScreen({
         gkHoldSince: 0,
         penalizedUntil: 0,
         pickupLockUntil: 0,
+        receivedCrossUntil: 0,
         warnings: 0,
       });
     });
@@ -429,6 +447,7 @@ export function HockeyMatchScreen({
         gkHoldSince: 0,
         penalizedUntil: 0,
         pickupLockUntil: 0,
+        receivedCrossUntil: 0,
         warnings: 0,
       });
     });
@@ -464,6 +483,15 @@ export function HockeyMatchScreen({
         ownerId: null,
         lastTouchTeam: null,
         lastTouchName: '',
+        shotOriginX: WORLD_W / 2,
+        shotOriginY: WORLD_H / 2,
+        shotPower: 0,
+        shotAt: 0,
+        shotWasCutback: false,
+        passFromTeam: null,
+        passFromX: WORLD_W / 2,
+        passFromY: WORLD_H / 2,
+        passFromTime: 0,
         trail: [],
       },
       particles: [],
@@ -716,6 +744,9 @@ export function HockeyMatchScreen({
         speed *= shooter.data.ability.powerMult;
       }
 
+      const wasCutbackFinish = now < shooter.receivedCrossUntil;
+      shooter.receivedCrossUntil = 0;
+
       sim.puck.ownerId = null;
       sim.puck.vx = nx * speed;
       sim.puck.vy = ny * speed;
@@ -727,6 +758,19 @@ export function HockeyMatchScreen({
       sim.puck.z = shouldLob ? 5 : 0;
       sim.puck.lastTouchTeam = shooter.team;
       sim.puck.lastTouchName = shooter.data.name;
+      sim.puck.shotOriginX = shooter.x;
+      sim.puck.shotOriginY = shooter.y;
+      sim.puck.shotPower = isAbilityShot ? Math.min(1.25, clampedPower + 0.25) : clampedPower;
+      sim.puck.shotAt = now;
+      sim.puck.shotWasCutback = wasCutbackFinish;
+      sim.puck.passFromTeam = shooter.team;
+      sim.puck.passFromX = shooter.x;
+      sim.puck.passFromY = shooter.y;
+      sim.puck.passFromTime = now;
+
+      if (wasCutbackFinish && clampedPower > 0.32) {
+        spawnParticles(shooter.x, shooter.y, '#FACC15', 14, 170);
+      }
 
       shooter.pickupLockUntil = now + 300;
       shooter.shootAnimUntil = now + 260;
@@ -1837,13 +1881,20 @@ export function HockeyMatchScreen({
                     }
                   }
                 } else {
-                  // 1) Incoming shot interception & calibrated SAVE (strong even at Lv.1, wall at Lv.10!)
+                  // 1) Incoming shot interception & distance/power/cutback calibrated SAVE!
                   const incomingShot =
                     !sim.puck.ownerId &&
                     sim.puck.vx * inwardDir < -85 &&
-                    puckDistToGoal < 780;
+                    puckDistToGoal < 820;
 
                   if (incomingShot) {
+                    const shotOriginDist = Math.hypot(
+                      sim.puck.shotOriginX - ownGoalX,
+                      sim.puck.shotOriginY - WORLD_H / 2,
+                    );
+                    const isCutbackShot = sim.puck.shotWasCutback;
+                    const shotPower = sim.puck.shotPower || 0.55;
+
                     const interceptX = ownGoalX + inwardDir * 30;
                     const tToLine = Math.max(
                       0.01,
@@ -1853,43 +1904,75 @@ export function HockeyMatchScreen({
                       ),
                     );
                     const predY = Math.max(
-                      WORLD_H / 2 - GOAL_HALF_H + 4,
+                      WORLD_H / 2 - GOAL_HALF_H + 6,
                       Math.min(
-                        WORLD_H / 2 + GOAL_HALF_H - 4,
+                        WORLD_H / 2 + GOAL_HALF_H - 6,
                         sim.puck.y + sim.puck.vy * tToLine,
                       ),
                     );
                     moveX = interceptX - s.x;
                     moveY = predY - s.y;
                     wantSprint = true;
-                    // Reflexes give instant lateral reaction burst on shots
-                    maxSpeed *= 1.32 + (gkStats.reflexes / 100) * 0.44;
+                    // On long shots GK reads early & moves cleanly; on cutbacks GK is caught shifting laterally!
+                    const reactionMult = isCutbackShot
+                      ? 0.88 + (gkStats.reflexes / 100) * 0.25
+                      : shotOriginDist > 460
+                        ? 1.38 + (gkStats.reflexes / 100) * 0.42
+                        : 1.08 + (gkStats.reflexes / 100) * 0.34;
+                    maxSpeed *= reactionMult;
 
-                    // Swept anti-tunneling SAVE resolution (standing reach + athletic diving extension)
-                    const saveReach = 58 + gkStats.diving * 0.34;
-                    const diveReach = saveReach + 30;
-                    const maxReachZ = 56 + gkStats.diving * 0.22;
+                    // Swept anti-tunneling SAVE reach (wider on long-range shots, tighter on point-blank & cutbacks!)
+                    const baseSaveReach = 42 + gkStats.diving * 0.26;
+                    const longReachBoost = shotOriginDist > 480 ? 14 : 0;
+                    const cutbackReachPenalty = isCutbackShot ? 0.78 : 1;
+                    const saveReach = (baseSaveReach + longReachBoost) * cutbackReachPenalty;
+                    const diveReach =
+                      (baseSaveReach + 22 + longReachBoost) * cutbackReachPenalty;
+                    const maxReachZ = 54 + gkStats.diving * 0.2;
+
                     if (
                       effectivePuckDist <= diveReach &&
                       sim.puck.z <= maxReachZ &&
                       now >= s.pickupLockUntil
                     ) {
-                      // Calibrated baseline: Lv.1 (20) = 0.675, Lv.10 (100) = 1.056
+                      // Calibrated GK base skill: Lv.1 (20) = 0.52, Lv.5 (55) = 0.66, Lv.10 (100) = 0.84
                       const saveSkill =
-                        0.58 + (gkStats.diving * 0.56 + gkStats.reflexes * 0.44) / 210;
-                      const offCenterPenalty =
-                        (Math.abs(closestPuckY - s.y) / diveReach) * 0.3;
-                      const shotThreat =
-                        Math.min(1.06, puckSpd / 1050) * 0.54 +
-                        (sim.puck.z / 95) * 0.16 +
-                        offCenterPenalty;
-                      const saveMargin = saveSkill + 0.24 - shotThreat;
+                        0.44 + (gkStats.diving * 0.56 + gkStats.reflexes * 0.44) / 250;
 
-                      if (effectivePuckDist <= saveReach && saveMargin > 0.24) {
+                      // 1) Long-range shots (>420px): MUCH easier for GK to read & save even at full power!
+                      const longRangeSaveBonus =
+                        shotOriginDist > 420
+                          ? Math.min(0.52, ((shotOriginDist - 420) / 260) * 0.52)
+                          : 0;
+
+                      // 2) Close-range shots (<320px) with HIGH power: much harder for GK to stop!
+                      const closeFactor = Math.max(
+                        0,
+                        Math.min(1, (320 - shotOriginDist) / 200),
+                      );
+                      const closePowerThreat =
+                        closeFactor * (0.08 + Math.pow(shotPower, 1.35) * 0.48);
+
+                      // 3) Wing cutback / cross finish ("centro atrás y remate"): big scoring boost!
+                      const cutbackThreat = isCutbackShot ? 0.35 : 0;
+
+                      const offCenterPenalty =
+                        (Math.abs(closestPuckY - s.y) / Math.max(1, diveReach)) * 0.34;
+                      const shotThreat =
+                        Math.min(1.05, puckSpd / 1080) * 0.36 +
+                        (sim.puck.z / 95) * 0.1 +
+                        offCenterPenalty +
+                        closePowerThreat +
+                        cutbackThreat;
+
+                      const saveMargin = saveSkill + longRangeSaveBonus - shotThreat;
+
+                      if (effectivePuckDist <= saveReach && saveMargin > 0.22) {
                         // CLEAN GLOVE CATCH!
                         sim.puck.ownerId = s.id;
                         sim.puck.z = 0;
                         sim.puck.vz = 0;
+                        sim.puck.shotWasCutback = false;
                         sim.puck.lastTouchTeam = s.team;
                         sim.puck.lastTouchName = s.data.name;
                         s.gkHoldSince = now;
@@ -1899,33 +1982,34 @@ export function HockeyMatchScreen({
                           sim.controlledId = s.id;
                           sim.mouseAiming = false;
                         }
-                      } else if (saveMargin > -0.14) {
-                        // ATHLETIC DIVING PARRY / DEFLECTION (pushes puck cleanly out of danger!)
+                      } else if (saveMargin > -0.02) {
+                        // ATHLETIC DIVING PARRY / DEFLECTION
                         s.diveUntil = now + 380;
                         s.pickupLockUntil = now + 220;
                         const deflectY = closestPuckY >= s.y ? 1 : -1;
                         const deflectForward = Math.random() < 0.28 ? -0.35 : 0.78;
-                        const deflectSpd = Math.max(410, puckSpd * 0.68);
+                        const deflectSpd = Math.max(390, puckSpd * 0.65);
                         const dLen = Math.hypot(inwardDir * deflectForward, deflectY * 0.88);
-                        sim.puck.x = s.x + inwardDir * 24;
+                        sim.puck.x = s.x + inwardDir * 22;
                         sim.puck.vx = ((inwardDir * deflectForward) / dLen) * deflectSpd;
                         sim.puck.vy = ((deflectY * 0.88) / dLen) * deflectSpd;
-                        sim.puck.vz = 75;
+                        sim.puck.vz = 70;
+                        sim.puck.shotWasCutback = false;
                         sim.puck.lastTouchTeam = s.team;
                         sim.puck.lastTouchName = s.data.name;
-                        s.vx = inwardDir * 85;
-                        s.vy = deflectY * (240 + gkStats.diving * 1.5);
+                        s.vx = inwardDir * 80;
+                        s.vy = deflectY * (230 + gkStats.diving * 1.4);
                         soundEngine.playBoardHit();
                         spawnParticles(s.x, s.y, '#FBBF24', 20, 225);
                       } else {
-                        // Unstoppable top-corner rocket — GK dives heroically but puck beats the glove!
-                        s.diveUntil = now + 390;
-                        s.pickupLockUntil = now + 240;
+                        // Beats the keeper! GK dives heroically across the crease
+                        s.diveUntil = now + 400;
+                        s.pickupLockUntil = now + 250;
                         s.vy = (closestPuckY >= s.y ? 1 : -1) * (190 + gkStats.diving);
                       }
                     }
                   } else {
-                    // 2) Smart Sweeper & Aggressive Crease Protection (NOBODY walks the puck into the net!)
+                    // 2) Smart Sweeper & Tight Crease Protection (allows close-range shots, blocks walking into net!)
                     const opponents = sim.skaters.filter(
                       (op) => op.team !== s.team && now >= op.penalizedUntil,
                     );
@@ -1937,74 +2021,75 @@ export function HockeyMatchScreen({
 
                     const looseInBox =
                       !sim.puck.ownerId &&
-                      puckDistToGoal < 310 &&
-                      Math.abs(sim.puck.y - WORLD_H / 2) < 250;
+                      puckDistToGoal < 260 &&
+                      Math.abs(sim.puck.y - WORLD_H / 2) < 220;
 
-                    const gkTimeToPuck = distToPuck / Math.max(150, maxSpeed * 1.3);
+                    const gkTimeToPuck = distToPuck / Math.max(150, maxSpeed * 1.25);
                     const oppTimeToPuck = nearestOpp
                       ? Math.hypot(sim.puck.x - nearestOpp.x, sim.puck.y - nearestOpp.y) /
                         (175 + nearestOpp.data.stats.speed * 2.0)
                       : 99;
 
-                    // Any enemy carrier approaching the crease triggers immediate aggressive challenge & steal!
+                    // Only charge & smother if attacker tries to dribble RIGHT into the goalmouth crease (<135px)!
                     const enemyCarrierNearCrease =
                       puckOwner != null &&
                       puckOwner.team !== s.team &&
-                      (puckDistToGoal < 245 ||
-                        ((puckOwner.x - ownGoalX) * inwardDir < 220 &&
-                          Math.abs(puckOwner.y - WORLD_H / 2) < GOAL_HALF_H + 95));
+                      (puckDistToGoal < 135 ||
+                        ((puckOwner.x - ownGoalX) * inwardDir < 120 &&
+                          Math.abs(puckOwner.y - WORLD_H / 2) < GOAL_HALF_H + 28));
 
                     const enemyCarrierThreat =
                       puckOwner != null &&
                       puckOwner.team !== s.team &&
-                      puckDistToGoal < 420;
+                      puckDistToGoal < 480;
 
-                    if (looseInBox && gkTimeToPuck < oppTimeToPuck * 1.08) {
+                    if (looseInBox && gkTimeToPuck < oppTimeToPuck * 1.02) {
                       // SMART RUSH OUT: Grab loose puck inside the box!
                       moveX = sim.puck.x - s.x;
                       moveY = sim.puck.y - s.y;
                       wantSprint = true;
-                      maxSpeed *= 1.18;
+                      maxSpeed *= 1.14;
                     } else if (enemyCarrierNearCrease && puckOwner) {
-                      // AGGRESSIVE CREASE TAKEAWAY: Charge straight into attacker & strip puck before goal!
+                      // CREASE TAKEAWAY: Stop attackers from carrying the puck into the net!
                       moveX = sim.puck.x - s.x;
                       moveY = sim.puck.y - s.y;
                       wantSprint = true;
-                      maxSpeed *= 1.24;
+                      maxSpeed *= 1.2;
 
                       const distToCarrier = Math.hypot(puckOwner.x - s.x, puckOwner.y - s.y);
                       if (
-                        (distToPuck < 76 || distToCarrier < 74) &&
+                        (distToPuck < 62 || distToCarrier < 60) &&
                         now >= s.pickupLockUntil
                       ) {
-                        // INSTANT CREASE SMOTHER & KNOCKBACK!
+                        // CREASE SMOTHER & KNOCKBACK!
                         sim.puck.ownerId = s.id;
                         sim.puck.z = 0;
                         sim.puck.vz = 0;
+                        sim.puck.shotWasCutback = false;
                         sim.puck.lastTouchTeam = s.team;
                         sim.puck.lastTouchName = s.data.name;
                         s.gkHoldSince = now;
-                        puckOwner.vx = inwardDir * 290;
-                        puckOwner.vy = (puckOwner.y >= s.y ? 1 : -1) * 145;
-                        puckOwner.pickupLockUntil = now + 780;
-                        puckOwner.stunUntil = now + 260;
+                        puckOwner.vx = inwardDir * 270;
+                        puckOwner.vy = (puckOwner.y >= s.y ? 1 : -1) * 135;
+                        puckOwner.pickupLockUntil = now + 720;
+                        puckOwner.stunUntil = now + 240;
                         soundEngine.playBoardHit();
-                        spawnParticles(s.x, s.y, '#38BDF8', 22, 210);
-                        spawnParticles(s.x, s.y, '#FBBF24', 10, 160);
+                        spawnParticles(s.x, s.y, '#38BDF8', 20, 195);
+                        spawnParticles(s.x, s.y, '#FBBF24', 10, 150);
                         if (s.team === 'player') {
                           sim.controlledId = s.id;
                           sim.mouseAiming = false;
                         }
                       }
                     } else if (enemyCarrierThreat && puckOwner) {
-                      // SMART ANGLE-CUT: Step out along angle bisector to shrink shooting angles!
-                      const advance = Math.min(92, Math.max(42, puckDistToGoal * 0.28));
+                      // SMART ANGLE-CUT: Follow winger toward near post (opens cutback lane if they pass across!)
+                      const advance = Math.min(72, Math.max(32, puckDistToGoal * 0.2));
                       const targetX = ownGoalX + inwardDir * advance;
                       const targetY = Math.max(
-                        WORLD_H / 2 - GOAL_HALF_H + 8,
+                        WORLD_H / 2 - GOAL_HALF_H + 10,
                         Math.min(
-                          WORLD_H / 2 + GOAL_HALF_H - 8,
-                          WORLD_H / 2 + (puckOwner.y - WORLD_H / 2) * 0.56,
+                          WORLD_H / 2 + GOAL_HALF_H - 10,
+                          WORLD_H / 2 + (puckOwner.y - WORLD_H / 2) * 0.64,
                         ),
                       );
                       moveX = targetX - s.x;
@@ -2012,13 +2097,13 @@ export function HockeyMatchScreen({
                       wantSprint = true;
                     } else {
                       // STAY DISCIPLINED ON CREASE ARC
-                      const depthOut = 30 + Math.min(34, (puckDistToGoal / 680) * 34);
+                      const depthOut = 30 + Math.min(32, (puckDistToGoal / 680) * 32);
                       const guardX = ownGoalX + inwardDir * depthOut;
                       const guardY = Math.max(
-                        WORLD_H / 2 - GOAL_HALF_H + 10,
+                        WORLD_H / 2 - GOAL_HALF_H + 12,
                         Math.min(
-                          WORLD_H / 2 + GOAL_HALF_H - 10,
-                          WORLD_H / 2 + (sim.puck.y - WORLD_H / 2) * 0.44,
+                          WORLD_H / 2 + GOAL_HALF_H - 12,
+                          WORLD_H / 2 + (sim.puck.y - WORLD_H / 2) * 0.46,
                         ),
                       );
                       moveX = guardX - s.x;
@@ -2078,16 +2163,44 @@ export function HockeyMatchScreen({
                   triggerSlideTackle(s, sim.puck.x - s.x, sim.puck.y - s.y);
                 }
               } else {
-                // Support tactical position shifted dynamically with puck X
-                const shiftX = ((sim.puck.x - WORLD_W / 2) / (WORLD_W / 2)) * 270;
-                const targetX = Math.max(
-                  FIELD_LEFT + 70,
-                  Math.min(FIELD_RIGHT - 70, s.homeX + shiftX),
-                );
-                const targetY =
-                  s.homeY + ((sim.puck.y - WORLD_H / 2) / (WORLD_H / 2)) * 80;
-                moveX = targetX - s.x;
-                moveY = targetY - s.y;
+                // Smart Cutback Arrival Run: when a teammate drives down the wing, the lead striker sprints to the slot!
+                const attackDir = oppGoalX > WORLD_W / 2 ? 1 : -1;
+                const carrierOnAttackingWing =
+                  teamHasPuck &&
+                  puckOwner != null &&
+                  puckOwner.id !== s.id &&
+                  Math.abs(puckOwner.y - WORLD_H / 2) > 120 &&
+                  Math.abs(oppGoalX - puckOwner.x) < 560;
+
+                const leadSupportStriker = carrierOnAttackingWing
+                  ? [...outfieldTeammates]
+                      .filter((m) => m.id !== puckOwner.id)
+                      .sort(
+                        (a, b) =>
+                          Math.abs(oppGoalX - a.x) - Math.abs(oppGoalX - b.x),
+                      )[0]
+                  : null;
+
+                if (carrierOnAttackingWing && leadSupportStriker?.id === s.id) {
+                  // Arrive right in the cutback sweet spot ready to finish!
+                  const slotX = oppGoalX - attackDir * 215;
+                  const slotY =
+                    WORLD_H / 2 + (puckOwner.y > WORLD_H / 2 ? -42 : 42);
+                  moveX = slotX - s.x;
+                  moveY = slotY - s.y;
+                  wantSprint = Math.hypot(moveX, moveY) > 75;
+                } else {
+                  // Support tactical position shifted dynamically with puck X
+                  const shiftX = ((sim.puck.x - WORLD_W / 2) / (WORLD_W / 2)) * 270;
+                  const targetX = Math.max(
+                    FIELD_LEFT + 70,
+                    Math.min(FIELD_RIGHT - 70, s.homeX + shiftX),
+                  );
+                  const targetY =
+                    s.homeY + ((sim.puck.y - WORLD_H / 2) / (WORLD_H / 2)) * 80;
+                  moveX = targetX - s.x;
+                  moveY = targetY - s.y;
+                }
               }
 
               // Scale AI speed slightly by difficulty tier on rival team (keep GK crisp!)
@@ -2482,11 +2595,42 @@ export function HockeyMatchScreen({
                         ? 44
                         : 33;
                     if (d < pickupRadius) {
+                      // Detect wing cross / cutback pass ("centro atrás" / pase cruzado al área!)
+                      if (
+                        !s.data.isGoalkeeper &&
+                        puck.passFromTeam === s.team &&
+                        now - puck.passFromTime < 2300
+                      ) {
+                        const targetGoalX =
+                          s.team === 'player'
+                            ? sim.playerSide === 'left'
+                              ? GOAL_LINE_RIGHT
+                              : GOAL_LINE_LEFT
+                            : sim.playerSide === 'left'
+                              ? GOAL_LINE_LEFT
+                              : GOAL_LINE_RIGHT;
+                        const inAttackingThird = Math.abs(targetGoalX - s.x) < 560;
+                        const cameFromWing = Math.abs(puck.passFromY - WORLD_H / 2) > 120;
+                        const bigLateralSwitch = Math.abs(s.y - puck.passFromY) > 72;
+                        const pulledBackCutback =
+                          Math.abs(targetGoalX - s.x) >
+                          Math.abs(targetGoalX - puck.passFromX) - 25;
+
+                        if (
+                          inAttackingThird &&
+                          (cameFromWing || bigLateralSwitch || pulledBackCutback)
+                        ) {
+                          s.receivedCrossUntil = now + 1850;
+                          spawnParticles(s.x, s.y, '#38BDF8', 10, 115);
+                        }
+                      }
+
                       puck.ownerId = s.id;
                       puck.lastTouchTeam = s.team;
                       puck.lastTouchName = s.data.name;
                       puck.z = 0;
                       puck.vz = 0;
+                      puck.shotWasCutback = false;
                       if (s.data.isGoalkeeper) s.gkHoldSince = now;
                       // Immediately switch player control on pickup (including when player's GK catches the puck!)
                       if (s.team === 'player' && sim.controlledId !== s.id) {
