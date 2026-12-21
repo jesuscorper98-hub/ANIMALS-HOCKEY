@@ -1,0 +1,195 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated Avengers Hockey player profile, unique #ID, and cross-device game progress stored privately per user UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified Google account email (private PII, owner-only)."
+        },
+        "playerTag": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9]{6}$",
+          "description": "Immutable unique 6-digit player ID starting with # (e.g. #334244)."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9._\\-]+$",
+          "description": "Unique lowercase player handle using lowercase letters, digits, _, -, and ."
+        },
+        "avatarType": {
+          "type": "string",
+          "enum": ["sprite", "custom"],
+          "description": "Whether the player avatar is an in-game Avenger sprite or a custom uploaded photo."
+        },
+        "avatarValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 45000,
+          "description": "Avenger character ID when avatarType is sprite, or compact compressed data URL / photo URL when custom."
+        },
+        "titles": {
+          "type": "array",
+          "description": "Up to 3 player-selected identity titles."
+        },
+        "starterPackOpened": {
+          "type": "boolean",
+          "description": "Whether the initial 6-Avenger welcome pack has been opened."
+        },
+        "coins": {
+          "type": "number",
+          "description": "Player coin balance."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["comun", "poco_comun", "raro", "epico", "mitico", "legendario"],
+          "description": "Selected AI match difficulty."
+        },
+        "unlockedIds": {
+          "type": "array",
+          "description": "List of unlocked Avenger character IDs (max 100)."
+        },
+        "lineup": {
+          "type": "array",
+          "description": "5-player tactical lineup slots (1 goalkeeper + 4 field skaters)."
+        },
+        "characterLevels": {
+          "type": "object",
+          "description": "Map of character ID to level (1..10)."
+        },
+        "avengerPoints": {
+          "type": "object",
+          "description": "Map of character ID to Thor Hammer Avenger upgrade points."
+        },
+        "dailyFreeClaimDate": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "YYYY-MM-DD date string of last claimed daily free reward, or empty string."
+        },
+        "purchasedDailyOffers": {
+          "type": "object",
+          "description": "Map of YYYY-MM-DD to array of purchased daily shop offer IDs."
+        },
+        "controlsLayout": {
+          "type": "object",
+          "description": "Saved custom on-screen control positions and sizes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest sync."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "playerTag",
+        "username",
+        "avatarType",
+        "avatarValue",
+        "titles",
+        "starterPackOpened",
+        "coins",
+        "difficulty",
+        "unlockedIds",
+        "lineup",
+        "characterLevels",
+        "avengerPoints",
+        "dailyFreeClaimDate",
+        "purchasedDailyOffers",
+        "controlsLayout",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "PII-free uniqueness lock guaranteeing no two players can claim the same lowercase username.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9._\\-]+$"
+        },
+        "playerTag": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "playerTag", "createdAt"]
+    },
+    "PlayerTagClaim": {
+      "title": "PlayerTagClaim",
+      "description": "PII-free permanent uniqueness lock guaranteeing each #123456 player ID belongs to exactly one account.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerTag": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "playerTag", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-only player profile, unique #ID, and full cross-device Avengers Hockey progress."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Single-document lookup registry enforcing globally unique lowercase usernames."
+    },
+    "/playerTags/{tagId}": {
+      "schema": { "$ref": "#/entities/PlayerTagClaim" },
+      "description": "Single-document permanent registry enforcing globally unique #123456 player IDs."
+    }
+  }
+}

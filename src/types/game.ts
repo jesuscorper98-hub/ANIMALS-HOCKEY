@@ -324,3 +324,29 @@ export interface MatchSummaryData {
   goalScorers: Array<{ playerName: string; team: 'player' | 'ai'; clock: string }>;
   coinsEarned: number;
 }
+
+export type AuthMode = 'checking' | 'login' | 'guest' | 'google';
+
+export interface PlayerProfile {
+  uid: string;
+  email: string;
+  playerTag: string; // e.g. "#334244"
+  username: string; // lowercase a-z0-9._-
+  avatarType: 'sprite' | 'custom';
+  avatarValue: string; // characterId when 'sprite', compact data URL when 'custom'
+  titles: string[]; // up to 3 selected titles
+}
+
+export interface PersistedGameState {
+  unlockedIds: string[];
+  lineup: LineupSlot[];
+  coins: number;
+  difficulty: Rarity;
+  characterLevels: Record<string, number>;
+  avengerPoints: Record<string, number>;
+  dailyFreeClaimDate: string | null;
+  purchasedDailyOffers: Record<string, string[]>;
+  starterPackOpened: boolean;
+  controlsLayout?: ControlsLayout;
+}
+

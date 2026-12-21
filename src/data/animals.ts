@@ -791,21 +791,25 @@ export const CHARACTER_BY_ID: Record<string, MarvelCharacter> = Object.fromEntri
 );
 export const ANIMAL_BY_ID = CHARACTER_BY_ID;
 
-// Starter unlocked characters: all 14 Common characters (12 field + 2 goalkeepers M'Baku & Korg) + Cap + Spider-Man + Iron Man
-export const INITIAL_UNLOCKED_IDS: string[] = [
-  ...CHARACTERS.filter((c) => c.rarity === 'comun').map((c) => c.id),
-  'captain-america',
+// Starter unlocked characters for every brand-new account / guest: M'Baku (GK), Ant-Man, Black Widow, Crossbones, Rocket & Spider-Man
+export const STARTER_PACK_IDS: string[] = [
+  'mbaku',
+  'ant-man',
+  'black-widow',
+  'crossbones',
+  'rocket',
   'spider-man',
-  'iron-man',
 ];
+
+export const INITIAL_UNLOCKED_IDS: string[] = [...STARTER_PACK_IDS];
 
 // Slot 0 is ALWAYS the dedicated Goalkeeper! Slots 1-4 are outfield skaters.
 export const DEFAULT_LINEUP: LineupSlot[] = [
-  { playerId: 'mbaku', x: 0.1, y: 0.5 }, // Portero exclusivo
-  { playerId: 'winter-soldier', x: 0.34, y: 0.28 }, // Defensa
-  { playerId: 'captain-america', x: 0.52, y: 0.52 }, // Centro
-  { playerId: 'spider-man', x: 0.72, y: 0.24 }, // Extremo
-  { playerId: 'iron-man', x: 0.76, y: 0.74 }, // Delantero
+  { playerId: 'mbaku', x: 0.1, y: 0.5 }, // Portero exclusivo (M'Baku)
+  { playerId: 'crossbones', x: 0.34, y: 0.3 }, // Defensa
+  { playerId: 'ant-man', x: 0.52, y: 0.52 }, // Centro
+  { playerId: 'black-widow', x: 0.72, y: 0.24 }, // Extremo
+  { playerId: 'spider-man', x: 0.76, y: 0.74 }, // Delantero (Rocket listo en el banquillo)
 ];
 
 export function getPlayersByRarity(rarity: Rarity): MarvelCharacter[] {

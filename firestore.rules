@@ -1,0 +1,210 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== HARDENED PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsernameId(uname) {
+      return uname is string && uname.size() >= 3 && uname.size() <= 20 && uname.matches('^[a-z0-9._\\-]+$');
+    }
+
+    function isValidTagId(tagId) {
+      return tagId is string && tagId.size() == 6 && tagId.matches('^[0-9]{6}$');
+    }
+
+    function isValidPlayerTag(tag) {
+      return tag is string && tag.size() == 7 && tag.matches('^#[0-9]{6}$');
+    }
+
+    function isValidDifficulty(diff) {
+      return diff is string && diff in ['comun', 'poco_comun', 'raro', 'epico', 'mitico', 'legendario'];
+    }
+
+    function isValidTitlesList(titles) {
+      return titles is list
+        && titles.size() <= 3
+        && (titles.size() == 0 || (titles[0] is string && titles[0].size() >= 1 && titles[0].size() <= 40))
+        && (titles.size() < 2 || (titles[1] is string && titles[1].size() >= 1 && titles[1].size() <= 40))
+        && (titles.size() < 3 || (titles[2] is string && titles[2].size() >= 1 && titles[2].size() <= 40));
+    }
+
+    function isValidUnlockedIds(ids) {
+      return ids is list
+        && ids.size() >= 1
+        && ids.size() <= 100
+        && ids[0] is string
+        && ids[0].size() >= 1
+        && ids[0].size() <= 64;
+    }
+
+    function isValidLineup(lineup) {
+      return lineup is list
+        && lineup.size() >= 1
+        && lineup.size() <= 5
+        && lineup[0] is map
+        && lineup[0].keys().hasAll(['playerId', 'x', 'y'])
+        && lineup[0].keys().hasOnly(['playerId', 'x', 'y'])
+        && lineup[0].playerId is string
+        && lineup[0].playerId.size() >= 1
+        && lineup[0].playerId.size() <= 64
+        && lineup[0].x is number
+        && lineup[0].y is number;
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidUserDoc(data, uid) {
+      return data is map
+        && data.keys().hasAll([
+          'uid', 'email', 'playerTag', 'username', 'avatarType', 'avatarValue',
+          'titles', 'starterPackOpened', 'coins', 'difficulty', 'unlockedIds',
+          'lineup', 'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
+          'purchasedDailyOffers', 'controlsLayout', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'playerTag', 'username', 'avatarType', 'avatarValue',
+          'titles', 'starterPackOpened', 'coins', 'difficulty', 'unlockedIds',
+          'lineup', 'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
+          'purchasedDailyOffers', 'controlsLayout', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidPlayerTag(data.playerTag)
+        && isValidUsernameId(data.username)
+        && data.avatarType is string && data.avatarType in ['sprite', 'custom']
+        && data.avatarValue is string && data.avatarValue.size() >= 1 && data.avatarValue.size() <= 45000
+        && isValidTitlesList(data.titles)
+        && data.starterPackOpened is bool
+        && data.coins is number && data.coins >= 0 && data.coins <= 100000000
+        && isValidDifficulty(data.difficulty)
+        && isValidUnlockedIds(data.unlockedIds)
+        && isValidLineup(data.lineup)
+        && data.characterLevels is map
+        && data.avengerPoints is map
+        && data.dailyFreeClaimDate is string && data.dailyFreeClaimDate.size() <= 16
+        && data.purchasedDailyOffers is map
+        && data.controlsLayout is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameDoc(data, uname) {
+      return data is map
+        && data.keys().hasAll(['uid', 'username', 'playerTag', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'playerTag', 'createdAt'])
+        && data.uid == request.auth.uid
+        && data.username == uname
+        && isValidPlayerTag(data.playerTag)
+        && data.createdAt == request.time;
+    }
+
+    function isValidPlayerTagDoc(data, tagId) {
+      return data is map
+        && data.keys().hasAll(['uid', 'playerTag', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'playerTag', 'createdAt'])
+        && data.uid == request.auth.uid
+        && data.playerTag == ('#' + tagId)
+        && data.createdAt == request.time;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. Private User Accounts & Cross-Device Progress (PII isolated to owner only)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserDoc(incoming(), uid)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
+        && existsAfter(/databases/$(database)/documents/playerTags/$(incoming().playerTag[1:7]));
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserDoc(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().playerTag == existing().playerTag
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Edit profile (username, avatar, titles) with atomic username verification
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'avatarType', 'avatarValue', 'titles', 'updatedAt'
+            ])
+            && (
+              incoming().username == existing().username
+              || existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
+            )
+          )
+          ||
+          // Action B: Sync game progress & custom controls
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'starterPackOpened', 'coins', 'difficulty', 'unlockedIds', 'lineup',
+            'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
+            'purchasedDailyOffers', 'controlsLayout', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    // 2. Global Unique Lowercase Usernames Registry (No PII, single-doc check only)
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidUsernameId(username);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidUsernameId(username)
+        && isValidUsernameDoc(incoming(), username)
+        && !exists(/databases/$(database)/documents/usernames/$(username));
+      allow update: if false;
+      allow delete: if isVerified()
+        && isValidUsernameId(username)
+        && existing().uid == request.auth.uid;
+    }
+
+    // 3. Global Unique #123456 Player Tag Registry (Permanent, no PII)
+    match /playerTags/{tagId} {
+      allow get: if isSignedIn() && isValidTagId(tagId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidTagId(tagId)
+        && isValidPlayerTagDoc(incoming(), tagId)
+        && !exists(/databases/$(database)/documents/playerTags/$(tagId));
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

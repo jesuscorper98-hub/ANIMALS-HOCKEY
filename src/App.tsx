@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Play,
   Users,
@@ -14,17 +15,26 @@ import {
   Dumbbell,
   RotateCcw,
   X,
+  Cloud,
+  LogOut,
+  Pencil,
+  User as UserIcon,
+  Loader2,
 } from 'lucide-react';
 import {
   ANIMALS,
   ANIMAL_BY_ID,
   DEFAULT_LINEUP,
-  INITIAL_UNLOCKED_IDS,
   RARITY_META,
   RARITY_ORDER,
+  STARTER_PACK_IDS,
   getPlayersByRarity,
   pickAiTeamForDifficulty,
 } from './data/animals';
+import {
+  PLAYER_TITLE_BY_ID,
+  getMotivationalGoogleMessage,
+} from './data/profileTitles';
 import {
   MAX_CHARACTER_LEVEL,
   PACK_PRICE,
@@ -38,18 +48,33 @@ import {
 import type {
   AnimalPlayer,
   AppScreen,
+  AuthMode,
   ControlsLayout,
   DailyShopOffer,
   LineupSlot,
   MatchSummaryData,
   PackOpenResult,
+  PersistedGameState,
+  PlayerProfile,
   Rarity,
 } from './types/game';
 import {
   getDefaultControlsLayout,
   loadControlsLayout,
+  sanitizeControlsLayout,
   saveControlsLayout,
 } from './game/controlsLayout';
+import { auth } from './firebase';
+import {
+  createFreshStarterState,
+  loadCloudAccount,
+  registerNewGoogleAccount,
+  sanitizeLineupSlots,
+  signInWithGooglePopup,
+  signOutFromGoogle,
+  syncCloudProgress,
+  updateCloudProfile,
+} from './game/userAccountService';
 import { RetroArenaBackdrop } from './components/RetroArenaBackdrop';
 import { PixelAnimalCanvas } from './components/PixelAnimalCanvas';
 import { PlayersScreen } from './components/PlayersScreen';
@@ -58,6 +83,10 @@ import { ShopScreen } from './components/ShopScreen';
 import { PreMatchScreen } from './components/PreMatchScreen';
 import { HockeyMatchScreen } from './components/HockeyMatchScreen';
 import { PostMatchScreen } from './components/PostMatchScreen';
+import { LoginScreen } from './components/LoginScreen';
+import { ProfileModal } from './components/ProfileModal';
+import { PackOpeningModal } from './components/PackOpeningModal';
+import { PlayerAvatarBadge } from './components/PlayerAvatarBadge';
 import {
   LandscapeLockOverlay,
   tryLockLandscape,
@@ -66,67 +95,42 @@ import {
 import { soundEngine } from './game/soundEngine';
 import { useIsCompactMobile } from './hooks/useIsCompactMobile';
 
-const STORAGE_KEY = 'avengers_hockey_save_v3';
-const LEGACY_STORAGE_KEY = 'avengers_hockey_save_v2';
+const GUEST_STORAGE_KEY = 'avengers_hockey_guest_v4';
+const LEGACY_STORAGE_KEY_V3 = 'avengers_hockey_save_v3';
+const LEGACY_STORAGE_KEY_V2 = 'avengers_hockey_save_v2';
+const GUEST_DEVICE_ID_KEY = 'avengers_hockey_device_id';
 
-interface SavedState {
-  unlockedIds: string[];
-  lineup: LineupSlot[];
-  coins: number;
-  difficulty: Rarity;
-  characterLevels: Record<string, number>;
-  avengerPoints: Record<string, number>;
-  dailyFreeClaimDate: string | null;
-  purchasedDailyOffers: Record<string, string[]>;
-}
-
-/** Ensures Slot 0 is always a valid Goalkeeper and Slots 1-4 are always valid outfield skaters */
-function sanitizeLineup(rawLineup: LineupSlot[], unlockedIds: string[]): LineupSlot[] {
-  const unlockedSet = new Set(unlockedIds);
-  const validSlots = rawLineup.filter(
-    (s) => s && ANIMAL_BY_ID[s.playerId] && unlockedSet.has(s.playerId),
-  );
-
-  let gkSlot = validSlots.find((s) => ANIMAL_BY_ID[s.playerId]?.isGoalkeeper);
-  if (!gkSlot) {
-    const fallbackGk =
-      unlockedIds.find((id) => ANIMAL_BY_ID[id]?.isGoalkeeper) ?? DEFAULT_LINEUP[0].playerId;
-    gkSlot = { playerId: fallbackGk, x: 0.1, y: 0.5 };
-  }
-
-  const fieldSlots = validSlots
-    .filter((s) => !ANIMAL_BY_ID[s.playerId]?.isGoalkeeper)
-    .slice(0, 4);
-
-  if (fieldSlots.length === 0) {
-    return DEFAULT_LINEUP;
-  }
-
-  return [
-    {
-      ...gkSlot,
-      x: Math.max(0.08, Math.min(0.18, gkSlot.x)),
-      y: Math.max(0.32, Math.min(0.68, gkSlot.y)),
-    },
-    ...fieldSlots,
-  ];
-}
-
-function loadSavedState(): SavedState {
+function getOrCreateGuestDeviceId(): string {
   try {
-    const raw =
-      localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
+    const existing = localStorage.getItem(GUEST_DEVICE_ID_KEY);
+    if (existing && existing.length >= 6) return existing;
+    const generated = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem(GUEST_DEVICE_ID_KEY, generated);
+    return generated;
+  } catch {
+    return 'guest_default_player';
+  }
+}
+
+function loadGuestProgress(compact: boolean): { exists: boolean; state: PersistedGameState } {
+  try {
+    const rawV4 = localStorage.getItem(GUEST_STORAGE_KEY);
+    const rawLegacy =
+      !rawV4
+        ? localStorage.getItem(LEGACY_STORAGE_KEY_V3) ?? localStorage.getItem(LEGACY_STORAGE_KEY_V2)
+        : null;
+    const raw = rawV4 ?? rawLegacy;
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<SavedState>;
+      const parsed = JSON.parse(raw) as Partial<PersistedGameState>;
       const validUnlocked = Array.isArray(parsed.unlockedIds)
         ? parsed.unlockedIds.filter((id) => Boolean(ANIMAL_BY_ID[id]))
-        : INITIAL_UNLOCKED_IDS;
+        : [...STARTER_PACK_IDS];
       const hasGk = validUnlocked.some((id) => ANIMAL_BY_ID[id]?.isGoalkeeper);
       const unlockedIds =
-        validUnlocked.length >= 5 && hasGk ? validUnlocked : INITIAL_UNLOCKED_IDS;
+        validUnlocked.length >= 5 && hasGk ? validUnlocked : [...STARTER_PACK_IDS];
       const lineup = Array.isArray(parsed.lineup)
-        ? sanitizeLineup(parsed.lineup, unlockedIds)
-        : DEFAULT_LINEUP;
+        ? sanitizeLineupSlots(parsed.lineup, unlockedIds)
+        : DEFAULT_LINEUP.map((s) => ({ ...s }));
       const coins = typeof parsed.coins === 'number' && parsed.coins >= 0 ? parsed.coins : 600;
       const difficulty =
         parsed.difficulty && RARITY_ORDER.includes(parsed.difficulty)
@@ -141,69 +145,121 @@ function loadSavedState(): SavedState {
           ? parsed.avengerPoints
           : {};
       const dailyFreeClaimDate =
-        typeof parsed.dailyFreeClaimDate === 'string' ? parsed.dailyFreeClaimDate : null;
+        typeof parsed.dailyFreeClaimDate === 'string' && parsed.dailyFreeClaimDate.length > 0
+          ? parsed.dailyFreeClaimDate
+          : null;
       const purchasedDailyOffers =
         parsed.purchasedDailyOffers && typeof parsed.purchasedDailyOffers === 'object'
           ? parsed.purchasedDailyOffers
           : {};
+      const starterPackOpened =
+        typeof parsed.starterPackOpened === 'boolean'
+          ? parsed.starterPackOpened
+          : Boolean(rawLegacy);
+      const controlsLayout = parsed.controlsLayout
+        ? sanitizeControlsLayout(parsed.controlsLayout, compact)
+        : loadControlsLayout(compact);
+
       return {
-        unlockedIds,
-        lineup,
-        coins,
-        difficulty,
-        characterLevels,
-        avengerPoints,
-        dailyFreeClaimDate,
-        purchasedDailyOffers,
+        exists: true,
+        state: {
+          unlockedIds,
+          lineup,
+          coins,
+          difficulty,
+          characterLevels,
+          avengerPoints,
+          dailyFreeClaimDate,
+          purchasedDailyOffers,
+          starterPackOpened,
+          controlsLayout,
+        },
       };
     }
   } catch {
-    // Ignore parse errors
+    // Ignore parse errors and create fresh starter state
   }
+
   return {
-    unlockedIds: INITIAL_UNLOCKED_IDS,
-    lineup: DEFAULT_LINEUP,
-    coins: 600,
-    difficulty: 'comun',
-    characterLevels: {},
-    avengerPoints: {
-      spiderman: 25,
-      capitan_america: 25,
-      black_widow: 20,
-      ant_man: 20,
-      gk_colossus: 20,
-    },
-    dailyFreeClaimDate: null,
-    purchasedDailyOffers: {},
+    exists: false,
+    state: createFreshStarterState(compact),
   };
 }
 
+function buildStateFingerprint(state: PersistedGameState): string {
+  return JSON.stringify(state);
+}
+
+function formatGoogleAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Se cerró la ventana de Google antes de terminar. Inténtalo de nuevo.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Tu navegador bloqueó la ventana de Google. Permite ventanas emergentes para iniciar sesión.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Este dominio aún no está autorizado en Firebase Console (Authentication → Authorized domains).';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Sin conexión a internet. Comprueba tu red e inténtalo otra vez.';
+  }
+  return err instanceof Error && err.message
+    ? err.message
+    : 'No se pudo iniciar sesión con Google.';
+}
+
 export default function App() {
-  const initial = useMemo(() => loadSavedState(), []);
   const isPortrait = useIsPortrait();
   const compact = useIsCompactMobile();
+  const initialCompact = typeof window !== 'undefined' && window.innerHeight <= 460;
+  const initialGuest = useMemo(() => loadGuestProgress(initialCompact), [initialCompact]);
+  const guestDeviceId = useMemo(() => getOrCreateGuestDeviceId(), []);
+  const motivationalMessage = useMemo(
+    () => getMotivationalGoogleMessage(guestDeviceId),
+    [guestDeviceId],
+  );
+
+  const [authMode, setAuthMode] = useState<AuthMode>('checking');
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<PlayerProfile | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [hasExistingGuestProgress, setHasExistingGuestProgress] = useState<boolean>(
+    initialGuest.exists,
+  );
+  const [showOnboardingModal, setShowOnboardingModal] = useState(false);
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [showStarterPackModal, setShowStarterPackModal] = useState(false);
+
   const [screen, setScreen] = useState<AppScreen>('MENU');
-  const [unlockedIds, setUnlockedIds] = useState<string[]>(initial.unlockedIds);
-  const [lineup, setLineup] = useState<LineupSlot[]>(initial.lineup);
-  const [coins, setCoins] = useState<number>(initial.coins);
-  const [difficulty, setDifficulty] = useState<Rarity>(initial.difficulty);
+  const [unlockedIds, setUnlockedIds] = useState<string[]>(initialGuest.state.unlockedIds);
+  const [lineup, setLineup] = useState<LineupSlot[]>(initialGuest.state.lineup);
+  const [coins, setCoins] = useState<number>(initialGuest.state.coins);
+  const [difficulty, setDifficulty] = useState<Rarity>(initialGuest.state.difficulty);
   const [characterLevels, setCharacterLevels] = useState<Record<string, number>>(
-    initial.characterLevels,
+    initialGuest.state.characterLevels,
   );
   const [avengerPoints, setAvengerPoints] = useState<Record<string, number>>(
-    initial.avengerPoints,
+    initialGuest.state.avengerPoints,
   );
   const [dailyFreeClaimDate, setDailyFreeClaimDate] = useState<string | null>(
-    initial.dailyFreeClaimDate,
+    initialGuest.state.dailyFreeClaimDate,
   );
   const [purchasedDailyOffers, setPurchasedDailyOffers] = useState<
     Record<string, string[]>
-  >(initial.purchasedDailyOffers);
+  >(initialGuest.state.purchasedDailyOffers);
+  const [starterPackOpened, setStarterPackOpened] = useState<boolean>(
+    initialGuest.state.starterPackOpened,
+  );
   const [muted, setMuted] = useState(false);
   const [lineupAlert, setLineupAlert] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [controlsLayout, setControlsLayout] = useState<ControlsLayout>(() =>
-    loadControlsLayout(typeof window !== 'undefined' && window.innerHeight <= 460),
+  const [controlsLayout, setControlsLayout] = useState<ControlsLayout>(
+    initialGuest.state.controlsLayout ?? loadControlsLayout(initialCompact),
   );
 
   // Active match teams & post-match summary
@@ -211,37 +267,259 @@ export default function App() {
   const [matchSummary, setMatchSummary] = useState<MatchSummaryData | null>(null);
   const [matchKey, setMatchKey] = useState(0);
   const lastAiIdsRef = useRef<string[]>([]);
+  const authModeRef = useRef<AuthMode>('checking');
+  const linkingFromGuestRef = useRef<boolean>(false);
+  const isHydratingRef = useRef<boolean>(false);
+  const lastSyncedFingerprintRef = useRef<string>('');
+
+  useEffect(() => {
+    authModeRef.current = authMode;
+  }, [authMode]);
 
   const todayKey = useMemo(() => getTodayKey(), []);
   const dailyFreeClaimed = dailyFreeClaimDate === todayKey;
 
-  // Persist to localStorage whenever progression changes
+  const applyPersistedState = useCallback(
+    (nextState: PersistedGameState) => {
+      isHydratingRef.current = true;
+      setUnlockedIds(nextState.unlockedIds);
+      setLineup(nextState.lineup);
+      setCoins(nextState.coins);
+      setDifficulty(nextState.difficulty);
+      setCharacterLevels(nextState.characterLevels);
+      setAvengerPoints(nextState.avengerPoints);
+      setDailyFreeClaimDate(nextState.dailyFreeClaimDate);
+      setPurchasedDailyOffers(nextState.purchasedDailyOffers);
+      setStarterPackOpened(nextState.starterPackOpened);
+      if (nextState.controlsLayout) {
+        setControlsLayout(nextState.controlsLayout);
+        saveControlsLayout(nextState.controlsLayout);
+      }
+      lastSyncedFingerprintRef.current = buildStateFingerprint(nextState);
+      window.setTimeout(() => {
+        isHydratingRef.current = false;
+      }, 60);
+    },
+    [],
+  );
+
+  const currentPersistedState = useMemo<PersistedGameState>(
+    () => ({
+      unlockedIds,
+      lineup,
+      coins,
+      difficulty,
+      characterLevels,
+      avengerPoints,
+      dailyFreeClaimDate,
+      purchasedDailyOffers,
+      starterPackOpened,
+      controlsLayout,
+    }),
+    [
+      unlockedIds,
+      lineup,
+      coins,
+      difficulty,
+      characterLevels,
+      avengerPoints,
+      dailyFreeClaimDate,
+      purchasedDailyOffers,
+      starterPackOpened,
+      controlsLayout,
+    ],
+  );
+
+  // Firebase Auth Listener: auto-restores existing Google accounts across any device
   useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
+
+      if (!fbUser) {
+        setFirebaseUser(null);
+        setProfile(null);
+        setShowOnboardingModal(false);
+        setShowEditProfileModal(false);
+        if (authModeRef.current !== 'guest') {
+          setAuthMode('login');
+        }
+        return;
+      }
+
+      setFirebaseUser(fbUser);
+      setAuthError(null);
+      try {
+        const existingAccount = await loadCloudAccount(fbUser.uid, initialCompact);
+        if (!active) return;
+
+        if (existingAccount) {
+          linkingFromGuestRef.current = false;
+          setProfile(existingAccount.profile);
+          applyPersistedState(existingAccount.state);
+          setShowOnboardingModal(false);
+          setSettingsOpen(false);
+          setAuthMode('google');
+          if (!existingAccount.state.starterPackOpened) {
+            setShowStarterPackModal(true);
+          }
+        } else {
+          // First-time Google user: show profile setup -> then open Starter Pack of 6 Avengers
+          setProfile(null);
+          setShowOnboardingModal(true);
+          if (authModeRef.current === 'checking') {
+            setAuthMode('login');
+          }
+        }
+      } catch (err) {
+        if (!active) return;
+        setAuthError(formatGoogleAuthError(err));
+        if (authModeRef.current === 'checking') {
+          setAuthMode('login');
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [applyPersistedState, initialCompact]);
+
+  // Persist Guest progress locally in localStorage whenever playing as Guest
+  useEffect(() => {
+    if (authMode !== 'guest' || isHydratingRef.current) return;
     try {
-      const data: SavedState = {
-        unlockedIds,
-        lineup,
-        coins,
-        difficulty,
-        characterLevels,
-        avengerPoints,
-        dailyFreeClaimDate,
-        purchasedDailyOffers,
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(currentPersistedState));
+      setHasExistingGuestProgress(true);
     } catch {
-      // Ignore quota errors
+      // Ignore storage quota errors
     }
-  }, [
-    unlockedIds,
-    lineup,
-    coins,
-    difficulty,
-    characterLevels,
-    avengerPoints,
-    dailyFreeClaimDate,
-    purchasedDailyOffers,
-  ]);
+  }, [authMode, currentPersistedState]);
+
+  // Cross-device debounced Firestore sync for signed-in Google accounts (skips no-op writes)
+  useEffect(() => {
+    if (
+      authMode !== 'google' ||
+      !firebaseUser ||
+      !profile ||
+      isHydratingRef.current
+    ) {
+      return;
+    }
+
+    const fingerprint = buildStateFingerprint(currentPersistedState);
+    if (fingerprint === lastSyncedFingerprintRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      syncCloudProgress(firebaseUser.uid, currentPersistedState, compact)
+        .then(() => {
+          lastSyncedFingerprintRef.current = fingerprint;
+        })
+        .catch((err) => {
+          console.error('Firestore cloud sync error:', err);
+        });
+    }, 1100);
+
+    return () => window.clearTimeout(timer);
+  }, [authMode, firebaseUser, profile, currentPersistedState, compact]);
+
+  const handleLoginWithGoogle = async (fromGuest = false) => {
+    linkingFromGuestRef.current = fromGuest;
+    setAuthError(null);
+    setIsSigningIn(true);
+    try {
+      await signInWithGooglePopup();
+    } catch (err) {
+      linkingFromGuestRef.current = false;
+      setAuthError(formatGoogleAuthError(err));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleContinueAsGuest = () => {
+    const loaded = loadGuestProgress(compact);
+    applyPersistedState(loaded.state);
+    setAuthError(null);
+    setAuthMode('guest');
+    setScreen('MENU');
+    if (!loaded.state.starterPackOpened) {
+      setShowStarterPackModal(true);
+    }
+  };
+
+  const handleCompleteOnboarding = async (formData: {
+    username: string;
+    avatarType: 'sprite' | 'custom';
+    avatarValue: string;
+    titles: string[];
+  }) => {
+    if (!firebaseUser) return;
+    const baseState = linkingFromGuestRef.current
+      ? currentPersistedState
+      : createFreshStarterState(compact);
+
+    const created = await registerNewGoogleAccount({
+      user: firebaseUser,
+      username: formData.username,
+      avatarType: formData.avatarType,
+      avatarValue: formData.avatarValue,
+      titles: formData.titles,
+      initialProgress: baseState,
+      compact,
+    });
+
+    linkingFromGuestRef.current = false;
+    setProfile(created.profile);
+    applyPersistedState(created.state);
+    setShowOnboardingModal(false);
+    setSettingsOpen(false);
+    setAuthMode('google');
+    setScreen('MENU');
+    if (!created.state.starterPackOpened) {
+      setShowStarterPackModal(true);
+    }
+  };
+
+  const handleSaveProfileEdit = async (formData: {
+    username: string;
+    avatarType: 'sprite' | 'custom';
+    avatarValue: string;
+    titles: string[];
+  }) => {
+    if (!firebaseUser || !profile) return;
+    const updated = await updateCloudProfile({
+      uid: firebaseUser.uid,
+      currentProfile: profile,
+      nextUsername: formData.username,
+      avatarType: formData.avatarType,
+      avatarValue: formData.avatarValue,
+      titles: formData.titles,
+    });
+    setProfile(updated);
+    setShowEditProfileModal(false);
+  };
+
+  const handleSignOut = async () => {
+    soundEngine.playClick();
+    try {
+      await signOutFromGoogle();
+    } finally {
+      setProfile(null);
+      setFirebaseUser(null);
+      setSettingsOpen(false);
+      setShowEditProfileModal(false);
+      setShowStarterPackModal(false);
+      setScreen('MENU');
+      setAuthMode('login');
+    }
+  };
+
+  const handleStarterPackComplete = () => {
+    setStarterPackOpened(true);
+    setShowStarterPackModal(false);
+  };
 
   const leveledAnimals = useMemo(
     () => ANIMALS.map((c) => withCharacterLevel(c, characterLevels[c.id] ?? 1)),
@@ -255,6 +533,14 @@ export default function App() {
         AnimalPlayer
       >,
     [leveledAnimals],
+  );
+
+  const starterPlayers = useMemo(
+    () =>
+      STARTER_PACK_IDS.map((id) => leveledById[id]).filter((p): p is AnimalPlayer =>
+        Boolean(p),
+      ),
+    [leveledById],
   );
 
   const playerTeam = useMemo(
@@ -417,11 +703,14 @@ export default function App() {
     setScreen('TRAINING');
   };
 
+  const isAuthenticatedOrGuest = authMode === 'guest' || authMode === 'google';
+
   const showMenuChrome =
-    screen === 'MENU' ||
-    screen === 'SHOP' ||
-    screen === 'PLAYERS' ||
-    screen === 'LINEUP';
+    isAuthenticatedOrGuest &&
+    (screen === 'MENU' ||
+      screen === 'SHOP' ||
+      screen === 'PLAYERS' ||
+      screen === 'LINEUP');
 
   const diffPreviewPlayers = useMemo(() => {
     const all = getPlayersByRarity(difficulty);
@@ -436,7 +725,27 @@ export default function App() {
       <LandscapeLockOverlay isPortrait={isPortrait} />
 
       {/* Live 2D Pixel-Art Hockey Stadium Backdrop */}
-      {showMenuChrome && <RetroArenaBackdrop />}
+      {(showMenuChrome || !isAuthenticatedOrGuest) && <RetroArenaBackdrop />}
+
+      {/* ==================== AUTH CHECKING / LOGIN GATE ==================== */}
+      {authMode === 'checking' && (
+        <div className="relative z-20 w-full h-full flex items-center justify-center p-4">
+          <div className="flex flex-col items-center gap-3 px-6 py-5 bg-[#10162E]/95 border-2 border-sky-400/70 rounded-sm shadow-2xl">
+            <Loader2 className="w-8 h-8 text-sky-400 animate-spin" />
+            <div className="font-pixel text-xs text-white">CONECTANDO CON AVENGERS CLOUD...</div>
+          </div>
+        </div>
+      )}
+
+      {authMode === 'login' && !showOnboardingModal && (
+        <LoginScreen
+          hasExistingGuestProgress={hasExistingGuestProgress}
+          isSigningIn={isSigningIn}
+          authError={authError}
+          onLoginWithGoogle={() => handleLoginWithGoogle(false)}
+          onContinueAsGuest={handleContinueAsGuest}
+        />
+      )}
 
       {/* ==================== COLORFUL COMPACT LEFT SIDE ICON NAVIGATION ==================== */}
       {showMenuChrome && (
@@ -568,54 +877,116 @@ export default function App() {
       )}
 
       {/* ==================== FULL-SCREEN MAIN CONTENT AREA ==================== */}
-      <main
-        className={`relative flex-1 min-w-0 h-full overflow-hidden ${
-          showMenuChrome
-            ? compact
-              ? 'pl-13 pr-2'
-              : 'pl-16 sm:pl-20 pr-3 sm:pr-14'
-            : ''
-        }`}
-      >
-        {screen === 'MENU' && (
-          <div
-            className={`relative z-10 h-full w-full overflow-y-auto flex items-center justify-center ${
-              compact ? 'py-1.5' : 'py-3 sm:py-4'
-            }`}
-          >
+      {isAuthenticatedOrGuest && (
+        <main
+          className={`relative flex-1 min-w-0 h-full overflow-hidden ${
+            showMenuChrome
+              ? compact
+                ? 'pl-13 pr-2'
+                : 'pl-16 sm:pl-20 pr-3 sm:pr-14'
+              : ''
+          }`}
+        >
+          {screen === 'MENU' && (
             <div
-              className={`w-full max-w-5xl grid grid-cols-12 items-stretch ${
-                compact ? 'gap-2' : 'gap-3.5 sm:gap-4'
+              className={`relative z-10 h-full w-full overflow-y-auto flex items-center justify-center ${
+                compact ? 'py-1.5' : 'py-3 sm:py-4'
               }`}
             >
-              {/* LEFT: Main Match Launcher & Active 5-Player Squad Preview */}
               <div
-                className={`col-span-7 flex flex-col justify-between bg-gradient-to-br from-[#191029]/94 via-[#11172E]/94 to-[#0F2138]/94 border-2 border-rose-500/60 rounded-sm shadow-2xl ${
-                  compact ? 'p-2.5' : 'p-4 sm:p-5'
+                className={`w-full max-w-5xl grid grid-cols-12 items-stretch ${
+                  compact ? 'gap-2' : 'gap-3.5 sm:gap-4'
                 }`}
               >
-                <div>
-                  <div
-                    className={`font-mono text-amber-300 tracking-widest mb-0.5 ${
-                      compact ? 'text-[8px]' : 'text-[10px] sm:text-[11px]'
-                    }`}
-                  >
-                    MARVEL ICE ARENA · 5V5 RETRO PIXEL ART
+                {/* LEFT: Main Match Launcher & Active 5-Player Squad Preview */}
+                <div
+                  className={`col-span-7 flex flex-col justify-between bg-gradient-to-br from-[#191029]/94 via-[#11172E]/94 to-[#0F2138]/94 border-2 border-rose-500/60 rounded-sm shadow-2xl ${
+                    compact ? 'p-2.5' : 'p-4 sm:p-5'
+                  }`}
+                >
+                  <div>
+                    {/* Compact Player Profile / Guest Chip */}
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <div
+                        className={`font-mono text-amber-300 tracking-widest ${
+                          compact ? 'text-[8px]' : 'text-[10px] sm:text-[11px]'
+                        }`}
+                      >
+                        MARVEL ICE ARENA · 5V5 PIXEL ART
+                      </div>
+                      {authMode === 'google' && profile ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            setShowEditProfileModal(true);
+                          }}
+                          title="Editar tu perfil"
+                          className="flex items-center gap-1.5 px-2 py-1 bg-[#101836]/95 hover:bg-[#192552] border border-sky-400/60 rounded-sm cursor-pointer max-w-[60%]"
+                        >
+                          <PlayerAvatarBadge
+                            avatarType={profile.avatarType}
+                            avatarValue={profile.avatarValue}
+                            size={compact ? 18 : 24}
+                          />
+                          <div className="min-w-0 text-left leading-none">
+                            <div className="font-mono font-bold text-[10px] text-white truncate">
+                              @{profile.username}
+                            </div>
+                            <div className="font-mono text-[8px] text-amber-300">
+                              {profile.playerTag}
+                            </div>
+                          </div>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            setSettingsOpen(true);
+                          }}
+                          className="flex items-center gap-1 px-2 py-1 bg-[#151D3B] hover:bg-[#1F2C57] border border-amber-400/50 text-amber-200 font-mono text-[9px] rounded-sm cursor-pointer shrink-0"
+                        >
+                          <UserIcon className="w-3 h-3 text-amber-300" />
+                          <span>INVITADO · GUARDAR CON GOOGLE</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <h1
+                      className={`font-pixel text-white leading-tight [text-wrap:balance] ${
+                        compact ? 'text-base' : 'text-xl sm:text-3xl'
+                      }`}
+                    >
+                      AVENGERS{' '}
+                      <span className="text-rose-400">HOCKEY</span>
+                    </h1>
+
+                    {/* Player's equipped identity titles (if Google user has chosen titles) */}
+                    {authMode === 'google' && profile && profile.titles.length > 0 ? (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {profile.titles.map((tid) => {
+                          const def = PLAYER_TITLE_BY_ID[tid];
+                          if (!def) return null;
+                          return (
+                            <span
+                              key={tid}
+                              style={{ borderColor: `${def.color}99`, color: def.color }}
+                              className="px-1.5 py-0.5 bg-[#0D132B]/90 border rounded-sm font-mono text-[8px] sm:text-[9px] font-bold"
+                            >
+                              {def.label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      !compact && (
+                        <p className="text-xs text-slate-200/85 mt-1 max-w-lg leading-relaxed hidden sm:block">
+                          {ANIMALS.length} Vengadores y 12 Porteros en pixel art HD. Abre sobres en la Tienda y súbelos hasta Nivel 10 MAX.
+                        </p>
+                      )
+                    )}
                   </div>
-                  <h1
-                    className={`font-pixel text-white leading-tight [text-wrap:balance] ${
-                      compact ? 'text-base' : 'text-xl sm:text-3xl'
-                    }`}
-                  >
-                    AVENGERS{' '}
-                    <span className="text-rose-400">HOCKEY</span>
-                  </h1>
-                  {!compact && (
-                    <p className="text-xs text-slate-200/85 mt-1 max-w-lg leading-relaxed hidden sm:block">
-                      {ANIMALS.length} Vengadores, Villanos y 12 Porteros de Marvel en pixel art HD. Abre sobres en la Tienda y súbelos hasta Nivel 10 MAX.
-                    </p>
-                  )}
-                </div>
 
                 {/* Current 5-Player Squad Strip */}
                 <div className={compact ? 'my-1.5' : 'my-3'}>
@@ -821,6 +1192,7 @@ export default function App() {
           <ShopScreen
             coins={coins}
             avengerPoints={avengerPoints}
+            leveledById={leveledById}
             dailyOffers={dailyOffers}
             purchasedOfferIds={purchasedDailyOffers[todayKey] ?? []}
             dailyFreeReward={dailyFreeReward}
@@ -902,9 +1274,10 @@ export default function App() {
             onReturnMenu={() => setScreen('MENU')}
           />
         )}
-      </main>
+        </main>
+      )}
 
-      {/* ==================== SETTINGS MODAL (AJUSTES + ENTRENAMIENTO) ==================== */}
+      {/* ==================== SETTINGS MODAL (PERFIL + GOOGLE + AJUSTES + ENTRENAMIENTO) ==================== */}
       {settingsOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-950/82 backdrop-blur-xs"
@@ -912,15 +1285,15 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-md bg-gradient-to-br from-[#141933] via-[#10142A] to-[#0C182C] border-2 border-sky-400/75 rounded-sm shadow-2xl ${
-              compact ? 'p-3.5 space-y-2.5' : 'p-5 space-y-4'
+            className={`w-full max-w-lg max-h-[92vh] overflow-y-auto bg-gradient-to-br from-[#141933] via-[#10142A] to-[#0C182C] border-2 border-sky-400/75 rounded-sm shadow-2xl ${
+              compact ? 'p-3.5 space-y-2.5' : 'p-5 space-y-3.5'
             }`}
           >
             <div className="flex items-center justify-between border-b border-sky-400/25 pb-2.5">
               <div className="flex items-center gap-2">
                 <Settings className="w-5 h-5 text-sky-400" />
                 <h2 className={`font-pixel text-white ${compact ? 'text-xs' : 'text-base'}`}>
-                  AJUSTES DEL JUEGO
+                  AJUSTES Y CUENTA
                 </h2>
               </div>
               <button
@@ -934,6 +1307,126 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {/* ACCOUNT / PROFILE CARD */}
+            {authMode === 'google' && profile ? (
+              <div className="bg-[#0B1126] border-2 border-emerald-400/55 rounded-sm p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PlayerAvatarBadge
+                      avatarType={profile.avatarType}
+                      avatarValue={profile.avatarValue}
+                      size={compact ? 40 : 48}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-pixel text-xs text-white truncate">
+                          @{profile.username}
+                        </span>
+                        <span className="px-1.5 py-0.5 bg-amber-400/20 border border-amber-400/60 text-amber-300 font-mono font-bold text-[10px] rounded-sm">
+                          {profile.playerTag}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 text-[10px] text-emerald-300 mt-0.5">
+                        <Cloud className="w-3 h-3 shrink-0" />
+                        <span className="truncate">Sincronizado con Google ({profile.email})</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {profile.titles.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {profile.titles.map((tid) => {
+                      const def = PLAYER_TITLE_BY_ID[tid];
+                      if (!def) return null;
+                      return (
+                        <span
+                          key={tid}
+                          style={{ borderColor: `${def.color}99`, color: def.color }}
+                          className="px-2 py-0.5 bg-[#141D3D] border rounded-sm font-mono text-[9px] font-bold"
+                        >
+                          {def.label}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setSettingsOpen(false);
+                      setShowEditProfileModal(true);
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 font-pixel text-[9px] sm:text-[10px] bg-sky-400 hover:bg-sky-300 text-slate-950 border border-white rounded-sm cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>PERSONALIZAR PERFIL</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 font-pixel text-[9px] sm:text-[10px] bg-rose-950/90 hover:bg-rose-800 text-rose-100 border border-rose-400/60 rounded-sm cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>SALIR</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-gradient-to-br from-[#1C1438] via-[#121D3E] to-[#0B233D] border-2 border-amber-400/70 rounded-sm p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-pixel text-[10px] text-amber-300">
+                    MODO INVITADO · SINCRONIZA TU CUENTA
+                  </span>
+                  <Cloud className="w-4 h-4 text-sky-300 shrink-0" />
+                </div>
+                <p className="text-[11px] text-sky-100/95 leading-relaxed">
+                  {motivationalMessage}
+                </p>
+                {authError && (
+                  <div className="flex items-start gap-1.5 p-2 bg-rose-950/80 border border-rose-400/60 text-rose-100 text-[10px] rounded-sm">
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-300 shrink-0 mt-0.5" />
+                    <span>{authError}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={() => handleLoginWithGoogle(true)}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 font-pixel text-[10px] sm:text-xs bg-white hover:bg-sky-50 text-slate-950 border-2 border-sky-300 shadow-lg cursor-pointer disabled:opacity-60"
+                >
+                  {isSigningIn ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  ) : (
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                      />
+                    </svg>
+                  )}
+                  <span>
+                    {isSigningIn ? 'CONECTANDO...' : 'INICIAR SESIÓN CON GOOGLE'}
+                  </span>
+                </button>
+              </div>
+            )}
 
             {/* Audio Setting */}
             <div className="flex items-center justify-between bg-[#0B1022] border border-sky-400/20 rounded-sm px-3 py-2.5">
@@ -997,6 +1490,40 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ==================== FIRST-TIME GOOGLE PROFILE ONBOARDING ==================== */}
+      {showOnboardingModal && firebaseUser && (
+        <ProfileModal
+          mode="onboarding"
+          uid={firebaseUser.uid}
+          email={firebaseUser.email ?? ''}
+          unlockedIds={unlockedIds}
+          onSubmit={handleCompleteOnboarding}
+        />
+      )}
+
+      {/* ==================== PROFILE CUSTOMIZATION EDITOR ==================== */}
+      {showEditProfileModal && firebaseUser && profile && (
+        <ProfileModal
+          mode="edit"
+          uid={firebaseUser.uid}
+          email={profile.email}
+          initialProfile={profile}
+          unlockedIds={unlockedIds}
+          onSubmit={handleSaveProfileEdit}
+          onClose={() => setShowEditProfileModal(false)}
+        />
+      )}
+
+      {/* ==================== ANIMATED STARTER PACK (6 STARTER AVENGERS) ==================== */}
+      {showStarterPackModal && (
+        <PackOpeningModal
+          mode="starter"
+          starterPlayers={starterPlayers}
+          leveledById={leveledById}
+          onComplete={handleStarterPackComplete}
+        />
       )}
     </div>
   );
