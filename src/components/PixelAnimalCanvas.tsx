@@ -36,17 +36,16 @@ export function PixelAnimalCanvas({
 
     let rafId = 0;
     const start = performance.now();
-    // Crisp 576x576 internal buffer with smooth comic-arcade antialiasing and generous framing
+    // Crisp 576x576 internal buffer with razor-sharp nearest-neighbor 2D pixel-art scaling
     const internalSize = 576;
     canvas.width = internalSize;
     canvas.height = internalSize;
-    const pixelSize = 12.8;
+    const pixelSize = 13.8;
 
     const renderFrame = (now: number) => {
       const elapsed = (now - start) / 1000;
       ctx.clearRect(0, 0, internalSize, internalSize);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingEnabled = false;
 
       if (locked) {
         ctx.save();
@@ -57,7 +56,7 @@ export function PixelAnimalCanvas({
         ctx,
         player,
         internalSize * 0.49,
-        internalSize * 0.605,
+        internalSize * 0.61,
         pixelSize,
         animate ? elapsed : 0.4,
         {
@@ -84,7 +83,7 @@ export function PixelAnimalCanvas({
     <canvas
       ref={canvasRef}
       style={{ width: size, height: size }}
-      className={`select-none ${className}`}
+      className={`pixel-art select-none ${className}`}
     />
   );
 }

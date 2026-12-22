@@ -66,9 +66,54 @@ const METALLIC_SUIT_IDS = new Set([
   'rhino',
 ]);
 
+const PIXEL_GRID_W = 88;
+const PIXEL_GRID_H = 92;
+const PIXEL_ORIGIN_X = 44;
+const PIXEL_ORIGIN_Y = 56;
+
+let pixelBufferCanvas: HTMLCanvasElement | null = null;
+let pixelBufferCtx: CanvasRenderingContext2D | null = null;
+
+function getPixelArtBuffer(): {
+  canvas: HTMLCanvasElement;
+  pctx: CanvasRenderingContext2D;
+} | null {
+  if (typeof document === 'undefined') return null;
+  if (!pixelBufferCanvas) {
+    pixelBufferCanvas = document.createElement('canvas');
+    pixelBufferCanvas.width = PIXEL_GRID_W;
+    pixelBufferCanvas.height = PIXEL_GRID_H;
+    pixelBufferCtx = pixelBufferCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!pixelBufferCtx) return null;
+  return { canvas: pixelBufferCanvas, pctx: pixelBufferCtx };
+}
+
 /**
- * Studio-grade 2D Comic-Arcade Vector Cel-Shaded Marvel Hockey Sprite Renderer.
- * Produces smooth, 100% symmetrical, cleanly connected heroic sprites across all 72 Avengers & Goalkeepers.
+ * Snaps antialiased canvas edges to razor-sharp opaque 2D pixel art and quantizes tones
+ * into crisp 16-bit/32-bit retro pixel ramps while keeping 100% symmetrical non-deformed geometry.
+ */
+function quantizeToCrispPixelArt(pctx: CanvasRenderingContext2D): void {
+  const img = pctx.getImageData(0, 0, PIXEL_GRID_W, PIXEL_GRID_H);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3];
+    if (a < 118) {
+      d[i + 3] = 0;
+      continue;
+    }
+    // Crisp opaque retro pixel + subtle 16-bit color step quantization
+    d[i] = Math.min(255, Math.round(d[i] / 12) * 12);
+    d[i + 1] = Math.min(255, Math.round(d[i + 1] / 12) * 12);
+    d[i + 2] = Math.min(255, Math.round(d[i + 2] / 12) * 12);
+    d[i + 3] = 255;
+  }
+  pctx.putImageData(img, 0, 0);
+}
+
+/**
+ * Crisp 2D Retro Pixel-Art Marvel Hockey Sprite Renderer.
+ * Combines 100% symmetrical, non-deformed heroic geometry with an authentic 88x92 pixel-art rasterizer.
  */
 export function drawAnimalHockeySprite(
   ctx: CanvasRenderingContext2D,
@@ -179,11 +224,11 @@ export function drawAnimalHockeySprite(
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(flip * u * squashX, u * squashY);
-  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingEnabled = false;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // 1. Ice Floor Contact Shadow
+  // 1. Ice Floor Contact Shadow (soft translucent shadow under skates)
   ctx.save();
   ctx.fillStyle = 'rgba(8, 18, 38, 0.34)';
   ctx.beginPath();
@@ -194,15 +239,27 @@ export function drawAnimalHockeySprite(
   // 2. Subtle Character Signature Aura / Active Ability Super-Aura
   drawHeroAura(ctx, player, timeSec, bob, abilityActive);
 
+  // Route the character body, gear, stick & head through our crisp 88x92 2D Pixel-Art buffer!
+  const pixBuf = getPixelArtBuffer();
+  const sctx = pixBuf ? pixBuf.pctx : ctx;
+  if (pixBuf) {
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.clearRect(0, 0, PIXEL_GRID_W, PIXEL_GRID_H);
+    sctx.save();
+    sctx.translate(PIXEL_ORIGIN_X, PIXEL_ORIGIN_Y);
+    sctx.lineJoin = 'round';
+    sctx.lineCap = 'round';
+  }
+
   // 3. Under-Skate Hover Vehicles (Silver Surfer board / Green Goblin glider)
-  drawUnderSkateVehicle(ctx, player, timeSec, bob);
+  drawUnderSkateVehicle(sctx, player, timeSec, bob);
 
   // Apply gentle dynamic action lean from hips/center
-  ctx.save();
-  ctx.rotate(bodyTilt);
+  sctx.save();
+  sctx.rotate(bodyTilt);
 
   // 4. Back Layer Gear (capes, collars, wings, Doc Ock arms, Iron Spider legs, shield, katanas, tail, quiver, cannon)
-  drawBackGear(ctx, player, timeSec, bob, bulky);
+  drawBackGear(sctx, player, timeSec, bob, bulky);
 
   // 5. Back Arm (Pivoted cleanly from back shoulder joint!)
   const backShoulderX = -shoulderX;
@@ -219,7 +276,7 @@ export function drawAnimalHockeySprite(
       : suitRamp;
 
   celCapsule(
-    ctx,
+    sctx,
     backShoulderX,
     backShoulderY,
     backHandX,
@@ -231,41 +288,41 @@ export function drawAnimalHockeySprite(
   );
   // Rounded shoulder pauldron seamlessly anchoring arm to torso
   celShape(
-    ctx,
+    sctx,
     () => {
-      ctx.beginPath();
-      ctx.arc(backShoulderX + 0.6, backShoulderY, armRadius + 1.15, 0, Math.PI * 2);
+      sctx.beginPath();
+      sctx.arc(backShoulderX + 0.6, backShoulderY, armRadius + 1.15, 0, Math.PI * 2);
     },
     c.hasMetalArm ? makeRamp('#94A3B8') : secRamp,
     { lineWidth: 1.7, metallic: Boolean(c.hasMetalArm) || isMetallic },
   );
   if (c.hasMetalArm) {
     // Crisp crimson Winter Soldier star on metal shoulder!
-    ctx.fillStyle = '#EF4444';
-    ctx.beginPath();
-    ctx.arc(backShoulderX + 0.6, backShoulderY, 1.5, 0, Math.PI * 2);
-    ctx.fill();
+    sctx.fillStyle = '#EF4444';
+    sctx.beginPath();
+    sctx.arc(backShoulderX + 0.6, backShoulderY, 1.5, 0, Math.PI * 2);
+    sctx.fill();
   }
 
   // Back hand: Goalkeeper Catcher Mitt OR Hero Gloved Fist + Special Hand Prop
   if (isGk) {
-    drawGoalieCatcherMitt(ctx, player, backHandX - 1.5, backHandY);
-    drawHandSpecialProp(ctx, player, backHandX - 1.5, backHandY, false, timeSec);
+    drawGoalieCatcherMitt(sctx, player, backHandX - 1.5, backHandY);
+    drawHandSpecialProp(sctx, player, backHandX - 1.5, backHandY, false, timeSec);
   } else {
     celShape(
-      ctx,
+      sctx,
       () => {
-        ctx.beginPath();
-        ctx.arc(backHandX, backHandY, armRadius + 0.6, 0, Math.PI * 2);
+        sctx.beginPath();
+        sctx.arc(backHandX, backHandY, armRadius + 0.6, 0, Math.PI * 2);
       },
       c.hasMetalArm ? makeRamp('#94A3B8') : secRamp,
       { lineWidth: 1.7, metallic: Boolean(c.hasMetalArm) || isMetallic },
     );
-    drawHandSpecialProp(ctx, player, backHandX, backHandY, false, timeSec);
+    drawHandSpecialProp(sctx, player, backHandX, backHandY, false, timeSec);
   }
 
   // 6. Connected Legs, Hockey Boots & Steel Skate Blades (or Pro Goalkeeper Leg Pads!)
-  drawLegsAndSkates(ctx, player, {
+  drawLegsAndSkates(sctx, player, {
     hipX,
     legRadius,
     stride,
@@ -285,12 +342,12 @@ export function drawAnimalHockeySprite(
   const torsoCenterY = (torsoTopY + torsoBotY) * 0.5;
 
   celShape(
-    ctx,
+    sctx,
     () => {
-      ctx.beginPath();
-      ctx.moveTo(-torsoTopW, torsoTopY + 1.2);
-      ctx.quadraticCurveTo(0, torsoTopY - 2.0, torsoTopW, torsoTopY + 1.2);
-      ctx.bezierCurveTo(
+      sctx.beginPath();
+      sctx.moveTo(-torsoTopW, torsoTopY + 1.2);
+      sctx.quadraticCurveTo(0, torsoTopY - 2.0, torsoTopW, torsoTopY + 1.2);
+      sctx.bezierCurveTo(
         torsoTopW + 1.2,
         torsoTopY + 7.5,
         torsoBotW + 0.8,
@@ -298,8 +355,8 @@ export function drawAnimalHockeySprite(
         torsoBotW,
         torsoBotY,
       );
-      ctx.quadraticCurveTo(0, torsoBotY + 2.4, -torsoBotW, torsoBotY);
-      ctx.bezierCurveTo(
+      sctx.quadraticCurveTo(0, torsoBotY + 2.4, -torsoBotW, torsoBotY);
+      sctx.bezierCurveTo(
         -torsoBotW - 0.8,
         torsoBotY - 4.0,
         -torsoTopW - 1.2,
@@ -307,7 +364,7 @@ export function drawAnimalHockeySprite(
         -torsoTopW,
         torsoTopY + 1.2,
       );
-      ctx.closePath();
+      sctx.closePath();
     },
     suitRamp,
     {
@@ -324,27 +381,27 @@ export function drawAnimalHockeySprite(
   // Sleek heroic waist belt (skip for bare-chest Hulk/Drax/Thing/Abomination who have iconic shorts/emblems)
   if (id !== 'hulk' && id !== 'abomination' && id !== 'drax') {
     celShape(
-      ctx,
-      () => roundRectPath(ctx, -torsoBotW - 0.4, torsoBotY - 3.6, (torsoBotW + 0.4) * 2, 3.6, 1.4),
+      sctx,
+      () => roundRectPath(sctx, -torsoBotW - 0.4, torsoBotY - 3.6, (torsoBotW + 0.4) * 2, 3.6, 1.4),
       secRamp,
       { lineWidth: 1.5, metallic: isMetallic },
     );
     // Belt buckle
-    ctx.fillStyle = c.suitAccent || '#FACC15';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.1;
-    roundRectPath(ctx, -2.5, torsoBotY - 3.3, 5.0, 3.0, 0.9);
-    ctx.fill();
-    ctx.stroke();
+    sctx.fillStyle = c.suitAccent || '#FACC15';
+    sctx.strokeStyle = INK;
+    sctx.lineWidth = 1.1;
+    roundRectPath(sctx, -2.5, torsoBotY - 3.3, 5.0, 3.0, 0.9);
+    sctx.fill();
+    sctx.stroke();
   }
 
   // Crisp signature chest emblem!
-  drawChestEmblem(ctx, player, torsoCenterY - 0.6, torsoTopW);
+  drawChestEmblem(sctx, player, torsoCenterY - 0.6, torsoTopW);
 
   // Smooth connected neck cylinder joining torso & head cleanly (ZERO floating heads!)
   celShape(
-    ctx,
-    () => roundRectPath(ctx, -4.2, headY + 9.2, 8.4, 5.8, 2.2),
+    sctx,
+    () => roundRectPath(sctx, -4.2, headY + 9.2, 8.4, 5.8, 2.2),
     makeRamp(c.skinColor),
     { lineWidth: 1.65 },
   );
@@ -357,7 +414,7 @@ export function drawAnimalHockeySprite(
   const frontHandY = frontShoulderY + Math.cos(frontArmAngle) * frontArmLen;
 
   // Draw hockey stick behind front fist so grip wraps authentically around the shaft!
-  drawHockeyStick(ctx, player, frontHandX, frontHandY, stickSwing);
+  drawHockeyStick(sctx, player, frontHandX, frontHandY, stickSwing);
 
   const frontArmRamp =
     id === 'hulk' || id === 'drax' || id === 'the-thing' || id === 'abomination' || id === 'colossus'
@@ -365,7 +422,7 @@ export function drawAnimalHockeySprite(
       : suitRamp;
 
   celCapsule(
-    ctx,
+    sctx,
     frontShoulderX,
     frontShoulderY,
     frontHandX,
@@ -377,10 +434,10 @@ export function drawAnimalHockeySprite(
   );
   // Rounded front shoulder pauldron
   celShape(
-    ctx,
+    sctx,
     () => {
-      ctx.beginPath();
-      ctx.arc(frontShoulderX - 0.6, frontShoulderY, armRadius + 1.15, 0, Math.PI * 2);
+      sctx.beginPath();
+      sctx.arc(frontShoulderX - 0.6, frontShoulderY, armRadius + 1.15, 0, Math.PI * 2);
     },
     secRamp,
     { lineWidth: 1.7, metallic: isMetallic },
@@ -389,25 +446,25 @@ export function drawAnimalHockeySprite(
   if (isGk) {
     // Authentic rectangular curved Goalkeeper Blocker Pad over front hand!
     celShape(
-      ctx,
-      () => roundRectPath(ctx, frontHandX - 3.5, frontHandY - 5.0, 8.2, 10.5, 2.4),
+      sctx,
+      () => roundRectPath(sctx, frontHandX - 3.5, frontHandY - 5.0, 8.2, 10.5, 2.4),
       secRamp,
       { lineWidth: 1.85 },
     );
-    ctx.strokeStyle = c.suitPrimary;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(frontHandX - 1.5, frontHandY - 3.2);
-    ctx.lineTo(frontHandX + 2.5, frontHandY - 3.2);
-    ctx.moveTo(frontHandX - 1.5, frontHandY + 3.2);
-    ctx.lineTo(frontHandX + 2.5, frontHandY + 3.2);
-    ctx.stroke();
+    sctx.strokeStyle = c.suitPrimary;
+    sctx.lineWidth = 1.6;
+    sctx.beginPath();
+    sctx.moveTo(frontHandX - 1.5, frontHandY - 3.2);
+    sctx.lineTo(frontHandX + 2.5, frontHandY - 3.2);
+    sctx.moveTo(frontHandX - 1.5, frontHandY + 3.2);
+    sctx.lineTo(frontHandX + 2.5, frontHandY + 3.2);
+    sctx.stroke();
   } else {
     celShape(
-      ctx,
+      sctx,
       () => {
-        ctx.beginPath();
-        ctx.arc(frontHandX, frontHandY, armRadius + 0.65, 0, Math.PI * 2);
+        sctx.beginPath();
+        sctx.arc(frontHandX, frontHandY, armRadius + 0.65, 0, Math.PI * 2);
       },
       secRamp,
       { lineWidth: 1.7, metallic: isMetallic },
@@ -415,30 +472,43 @@ export function drawAnimalHockeySprite(
   }
   // Black Widow golden Widow's Bite wrist gauntlets!
   if (id === 'black-widow') {
-    ctx.fillStyle = '#FACC15';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.0;
-    ctx.beginPath();
-    ctx.arc(frontHandX - 1.0, frontHandY - 2.0, 1.9, 0, Math.PI * 2);
-    ctx.arc(backHandX + 1.0, backHandY - 2.0, 1.9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    sctx.fillStyle = '#FACC15';
+    sctx.strokeStyle = INK;
+    sctx.lineWidth = 1.0;
+    sctx.beginPath();
+    sctx.arc(frontHandX - 1.0, frontHandY - 2.0, 1.9, 0, Math.PI * 2);
+    sctx.arc(backHandX + 1.0, backHandY - 2.0, 1.9, 0, Math.PI * 2);
+    sctx.fill();
+    sctx.stroke();
   }
 
   // 9. Unmistakable Sculpted Marvel Hero / Villain / Goalkeeper Head Portrait!
   // Undo slight bodyTilt slightly on head so character stays fiercely locked onto target/viewer
-  ctx.save();
-  ctx.rotate(-bodyTilt * 0.45);
-  const handledGk = drawGoalkeeperHead(ctx, player, headY, timeSec);
+  sctx.save();
+  sctx.rotate(-bodyTilt * 0.45);
+  const handledGk = drawGoalkeeperHead(sctx, player, headY, timeSec);
   if (!handledGk) {
-    const handledArmored = drawArmoredOrMaskedHead(ctx, player, headY, timeSec);
+    const handledArmored = drawArmoredOrMaskedHead(sctx, player, headY, timeSec);
     if (!handledArmored) {
-      drawOrganicOrHumanHead(ctx, player, headY, timeSec);
+      drawOrganicOrHumanHead(sctx, player, headY, timeSec);
     }
   }
-  ctx.restore();
+  sctx.restore();
 
-  ctx.restore(); // end bodyTilt
+  sctx.restore(); // end bodyTilt
+
+  if (pixBuf) {
+    sctx.restore(); // end pixel-grid origin translate
+    quantizeToCrispPixelArt(sctx);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      pixBuf.canvas,
+      -PIXEL_ORIGIN_X,
+      -PIXEL_ORIGIN_Y,
+      PIXEL_GRID_W,
+      PIXEL_GRID_H,
+    );
+  }
 
   // 10. Action & Status Match VFX Overlays (shoot arc, shields, shocked, webbed, frozen, penalized)
   drawStatusAndActionVfx(ctx, {

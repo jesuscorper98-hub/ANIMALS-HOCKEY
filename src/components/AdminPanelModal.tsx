@@ -80,11 +80,17 @@ export function AdminPanelModal({
         return self?.profile.uid ?? list[0]?.profile.uid ?? null;
       });
     } catch (err) {
-      setListError(
-        err instanceof Error
-          ? err.message
-          : 'No se pudieron cargar los usuarios de Firestore.',
-      );
+      const rawMsg = err instanceof Error ? err.message : '';
+      let friendly = 'No se pudieron cargar los usuarios de Firestore.';
+      if (rawMsg.includes('permission-denied') || rawMsg.includes('Missing or insufficient permissions')) {
+        friendly =
+          'Permiso denegado en Firestore al listar usuarios. Verifica que has iniciado sesión con tu cuenta de administrador y que las reglas de Firestore están actualizadas.';
+      } else if (rawMsg.includes('offline') || rawMsg.includes('unavailable')) {
+        friendly = 'Sin conexión con Firestore. Comprueba tu red e inténtalo de nuevo.';
+      } else if (rawMsg && !rawMsg.startsWith('{')) {
+        friendly = rawMsg;
+      }
+      setListError(friendly);
     } finally {
       setLoadingList(false);
     }

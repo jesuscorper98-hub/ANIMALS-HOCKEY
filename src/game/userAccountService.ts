@@ -574,6 +574,10 @@ export async function syncCloudProgress(
 export async function adminListAllUsers(compact = false): Promise<LoadedCloudAccount[]> {
   const path = 'users';
   try {
+    await auth.authStateReady();
+    if (auth.currentUser) {
+      await auth.currentUser.getIdToken();
+    }
     const snap = await getDocs(query(collection(db, 'users'), limit(100)));
     const accounts: LoadedCloudAccount[] = [];
     snap.forEach((docSnap) => {
