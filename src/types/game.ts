@@ -233,6 +233,8 @@ export type AppScreen =
   | 'LINEUP'
   | 'PRE_MATCH'
   | 'MATCH'
+  | 'ONLINE_SEARCH'
+  | 'ONLINE_MATCH'
   | 'TRAINING'
   | 'POST_MATCH';
 
@@ -324,6 +326,13 @@ export interface MatchSummaryData {
   possessionPct: number;
   goalScorers: Array<{ playerName: string; team: 'player' | 'ai'; clock: string }>;
   coinsEarned: number;
+  isOnline?: boolean;
+  opponentName?: string;
+  opponentTag?: string;
+  opponentAvatarType?: 'sprite' | 'custom';
+  opponentAvatarValue?: string;
+  opponentIsGuest?: boolean;
+  forfeitReason?: 'opponent_left' | 'self_left';
 }
 
 export type AuthMode = 'checking' | 'login' | 'guest' | 'google';
@@ -336,6 +345,32 @@ export interface PlayerProfile {
   avatarType: 'sprite' | 'custom';
   avatarValue: string; // characterId when 'sprite', compact data URL when 'custom'
   titles: string[]; // up to 3 selected titles
+}
+
+export interface GuestIdentity {
+  playerId: string; // e.g. "guest_k9a3x2p1"
+  playerTag: string; // e.g. "#482913"
+  username: string; // e.g. "invitado_482913"
+  avatarType: 'sprite';
+  avatarValue: string; // auto-assigned starter Avenger sprite ID
+}
+
+export interface OnlinePlayerPublicProfile {
+  playerId: string;
+  playerTag: string;
+  username: string;
+  avatarType: 'sprite' | 'custom';
+  avatarValue: string;
+  isGuest: boolean;
+  lineup: LineupSlot[];
+  characterLevels: Record<string, number>;
+}
+
+export interface OnlineMatchSession {
+  matchId: string;
+  role: 'host' | 'guest';
+  localPlayer: OnlinePlayerPublicProfile;
+  opponent: OnlinePlayerPublicProfile;
 }
 
 export interface PersistedGameState {

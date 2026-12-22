@@ -39,6 +39,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidGuestId(id) {
+      return id is string && id.size() >= 12 && id.size() <= 48 && id.matches('^guest_[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidUsernameId(uname) {
       return uname is string && uname.size() >= 3 && uname.size() <= 20 && uname.matches('^[a-z0-9._\\-]+$');
     }
@@ -84,6 +88,38 @@ service cloud.firestore {
         && lineup[0].playerId.size() <= 64
         && lineup[0].x is number
         && lineup[0].y is number;
+    }
+
+    function isValidIceList(ice) {
+      return ice is list
+        && ice.size() <= 40
+        && (ice.size() == 0 || (ice[0] is string && ice[0].size() <= 1024));
+    }
+
+    function isOnlineActorFor(playerId, isGuest) {
+      return (isGuest == true && isValidGuestId(playerId))
+        || (isGuest == false && isVerified() && request.auth.uid == playerId);
+    }
+
+    function isValidPublicMatchProfile(p) {
+      return p is map
+        && p.keys().hasAll([
+          'playerId', 'playerTag', 'username', 'avatarType',
+          'avatarValue', 'isGuest', 'lineup', 'characterLevels'
+        ])
+        && p.keys().hasOnly([
+          'playerId', 'playerTag', 'username', 'avatarType',
+          'avatarValue', 'isGuest', 'lineup', 'characterLevels'
+        ])
+        && isValidId(p.playerId)
+        && isValidPlayerTag(p.playerTag)
+        && isValidUsernameId(p.username)
+        && p.avatarType is string && p.avatarType in ['sprite', 'custom']
+        && p.avatarValue is string && p.avatarValue.size() >= 1 && p.avatarValue.size() <= 45000
+        && p.isGuest is bool
+        && (!p.isGuest || (isValidGuestId(p.playerId) && p.avatarType == 'sprite' && p.avatarValue.size() <= 64 && p.username.matches('^invitado_[0-9]{6}$')))
+        && isValidLineup(p.lineup)
+        && p.characterLevels is map;
     }
 
     // ==================== VALIDATION BLUEPRINTS ====================
@@ -150,6 +186,74 @@ service cloud.firestore {
         && data.uid == uid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.createdAt == request.time;
+    }
+
+    function isValidOnlineQueueDoc(data, playerId) {
+      return data is map
+        && data.keys().hasAll([
+          'playerId', 'playerTag', 'username', 'avatarType', 'avatarValue',
+          'isGuest', 'lineup', 'characterLevels', 'status', 'matchId',
+          'matchedRole', 'heartbeatMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'playerId', 'playerTag', 'username', 'avatarType', 'avatarValue',
+          'isGuest', 'lineup', 'characterLevels', 'status', 'matchId',
+          'matchedRole', 'heartbeatMs', 'createdAt', 'updatedAt'
+        ])
+        && data.playerId == playerId
+        && isValidId(data.playerId)
+        && isValidPlayerTag(data.playerTag)
+        && isValidUsernameId(data.username)
+        && data.avatarType is string && data.avatarType in ['sprite', 'custom']
+        && data.avatarValue is string && data.avatarValue.size() >= 1 && data.avatarValue.size() <= 45000
+        && data.isGuest is bool
+        && (!data.isGuest || (isValidGuestId(data.playerId) && data.avatarType == 'sprite' && data.avatarValue.size() <= 64 && data.username.matches('^invitado_[0-9]{6}$')))
+        && isValidLineup(data.lineup)
+        && data.characterLevels is map
+        && data.status is string && data.status in ['waiting', 'matched']
+        && data.matchId is string && data.matchId.size() <= 128
+        && data.matchedRole is string && data.matchedRole in ['', 'host', 'guest']
+        && data.heartbeatMs is number && data.heartbeatMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineMatchDoc(data, matchId) {
+      return data is map
+        && data.keys().hasAll([
+          'matchId', 'status', 'hostId', 'guestId', 'hostProfile', 'guestProfile',
+          'offer', 'answer', 'hostIce', 'guestIce', 'hostSnapshot', 'guestInput',
+          'winnerSide', 'finalHostGoals', 'finalGuestGoals', 'forfeitBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'matchId', 'status', 'hostId', 'guestId', 'hostProfile', 'guestProfile',
+          'offer', 'answer', 'hostIce', 'guestIce', 'hostSnapshot', 'guestInput',
+          'winnerSide', 'finalHostGoals', 'finalGuestGoals', 'forfeitBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.matchId == matchId
+        && isValidId(data.matchId) && data.matchId.size() >= 8
+        && data.status is string && data.status in ['signaling', 'active', 'finished']
+        && isValidId(data.hostId)
+        && isValidId(data.guestId)
+        && data.hostId != data.guestId
+        && isValidPublicMatchProfile(data.hostProfile)
+        && isValidPublicMatchProfile(data.guestProfile)
+        && data.hostProfile.playerId == data.hostId
+        && data.guestProfile.playerId == data.guestId
+        && data.offer is string && data.offer.size() <= 24000
+        && data.answer is string && data.answer.size() <= 24000
+        && isValidIceList(data.hostIce)
+        && isValidIceList(data.guestIce)
+        && data.hostSnapshot is string && data.hostSnapshot.size() <= 12000
+        && data.guestInput is string && data.guestInput.size() <= 4000
+        && data.winnerSide is string && data.winnerSide in ['', 'host', 'guest', 'draw']
+        && data.finalHostGoals is number && data.finalHostGoals >= 0 && data.finalHostGoals <= 99
+        && data.finalGuestGoals is number && data.finalGuestGoals >= 0 && data.finalGuestGoals <= 99
+        && data.forfeitBy is string && data.forfeitBy in ['', 'host', 'guest']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // ==================== COLLECTION RULES ====================
@@ -249,6 +353,109 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidId(uid) && isValidAdminDoc(incoming(), uid);
       allow update: if false;
       allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 5. Real-Time Online Matchmaking Queue (PII-free, supports Verified Google + Guest IDs)
+    match /onlineQueue/{playerId} {
+      allow get: if isValidId(playerId);
+      allow list: if resource.data.status == 'waiting';
+      allow create: if isValidId(playerId)
+        && isValidOnlineQueueDoc(incoming(), playerId)
+        && isOnlineActorFor(playerId, incoming().isGuest)
+        && incoming().status == 'waiting'
+        && incoming().matchId == ''
+        && incoming().matchedRole == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(playerId)
+        && isValidOnlineQueueDoc(incoming(), playerId)
+        && incoming().playerId == existing().playerId
+        && incoming().playerTag == existing().playerTag
+        && incoming().isGuest == existing().isGuest
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'waiting'
+        && (
+          // Action A: Owner refreshes queue heartbeat while searching
+          (
+            isOnlineActorFor(playerId, existing().isGuest)
+            && incoming().status == 'waiting'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['heartbeatMs', 'updatedAt'])
+          )
+          ||
+          // Action B: Atomic matchmaking transaction locks two waiting players into a new match room
+          (
+            incoming().status == 'matched'
+            && isValidId(incoming().matchId) && incoming().matchId.size() >= 8
+            && incoming().matchedRole in ['host', 'guest']
+            && existsAfter(/databases/$(database)/documents/onlineMatches/$(incoming().matchId))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'matchedRole', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(playerId)
+        && (
+          isOnlineActorFor(playerId, existing().isGuest)
+          || existing().status == 'matched'
+          || request.time > existing().updatedAt + duration.value(45, 's')
+        );
+    }
+
+    // 6. Live 1v1 Online Match Room (PII-free WebRTC signaling + fallback sync + terminal outcome)
+    match /onlineMatches/{matchId} {
+      allow get: if isValidId(matchId);
+      allow list: if false;
+      allow create: if isValidId(matchId)
+        && isValidOnlineMatchDoc(incoming(), matchId)
+        && incoming().status == 'signaling'
+        && incoming().winnerSide == ''
+        && incoming().forfeitBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isOnlineActorFor(incoming().hostId, incoming().hostProfile.isGuest)
+          || isOnlineActorFor(incoming().guestId, incoming().guestProfile.isGuest)
+        );
+      allow update: if isValidId(matchId)
+        && isValidOnlineMatchDoc(incoming(), matchId)
+        && incoming().matchId == existing().matchId
+        && incoming().hostId == existing().hostId
+        && incoming().guestId == existing().guestId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'finished'
+        && (
+          // Action 1: Host updates WebRTC offer / ICE / active state / fallback snapshot
+          (
+            isOnlineActorFor(existing().hostId, existing().hostProfile.isGuest)
+            && incoming().status in ['signaling', 'active']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'offer', 'hostIce', 'status', 'hostSnapshot', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Guest updates WebRTC answer / ICE / active state / fallback input
+          (
+            isOnlineActorFor(existing().guestId, existing().guestProfile.isGuest)
+            && incoming().status in ['signaling', 'active']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'answer', 'guestIce', 'status', 'guestInput', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 3: Either participant commits terminal finished / forfeit result
+          (
+            (
+              isOnlineActorFor(existing().hostId, existing().hostProfile.isGuest)
+              || isOnlineActorFor(existing().guestId, existing().guestProfile.isGuest)
+            )
+            && incoming().status == 'finished'
+            && incoming().winnerSide in ['host', 'guest', 'draw']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerSide', 'finalHostGoals', 'finalGuestGoals', 'forfeitBy', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
     }
   }
 }

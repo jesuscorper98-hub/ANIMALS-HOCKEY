@@ -200,6 +200,187 @@
         }
       },
       "required": ["uid", "email", "createdAt"]
+    },
+    "OnlineQueueTicket": {
+      "title": "OnlineQueueTicket",
+      "description": "PII-free ephemeral real-time matchmaking ticket for finding real human opponents (supports both Google accounts and automatic Guest IDs).",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerTag": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9]{6}$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9._\\-]+$"
+        },
+        "avatarType": {
+          "type": "string",
+          "enum": ["sprite", "custom"]
+        },
+        "avatarValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 45000
+        },
+        "isGuest": {
+          "type": "boolean"
+        },
+        "lineup": {
+          "type": "array"
+        },
+        "characterLevels": {
+          "type": "object"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "matched"]
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "matchedRole": {
+          "type": "string",
+          "enum": ["", "host", "guest"]
+        },
+        "heartbeatMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "playerId",
+        "playerTag",
+        "username",
+        "avatarType",
+        "avatarValue",
+        "isGuest",
+        "lineup",
+        "characterLevels",
+        "status",
+        "matchId",
+        "matchedRole",
+        "heartbeatMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineMatch": {
+      "title": "OnlineMatch",
+      "description": "PII-free live 1v1 online match room holding public squad profiles, WebRTC signaling, fallback sync payloads, and final outcome.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["signaling", "active", "finished"]
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "guestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostProfile": {
+          "type": "object"
+        },
+        "guestProfile": {
+          "type": "object"
+        },
+        "offer": {
+          "type": "string",
+          "maxLength": 24000
+        },
+        "answer": {
+          "type": "string",
+          "maxLength": 24000
+        },
+        "hostIce": {
+          "type": "array"
+        },
+        "guestIce": {
+          "type": "array"
+        },
+        "hostSnapshot": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "guestInput": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "winnerSide": {
+          "type": "string",
+          "enum": ["", "host", "guest", "draw"]
+        },
+        "finalHostGoals": {
+          "type": "number"
+        },
+        "finalGuestGoals": {
+          "type": "number"
+        },
+        "forfeitBy": {
+          "type": "string",
+          "enum": ["", "host", "guest"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "matchId",
+        "status",
+        "hostId",
+        "guestId",
+        "hostProfile",
+        "guestProfile",
+        "offer",
+        "answer",
+        "hostIce",
+        "guestIce",
+        "hostSnapshot",
+        "guestInput",
+        "winnerSide",
+        "finalHostGoals",
+        "finalGuestGoals",
+        "forfeitBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -218,6 +399,14 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminGrant" },
       "description": "Admin-only registry of elevated administrator UIDs."
+    },
+    "/onlineQueue/{playerId}": {
+      "schema": { "$ref": "#/entities/OnlineQueueTicket" },
+      "description": "PII-free real-time matchmaking queue for pairing real human players (Google and Guest)."
+    },
+    "/onlineMatches/{matchId}": {
+      "schema": { "$ref": "#/entities/OnlineMatch" },
+      "description": "PII-free live 1v1 online match room for WebRTC signaling, fallback sync, and final score."
     }
   }
 }

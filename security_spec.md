@@ -20,3 +20,8 @@
 10. **PlayerTag Deletion**: User A calls `delete(/playerTags/123456)` -> DENIED (`allow delete: if false`).
 11. **Oversized Payload / Array Flooding**: User A updates `titles` with 10 entries or `avatarValue` > 45000 chars -> DENIED (size checks in `isValidUserDoc`).
 12. **Client Timestamp Forgery**: User A writes `updatedAt: 2020-01-01T00:00:00Z` instead of `serverTimestamp()` -> DENIED (`incoming().updatedAt == request.time`).
+
+## 3. Online Matchmaking & Live Match Rooms (`/onlineQueue`, `/onlineMatches`)
+- **Zero PII**: Only public handle (`username`), `#XXXXXX` tag, sprite/avatar preview, 5-player lineup, character levels, and WebRTC signaling/sync payloads exist in these collections.
+- **Guest Isolation**: Guests must use `guest_*` IDs, `invitado_######` automatic usernames, and sprite-only avatars; verified Google accounts must match `request.auth.uid`.
+- **Atomic Pairing & Terminal Locking**: Pairing requires `existsAfter(/onlineMatches/{matchId})` in the same transaction; once `onlineMatches/{matchId}.status == 'finished'`, all further updates are rejected.
