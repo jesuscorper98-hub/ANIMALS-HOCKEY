@@ -36,16 +36,17 @@ export function PixelAnimalCanvas({
 
     let rafId = 0;
     const start = performance.now();
-    // Ultra-crisp 576x576 internal buffer for razor-sharp 96x96 Capcom/SNK HD Marvel pixel art
+    // Crisp 576x576 internal buffer with smooth comic-arcade antialiasing and generous framing
     const internalSize = 576;
     canvas.width = internalSize;
     canvas.height = internalSize;
-    const pixelSize = 14.5;
+    const pixelSize = 12.8;
 
     const renderFrame = (now: number) => {
       const elapsed = (now - start) / 1000;
       ctx.clearRect(0, 0, internalSize, internalSize);
-      ctx.imageSmoothingEnabled = false;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
 
       if (locked) {
         ctx.save();
@@ -55,8 +56,8 @@ export function PixelAnimalCanvas({
       drawAnimalHockeySprite(
         ctx,
         player,
-        internalSize * 0.48,
-        internalSize * 0.59,
+        internalSize * 0.49,
+        internalSize * 0.605,
         pixelSize,
         animate ? elapsed : 0.4,
         {
@@ -83,7 +84,7 @@ export function PixelAnimalCanvas({
     <canvas
       ref={canvasRef}
       style={{ width: size, height: size }}
-      className={`pixel-art select-none ${className}`}
+      className={`select-none ${className}`}
     />
   );
 }
