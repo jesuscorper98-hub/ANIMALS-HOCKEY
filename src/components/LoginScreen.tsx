@@ -62,18 +62,28 @@ export function LoginScreen({
         {/* RIGHT: Login Actions (Google + Firestore Sync OR Guest) */}
         <div className="col-span-7 flex flex-col justify-center space-y-3 sm:space-y-4">
           <div>
-            <div className="inline-flex items-center gap-1.5 font-mono text-[10px] text-sky-300 tracking-widest mb-1">
+            <div className="inline-flex items-center gap-1.5 font-mono text-[10px] text-sky-300 tracking-widest mb-1.5">
               <Sparkles className="w-3.5 h-3.5 text-amber-300" />
               <span>MARVEL ICE ARENA · 5V5 RETRO PIXEL ART</span>
             </div>
-            <h1
-              className={`font-pixel text-white leading-tight ${
-                compact ? 'text-lg' : 'text-2xl sm:text-3xl'
-              }`}
-            >
-              AVENGERS <span className="text-rose-400">HOCKEY</span>
-            </h1>
-            <p className={`text-slate-200/85 mt-1 ${compact ? 'text-[11px]' : 'text-xs sm:text-sm'}`}>
+            <div className="flex items-center gap-2.5 sm:gap-3">
+              <img
+                src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
+                alt="Logo Avengers Hockey"
+                draggable={false}
+                className={`rounded-sm border-2 border-sky-300 shadow-[0_0_16px_rgba(56,189,248,0.45)] object-cover shrink-0 ${
+                  compact ? 'w-10 h-10' : 'w-12 h-12 sm:w-14 sm:h-14'
+                }`}
+              />
+              <h1
+                className={`font-pixel text-white leading-tight ${
+                  compact ? 'text-lg' : 'text-2xl sm:text-3xl'
+                }`}
+              >
+                AVENGERS <span className="text-rose-400">HOCKEY</span>
+              </h1>
+            </div>
+            <p className={`text-slate-200/85 mt-1.5 ${compact ? 'text-[11px]' : 'text-xs sm:text-sm'}`}>
               Elige cómo entrar al hielo. Con Google tu progreso, tu perfil y tu ID único se sincronizan en cualquier dispositivo.
             </p>
           </div>

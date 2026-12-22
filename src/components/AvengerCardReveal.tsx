@@ -89,6 +89,14 @@ export function AvengerCardReveal({
         }}
         className="relative z-10 flex flex-col items-center justify-center border rounded-sm py-1.5 px-1 my-1"
       >
+        <img
+          src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
+          alt="Avengers Hockey"
+          draggable={false}
+          className={`absolute top-1 right-1 rounded-[2px] border border-white/75 shadow object-cover opacity-90 ${
+            compact ? 'w-4 h-4' : 'w-5 h-5'
+          }`}
+        />
         <PixelAnimalCanvas
           player={player}
           size={compact ? 64 : isNew ? 104 : 78}

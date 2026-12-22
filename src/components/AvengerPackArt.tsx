@@ -107,47 +107,19 @@ export function AvengerPackArt({
             </span>
           </div>
 
-          {/* Iconic Center Shield Logo SVG */}
+          {/* Official Pixel-Art Avengers Hockey Logo Emblem */}
           <div className="relative flex items-center justify-center">
-            <svg
-              width={dims.crest}
-              height={dims.crest}
-              viewBox="0 0 64 64"
-              className="drop-shadow-[0_3px_0_rgba(6,9,18,0.95)]"
-              style={{ shapeRendering: 'crispEdges' }}
+            <div
+              style={{ width: dims.crest, height: dims.crest }}
+              className="relative rounded-sm border-2 border-white bg-[#09111F] p-0.5 shadow-[0_3px_0_rgba(6,9,18,0.95),0_0_16px_rgba(125,211,252,0.55)] overflow-hidden"
             >
-              {/* Crossed Hockey Sticks behind shield */}
-              <polygon points="6,10 12,6 54,48 58,44 62,48 54,56 46,48 48,46" fill="#0F172A" />
-              <polygon points="8,10 11,8 52,49 54,47 58,48 54,53 49,48" fill="#E2E8F0" />
-              <polygon points="58,10 52,6 10,48 6,44 2,48 10,56 18,48 16,46" fill="#0F172A" />
-              <polygon points="56,10 53,8 12,49 10,47 6,48 10,53 15,48" fill="#E2E8F0" />
-
-              {/* Outer White Ring + Red/Blue Captain-Avenger Shield */}
-              <circle cx="32" cy="32" r="23" fill="#09111F" />
-              <circle cx="32" cy="32" r="21" fill="#F8FAFC" />
-              <circle cx="32" cy="32" r="18" fill="#DC2626" />
-              <circle cx="32" cy="32" r="14" fill="#F8FAFC" />
-              <circle cx="32" cy="32" r="11" fill="#1D4ED8" />
-
-              {/* Bold Stylized Avengers "A" with Arrow Crossbar */}
-              <polygon
-                points="32,14 21,46 27,46 30,37 36,37 38,46 44,46 36,14"
-                fill="#09111F"
+              <img
+                src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
+                alt="Logo Avengers Hockey"
+                draggable={false}
+                className="w-full h-full object-cover rounded-[1px]"
               />
-              <polygon
-                points="32,16 23,44 27,44 29.5,36 36.5,36 38.5,44 42.5,44 35,16"
-                fill="#FFFFFF"
-              />
-              {/* Inner A hole */}
-              <polygon points="32.5,24 30.5,32 35,32" fill="#1D4ED8" />
-              {/* Red-Gold Hockey Arrow Crossbar */}
-              <polygon points="27,33 39,33 43,35.5 39,38 27,38" fill="#DC2626" />
-              <polygon points="28,34 38,34 40.5,35.5 38,37 28,37" fill="#FACC15" />
-
-              {/* Top specular pixel sparkles */}
-              <rect x="20" y="16" width="3" height="3" fill="#FFFFFF" />
-              <rect x="42" y="18" width="2" height="2" fill="#BAE6FD" />
-            </svg>
+            </div>
           </div>
 
           <div className="w-full text-center bg-[#09111F]/92 border-y border-white/80 py-0.5 px-1">

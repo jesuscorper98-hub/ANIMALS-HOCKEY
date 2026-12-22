@@ -62,25 +62,20 @@ function CardEmblem({ id, color, size }: { id: ModifierCardId; color: string; si
   }
 }
 
-/** Mini pixel-art Avengers Hockey Red-Blue-White shield crest logo */
+/** Official pixel-art Avengers Hockey Logo badge */
 function MiniAvengersHockeyLogo({ size = 26 }: { size?: number }) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      className="pixel-art shrink-0 drop-shadow"
-      aria-hidden="true"
+    <div
+      style={{ width: size, height: size }}
+      className="shrink-0 rounded-xs border border-white/90 bg-[#09111F] overflow-hidden shadow"
     >
-      <circle cx="12" cy="12" r="11" fill="#DC2626" stroke="#FFFFFF" strokeWidth="1.5" />
-      <circle cx="12" cy="12" r="7.6" fill="#FFFFFF" />
-      <circle cx="12" cy="12" r="5.2" fill="#1D4ED8" />
-      {/* Crossed pixel hockey sticks */}
-      <path d="M5 17 L16 6 L18 8 L7 19 Z" fill="#FACC15" opacity="0.95" />
-      <path d="M19 17 L8 6 L6 8 L17 19 Z" fill="#E2E8F0" opacity="0.95" />
-      {/* Pixel "A" center */}
-      <path d="M12 7 L15 16 H13 L12.4 14 H11.6 L11 16 H9 L12 7 Z" fill="#FFFFFF" />
-    </svg>
+      <img
+        src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
+        alt="Avengers Hockey"
+        draggable={false}
+        className="w-full h-full object-cover"
+      />
+    </div>
   );
 }
 

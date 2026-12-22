@@ -767,7 +767,13 @@ export default function App() {
       {authMode === 'checking' && (
         <div className="relative z-20 w-full h-full flex items-center justify-center p-4">
           <div className="flex flex-col items-center gap-3 px-6 py-5 bg-[#10162E]/95 border-2 border-sky-400/70 rounded-sm shadow-2xl">
-            <Loader2 className="w-8 h-8 text-sky-400 animate-spin" />
+            <img
+              src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
+              alt="Avengers Hockey"
+              draggable={false}
+              className="w-16 h-16 rounded-sm border-2 border-sky-300 shadow-[0_0_20px_rgba(56,189,248,0.5)] object-cover"
+            />
+            <Loader2 className="w-6 h-6 text-sky-400 animate-spin" />
             <div className="font-pixel text-xs text-white">CONECTANDO CON AVENGERS CLOUD...</div>
           </div>
         </div>
@@ -1004,14 +1010,24 @@ export default function App() {
                       )}
                     </div>
 
-                    <h1
-                      className={`font-pixel text-white leading-tight [text-wrap:balance] ${
-                        compact ? 'text-base' : 'text-xl sm:text-3xl'
-                      }`}
-                    >
-                      AVENGERS{' '}
-                      <span className="text-rose-400">HOCKEY</span>
-                    </h1>
+                    <div className="flex items-center gap-2 sm:gap-3">
+                      <img
+                        src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
+                        alt="Logo Avengers Hockey"
+                        draggable={false}
+                        className={`rounded-sm border-2 border-sky-300/90 shadow-[0_0_16px_rgba(56,189,248,0.45)] object-cover shrink-0 ${
+                          compact ? 'w-8 h-8' : 'w-11 h-11 sm:w-14 sm:h-14'
+                        }`}
+                      />
+                      <h1
+                        className={`font-pixel text-white leading-tight [text-wrap:balance] ${
+                          compact ? 'text-base' : 'text-xl sm:text-3xl'
+                        }`}
+                      >
+                        AVENGERS{' '}
+                        <span className="text-rose-400">HOCKEY</span>
+                      </h1>
+                    </div>
 
                     {/* Player's equipped identity titles (if Google user has chosen titles) */}
                     {authMode === 'google' && profile && profile.titles.length > 0 ? (
