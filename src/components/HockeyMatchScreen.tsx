@@ -2269,70 +2269,335 @@ export function HockeyMatchScreen({
                     );
                   }
                 }
-              } else if (!teamHasPuck && closestToPuck?.id === s.id) {
-                // Chase puck or puck carrier
-                moveX = sim.puck.x - s.x;
-                moveY = sim.puck.y - s.y;
-                wantSprint = s.team === 'ai' && aiSkill > 0.65;
-
-                // AI defensive/disruptive ability use when closing in on puck!
-                if (
-                  s.team === 'ai' &&
-                  s.data.ability &&
-                  s.abilityCharge >= 100 &&
-                  Math.hypot(sim.puck.x - s.x, sim.puck.y - s.y) < 260 &&
-                  Math.random() < 0.024 * aiSkill
-                ) {
-                  triggerUniqueAbility(s);
-                }
-
-                // AI occasional slide tackle on carrier
-                if (
-                  s.team === 'ai' &&
-                  sim.puck.ownerId &&
-                  Math.hypot(sim.puck.x - s.x, sim.puck.y - s.y) < 110 &&
-                  Math.random() < 0.012 * aiSkill
-                ) {
-                  triggerSlideTackle(s, sim.puck.x - s.x, sim.puck.y - s.y);
-                }
               } else {
-                // Smart Cutback Arrival Run: when a teammate drives down the wing, the lead striker sprints to the slot!
+                // ==================== DYNAMIC POSITION-AWARE TEAMMATE & OUTFIELD AI ====================
                 const attackDir = oppGoalX > WORLD_W / 2 ? 1 : -1;
-                const carrierOnAttackingWing =
-                  teamHasPuck &&
+                const distToPuck = Math.hypot(sim.puck.x - s.x, sim.puck.y - s.y);
+                const opponents = sim.skaters.filter(
+                  (op) => op.team !== s.team && !op.data.isGoalkeeper && now >= op.penalizedUntil,
+                );
+
+                // Exclude the human-controlled skater when picking autonomous chasers on the player's team
+                const aiOutfieldMates = outfieldTeammates.filter(
+                  (m) => !(isOwnPlayerTeam && m.id === sim.controlledId),
+                );
+                const sortedByPuckDist = [...aiOutfieldMates].sort(
+                  (a, b) =>
+                    Math.hypot(a.x - sim.puck.x, a.y - sim.puck.y) -
+                    Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
+                );
+                const closestAiMate = sortedByPuckDist[0];
+                const secondClosestAiMate = sortedByPuckDist[1];
+
+                // Check if a teammate pass is travelling toward this skater so they run to meet it!
+                const isIncomingTeamPass =
+                  !sim.puck.ownerId &&
+                  sim.puck.passFromTeam === s.team &&
+                  now - sim.puck.passFromTime < 1450 &&
+                  now >= s.pickupLockUntil;
+                const puckSpdNow = Math.hypot(sim.puck.vx, sim.puck.vy);
+                let alignedWithPass = false;
+                if (isIncomingTeamPass && puckSpdNow > 70) {
+                  const toMateX = s.x - sim.puck.x;
+                  const toMateY = s.y - sim.puck.y;
+                  const toMateDist = Math.hypot(toMateX, toMateY) || 1;
+                  const dot = (toMateX * sim.puck.vx + toMateY * sim.puck.vy) / (toMateDist * puckSpdNow);
+                  alignedWithPass = dot > 0.45 && toMateDist < 520;
+                }
+
+                // 1) IMMEDIATE PUCK PURSUIT: Always sprint after loose / nearby pucks & incoming passes!
+                const shouldChaseLoosePuck =
+                  !sim.puck.ownerId &&
+                  now >= s.pickupLockUntil &&
+                  (closestAiMate?.id === s.id ||
+                    distToPuck < 260 ||
+                    (alignedWithPass && (closestAiMate?.id === s.id || secondClosestAiMate?.id === s.id)));
+
+                const shouldPressEnemyCarrier =
+                  !teamHasPuck &&
                   puckOwner != null &&
-                  puckOwner.id !== s.id &&
-                  Math.abs(puckOwner.y - WORLD_H / 2) > 120 &&
-                  Math.abs(oppGoalX - puckOwner.x) < 560;
+                  puckOwner.team !== s.team &&
+                  ((closestAiMate?.id === s.id && (s.team === 'ai' || distToPuck < 360)) ||
+                    (secondClosestAiMate?.id === s.id && distToPuck < 210) ||
+                    distToPuck < 165);
 
-                const leadSupportStriker = carrierOnAttackingWing
-                  ? [...outfieldTeammates]
-                      .filter((m) => m.id !== puckOwner.id)
-                      .sort(
-                        (a, b) =>
-                          Math.abs(oppGoalX - a.x) - Math.abs(oppGoalX - b.x),
-                      )[0]
-                  : null;
-
-                if (carrierOnAttackingWing && leadSupportStriker?.id === s.id) {
-                  // Arrive right in the cutback sweet spot ready to finish!
-                  const slotX = oppGoalX - attackDir * 215;
-                  const slotY =
-                    WORLD_H / 2 + (puckOwner.y > WORLD_H / 2 ? -42 : 42);
-                  moveX = slotX - s.x;
-                  moveY = slotY - s.y;
-                  wantSprint = Math.hypot(moveX, moveY) > 75;
-                } else {
-                  // Support tactical position shifted dynamically with puck X
-                  const shiftX = ((sim.puck.x - WORLD_W / 2) / (WORLD_W / 2)) * 270;
-                  const targetX = Math.max(
-                    FIELD_LEFT + 70,
-                    Math.min(FIELD_RIGHT - 70, s.homeX + shiftX),
+                if (shouldChaseLoosePuck || shouldPressEnemyCarrier) {
+                  // Predict puck trajectory slightly on loose pucks for crisp interceptions
+                  const leadT = !sim.puck.ownerId ? Math.min(0.22, distToPuck / 950) : 0.08;
+                  const chaseX = Math.max(
+                    FIELD_LEFT + 32,
+                    Math.min(FIELD_RIGHT - 32, sim.puck.x + sim.puck.vx * leadT),
                   );
-                  const targetY =
-                    s.homeY + ((sim.puck.y - WORLD_H / 2) / (WORLD_H / 2)) * 80;
+                  const chaseY = Math.max(
+                    FIELD_TOP + 32,
+                    Math.min(FIELD_BOTTOM - 32, sim.puck.y + sim.puck.vy * leadT),
+                  );
+                  moveX = chaseX - s.x;
+                  moveY = chaseY - s.y;
+                  wantSprint =
+                    shouldChaseLoosePuck ||
+                    (s.team === 'player' && distToPuck > 55 && s.stamina > 18) ||
+                    (s.team === 'ai' && aiSkill > 0.58);
+
+                  // AI defensive/disruptive ability use when closing in on puck!
+                  if (
+                    s.team === 'ai' &&
+                    s.data.ability &&
+                    s.abilityCharge >= 100 &&
+                    distToPuck < 260 &&
+                    Math.random() < 0.024 * aiSkill
+                  ) {
+                    triggerUniqueAbility(s);
+                  }
+
+                  // AI occasional slide tackle on carrier
+                  if (
+                    s.team === 'ai' &&
+                    sim.puck.ownerId &&
+                    distToPuck < 110 &&
+                    Math.random() < 0.012 * aiSkill
+                  ) {
+                    triggerSlideTackle(s, sim.puck.x - s.x, sim.puck.y - s.y);
+                  }
+                } else {
+                  // 2) TACTICAL DEPTH CLASSIFICATION (combines player's Lineup homeX + Character Role)
+                  const roleDepthBias = (role: AnimalPlayer['role']) => {
+                    if (role === 'Defensa') return -270;
+                    if (role === 'Centro') return 0;
+                    if (role === 'Extremo') return 140;
+                    if (role === 'Delantero') return 250;
+                    return 0;
+                  };
+                  const depthScore = (m: SkaterEntity) =>
+                    (m.homeX - ownGoalX) * attackDir + roleDepthBias(m.data.role);
+
+                  const rankedTeam = [...outfieldTeammates].sort(
+                    (a, b) => depthScore(a) - depthScore(b),
+                  );
+                  const myRank = Math.max(0, rankedTeam.findIndex((m) => m.id === s.id));
+                  const hasExplicitDef = outfieldTeammates.some((m) => m.data.role === 'Defensa');
+                  const isDefenderRole =
+                    s.data.role === 'Defensa' || (!hasExplicitDef && myRank === 0);
+
+                  let targetX = s.homeX;
+                  let targetY = s.homeY;
+                  let allowDefOverlap = false;
+
+                  if (teamHasPuck && puckOwner && puckOwner.id !== s.id) {
+                    // ==================== OFF-BALL ATTACKING RUNS, WING OVERLAPS, CUTBACKS & SWAPS ====================
+                    const otherMates = rankedTeam.filter((m) => m.id !== puckOwner.id);
+                    const myOtherIdx = Math.max(0, otherMates.findIndex((m) => m.id === s.id));
+                    const carrierProg = (puckOwner.x - ownGoalX) * attackDir; // ~0 own goal .. ~1630 opp goal
+                    const carrierDistToOppGoal = Math.abs(oppGoalX - puckOwner.x);
+                    const carrierOnTopWing = puckOwner.y < WORLD_H / 2 - 110;
+                    const carrierOnBotWing = puckOwner.y > WORLD_H / 2 + 110;
+                    const carrierOnWing = carrierOnTopWing || carrierOnBotWing;
+                    const carrierDeepInAttack = carrierDistToOppGoal < 640;
+
+                    const carrierRank = rankedTeam.findIndex((m) => m.id === puckOwner.id);
+                    const carrierIsForwardOrWinger =
+                      puckOwner.data.role === 'Delantero' ||
+                      puckOwner.data.role === 'Extremo' ||
+                      carrierRank >= Math.max(1, rankedTeam.length - 2);
+                    const carrierIsDefender =
+                      puckOwner.data.role === 'Defensa' || (!hasExplicitDef && carrierRank === 0);
+
+                    // Positional Rotation Triggers:
+                    // A) Forward dropped deep (< midfield) -> Defender/deepest steps up into midfield/flank space!
+                    const forwardDroppedDeep = carrierIsForwardOrWinger && carrierProg < 790;
+                    // B) Defender surged past midfield -> Deepest remaining mate drops into defensive cover!
+                    const defenderPushedHigh = carrierIsDefender && carrierProg > 840;
+
+                    if (carrierOnWing && carrierDeepInAttack) {
+                      // -------- WING CROSS & CUTBACK BOX FORMATION ("centro atrás" + 2º palo + cierre atrás) --------
+                      const boxScorers = [...otherMates].sort((a, b) => depthScore(b) - depthScore(a));
+                      const cutbackStriker = boxScorers[0];
+                      const farPostRunner = boxScorers[1];
+
+                      if (cutbackStriker?.id === s.id) {
+                        // Prime cutback sweet spot in the penalty area!
+                        targetX = oppGoalX - attackDir * 212;
+                        targetY = WORLD_H / 2 + (carrierOnTopWing ? 36 : -36);
+                      } else if (farPostRunner?.id === s.id) {
+                        // Far-post attacking run ready for across-the-box pass!
+                        targetX = oppGoalX - attackDir * 150;
+                        targetY = WORLD_H / 2 + (carrierOnTopWing ? 148 : -148);
+                      } else {
+                        // Defensive balance / edge-of-box recycle option (never crowds the 6-yard box!)
+                        targetX = oppGoalX - attackDir * 475;
+                        targetY = WORLD_H / 2 + (puckOwner.y - WORLD_H / 2) * 0.34;
+                      }
+                    } else if (defenderPushedHigh && myOtherIdx === 0) {
+                      // -------- POSITIONAL SWAP: Cover behind the attacking defender! --------
+                      targetX = ownGoalX + attackDir * Math.max(360, Math.min(620, carrierProg - 380));
+                      targetY = WORLD_H / 2 + (puckOwner.y - WORLD_H / 2) * 0.25;
+                    } else if (forwardDroppedDeep && myOtherIdx === 0) {
+                      // -------- POSITIONAL SWAP: Forward dropped deep -> Defender steps up & gets open! --------
+                      allowDefOverlap = true;
+                      const openFlankSign = puckOwner.y < WORLD_H / 2 ? 1 : -1;
+                      const overlapProg = Math.max(680, Math.min(1220, carrierProg + 310));
+                      targetX = ownGoalX + attackDir * overlapProg;
+                      targetY = WORLD_H / 2 + openFlankSign * 245;
+                    } else {
+                      // -------- DYNAMIC 3-LANE ATTACK: WIDE WING RUNNER + DIAGONAL DESMARQUE + SUPPORT PIVOT --------
+                      // Pick which off-ball teammate runs the wide touchline (prefer Extremo, else most flank-oriented)
+                      const wingCandidates = otherMates.filter(
+                        (m) => !(m.data.role === 'Defensa' && !forwardDroppedDeep),
+                      );
+                      const wingRunner =
+                        wingCandidates.find((m) => m.data.role === 'Extremo') ??
+                        wingCandidates[wingCandidates.length - 1] ??
+                        otherMates[otherMates.length - 1];
+
+                      const remainingAfterWing = otherMates.filter((m) => m.id !== wingRunner?.id);
+                      const strikerRunner =
+                        remainingAfterWing.find((m) => m.data.role === 'Delantero') ??
+                        remainingAfterWing[remainingAfterWing.length - 1];
+
+                      // Decide open flank: count defenders on top vs bottom half so winger runs into FREE space!
+                      const topOppCount = opponents.filter((op) => op.y < WORLD_H / 2).length;
+                      const botOppCount = opponents.length - topOppCount;
+                      const preferredWingSign =
+                        Math.abs(puckOwner.y - WORLD_H / 2) > 95
+                          ? puckOwner.y < WORLD_H / 2
+                            ? 1
+                            : -1
+                          : topOppCount <= botOppCount
+                            ? -1
+                            : 1;
+
+                      const weave = Math.sin(now / 950 + s.slotIdx * 1.9) * 38;
+
+                      if (wingRunner?.id === s.id) {
+                        // WIDE WING RUN ("se vayan por la banda para darle pases")
+                        const desiredX = puckOwner.x + attackDir * (carrierProg < 650 ? 340 : 270);
+                        const capX = oppGoalX - attackDir * 145;
+                        targetX =
+                          attackDir > 0 ? Math.min(capX, desiredX) : Math.max(capX, desiredX);
+                        targetY =
+                          preferredWingSign < 0
+                            ? FIELD_TOP + 68 + Math.abs(weave) * 0.5
+                            : FIELD_BOTTOM - 68 - Math.abs(weave) * 0.5;
+                      } else if (strikerRunner?.id === s.id) {
+                        // DIAGONAL DESMARQUE RUN (stretches defense & opens space behind!)
+                        const desiredX = puckOwner.x + attackDir * (carrierProg < 650 ? 390 : 310);
+                        const capX = oppGoalX - attackDir * 155;
+                        targetX =
+                          attackDir > 0 ? Math.min(capX, desiredX) : Math.max(capX, desiredX);
+                        // Opposite channel from the wide winger so both flanks stay dangerous!
+                        targetY = WORLD_H / 2 - preferredWingSign * 145 + weave;
+                      } else if (isDefenderRole) {
+                        // DISCIPLINED DEFENDER SUPPORT: moves up dynamically to offer a safe passing triangle,
+                        // NEVER wanders into the opponent's penalty box!
+                        const desiredProg = Math.max(
+                          340,
+                          Math.min(960, carrierProg - 180 + (carrierProg < 520 ? 290 : 0)),
+                        );
+                        targetX = ownGoalX + attackDir * desiredProg;
+                        const oppSideFromCarrier = puckOwner.y < WORLD_H / 2 ? 1 : -1;
+                        targetY = WORLD_H / 2 + oppSideFromCarrier * 165 + weave * 0.4;
+                      } else {
+                        // DYNAMIC MIDFIELDER / SUPPORT TRIANGLE
+                        const desiredX = puckOwner.x + attackDir * 145;
+                        const capX = oppGoalX - attackDir * 250;
+                        targetX =
+                          attackDir > 0 ? Math.min(capX, desiredX) : Math.max(capX, desiredX);
+                        targetY =
+                          WORLD_H / 2 +
+                          (puckOwner.y < WORLD_H / 2 ? 125 : -125) +
+                          weave * 0.6;
+                      }
+                    }
+
+                    // -------- ACTIVE DESMARQUE STEERING: PEEL AWAY FROM MARKERS & OPEN PASS LANES --------
+                    for (const opp of opponents) {
+                      const dOppX = targetX - opp.x;
+                      const dOppY = targetY - opp.y;
+                      const dOpp = Math.hypot(dOppX, dOppY);
+                      if (dOpp < 195 && dOpp > 1) {
+                        const push = ((195 - dOpp) / 195) * 95;
+                        targetX += (dOppX / dOpp) * push * 0.45;
+                        targetY += (dOppY / dOpp) * push * 0.95;
+                      }
+
+                      // Check if opponent sits on the pass line between puckOwner and target -> shift laterally!
+                      const ldx = targetX - puckOwner.x;
+                      const ldy = targetY - puckOwner.y;
+                      const lSq = ldx * ldx + ldy * ldy;
+                      if (lSq > 4000) {
+                        const tProj = Math.max(
+                          0.12,
+                          Math.min(0.92, ((opp.x - puckOwner.x) * ldx + (opp.y - puckOwner.y) * ldy) / lSq),
+                        );
+                        const projX = puckOwner.x + ldx * tProj;
+                        const projY = puckOwner.y + ldy * tProj;
+                        const perpDist = Math.hypot(opp.x - projX, opp.y - projY);
+                        if (perpDist < 72) {
+                          const escapeDir = targetY >= opp.y ? 1 : -1;
+                          targetY += escapeDir * (78 - perpDist);
+                        }
+                      }
+                    }
+
+                    // Anti-clumping separation from other teammates
+                    for (const mate of outfieldTeammates) {
+                      if (mate.id === s.id) continue;
+                      const mdx = targetX - mate.x;
+                      const mdy = targetY - mate.y;
+                      const md = Math.hypot(mdx, mdy);
+                      if (md < 145 && md > 1) {
+                        const sep = ((145 - md) / 145) * 75;
+                        targetX += (mdx / md) * sep;
+                        targetY += (mdy / md) * sep;
+                      }
+                    }
+
+                    // Enforce strict positional discipline for Defensa (never camped high up in enemy box!)
+                    if (isDefenderRole && !allowDefOverlap) {
+                      const defCeilingX = oppGoalX - attackDir * 520;
+                      targetX =
+                        attackDir > 0
+                          ? Math.min(defCeilingX, targetX)
+                          : Math.max(defCeilingX, targetX);
+                    }
+                  } else {
+                    // ==================== SMART DEFENSIVE SHAPE & COUNTER-ATTACK POISE ====================
+                    const puckProgFromOwn = (sim.puck.x - ownGoalX) * attackDir;
+                    if (isDefenderRole) {
+                      // Stay between puck and own goal, tracking the deepest opponent threat!
+                      const defDepth = Math.max(210, Math.min(540, puckProgFromOwn * 0.44));
+                      targetX = ownGoalX + attackDir * defDepth;
+                      const dangerOpp = [...opponents].sort(
+                        (a, b) =>
+                          (a.x - ownGoalX) * attackDir - (b.x - ownGoalX) * attackDir,
+                      )[0];
+                      targetY = dangerOpp
+                        ? WORLD_H / 2 + (dangerOpp.y - WORLD_H / 2) * 0.55 + (sim.puck.y - WORLD_H / 2) * 0.22
+                        : WORLD_H / 2 + (sim.puck.y - WORLD_H / 2) * 0.52;
+                    } else if (s.data.role === 'Centro' || myRank === 1) {
+                      // Midfield shield: cuts central passing lanes
+                      const midDepth = Math.max(360, Math.min(820, puckProgFromOwn * 0.62));
+                      targetX = ownGoalX + attackDir * midDepth;
+                      targetY = WORLD_H / 2 + (sim.puck.y - WORLD_H / 2) * 0.48;
+                    } else {
+                      // Attackers drop moderately to help, while staying ready on the flank to counter-attack!
+                      const counterDepth = Math.max(540, Math.min(1060, puckProgFromOwn * 0.72 + 120));
+                      targetX = ownGoalX + attackDir * counterDepth;
+                      const flankBias = s.homeY < WORLD_H / 2 ? -180 : 180;
+                      targetY = WORLD_H / 2 + flankBias * 0.65 + (sim.puck.y - WORLD_H / 2) * 0.26;
+                    }
+                  }
+
+                  // Keep all tactical targets cleanly inside the rink boundaries
+                  targetX = Math.max(FIELD_LEFT + 58, Math.min(FIELD_RIGHT - 58, targetX));
+                  targetY = Math.max(FIELD_TOP + 48, Math.min(FIELD_BOTTOM - 48, targetY));
+
                   moveX = targetX - s.x;
                   moveY = targetY - s.y;
+                  const distToTarget = Math.hypot(moveX, moveY);
+                  wantSprint =
+                    (teamHasPuck && distToTarget > 88 && s.stamina > 22) ||
+                    (!teamHasPuck && distToTarget > 135 && s.stamina > 28);
                 }
               }
 
@@ -2360,9 +2625,15 @@ export function HockeyMatchScreen({
               s.vx *= Math.pow(0.08, dt);
               s.vy *= Math.pow(0.08, dt);
             } else {
+              const isHumanCtrl =
+                s.id === sim.controlledId &&
+                (!s.data.isGoalkeeper || sim.puck.ownerId === s.id);
               const mag = Math.hypot(moveX, moveY);
-              if (mag > 0.08) {
-                const norm = Math.min(1, mag > 1 ? 1 : mag);
+              const minThreshold = isHumanCtrl ? 0.08 : 5;
+              if (mag > minThreshold) {
+                const norm = isHumanCtrl
+                  ? Math.min(1, mag > 1 ? 1 : mag)
+                  : Math.min(1, mag / 28);
                 const dirX = moveX / mag;
                 const dirY = moveY / mag;
                 const accel = s.data.isGoalkeeper
