@@ -1,16 +1,24 @@
 import type { AnimalPlayer } from '../types/game';
 import {
   INK,
-  celCapsule,
-  celShape,
+  drawPixelSteppedCurve,
+  fillPixelPoly,
   makeRamp,
-  roundRectPath,
+  pixelLine,
+  pixelOval,
+  px,
   shadeColor,
+  shadedPixelBox,
+  symPx,
 } from './spriteArtPrimitives';
 
 /**
- * Draws the back-layer gear behind the character's torso (capes, wings, tentacles,
- * Iron Spider waldoes, shield, katanas, Rocket's ringed tail, quiver, War Machine cannon).
+ * High-Res 32-bit 2D Pixel-Art back gear (2x HD grid):
+ * Flowing capes with gold/rune trims, Doctor Strange / Watcher mystical collars,
+ * Phoenix blazing fire wings, Falcon Redwing mechanical feathers, Vulture turbine wings,
+ * Wasp golden insect wings, Doc Ock 4 articulated tentacles, Iron Spider 4 golden waldoes,
+ * Vibranium Shield, Deadpool crossed katanas, Hawkeye quiver, War Machine rotary gatling cannon,
+ * Rocket fluffy ringed tail, and Venom/Carnage symbiote tendrils.
  */
 export function drawBackGear(
   ctx: CanvasRenderingContext2D,
@@ -21,522 +29,463 @@ export function drawBackGear(
 ): void {
   const c = player.costume;
   const id = player.id;
-  const sway = Math.sin(timeSec * 3.2 + player.number * 0.6) * 2.2;
+  const ibob = Math.round(bob);
+  const sway = Math.round(Math.sin(timeSec * 3.2 + player.number * 0.6) * 4);
 
-  // 1. Billowing comic cape with pleated curves
+  // 1. Billowing sculpted 32-bit pixel-art Cape with pleats, specular folds & rune trim!
   if (c.capeColor) {
     const capeRamp = makeRamp(c.capeColor);
-    const capeW = bulky ? 19 : 16.5;
-    celShape(
-      ctx,
-      () => {
-        ctx.beginPath();
-        ctx.moveTo(-capeW * 0.72, -10 + bob);
-        ctx.lineTo(capeW * 0.72, -10 + bob);
-        ctx.bezierCurveTo(
-          capeW * 1.08 + sway * 0.4,
-          4 + bob,
-          capeW * 1.18 + sway,
-          18 + bob,
-          capeW * 0.94 + sway * 1.15,
-          25 + bob,
-        );
-        // Sculpted bottom hem wave
-        ctx.quadraticCurveTo(
-          capeW * 0.35 + sway * 0.7,
-          22.5 + bob,
-          sway * 0.5,
-          26 + bob,
-        );
-        ctx.quadraticCurveTo(
-          -capeW * 0.45 + sway * 0.3,
-          22.5 + bob,
-          -capeW * 1.05 + sway * 0.85,
-          25.5 + bob,
-        );
-        ctx.bezierCurveTo(
-          -capeW * 1.2 + sway * 0.5,
-          16 + bob,
-          -capeW * 1.06 + sway * 0.2,
-          2 + bob,
-          -capeW * 0.72,
-          -10 + bob,
-        );
-        ctx.closePath();
-      },
-      capeRamp,
-      { lineWidth: 2.0 },
-    );
+    const hw = bulky ? 31 : 27;
+    const capePts: Array<[number, number]> = [
+      [-hw + 6, -20 + ibob],
+      [hw - 6, -20 + ibob],
+      [hw + 8 + sway, 46 + ibob],
+      [Math.round(hw * 0.45) + sway, 50 + ibob],
+      [sway, 46 + ibob],
+      [-Math.round(hw * 0.45) + sway, 50 + ibob],
+      [-hw - 8 + sway, 46 + ibob],
+    ];
+    fillPixelPoly(ctx, capePts, capeRamp, { outline: true, shade: true });
 
-    // Subtle interior cape fold shadow lines
-    ctx.save();
-    ctx.strokeStyle = capeRamp.dark;
-    ctx.lineWidth = 1.4;
-    ctx.globalAlpha = 0.55;
-    ctx.beginPath();
-    ctx.moveTo(-capeW * 0.38, -2 + bob);
-    ctx.quadraticCurveTo(-capeW * 0.55 + sway * 0.5, 12 + bob, -capeW * 0.42 + sway * 0.8, 22 + bob);
-    ctx.moveTo(capeW * 0.34, -2 + bob);
-    ctx.quadraticCurveTo(capeW * 0.48 + sway * 0.5, 12 + bob, capeW * 0.4 + sway * 0.8, 22 + bob);
-    ctx.stroke();
-    ctx.restore();
+    // Rich vertical comic-book cape pleats & highlights
+    for (let dy = -12; dy <= 44; dy += 1) {
+      const t = (dy + 12) / 56;
+      const sx = Math.round(sway * t * t);
+      const spread = 1 + t * 0.35;
+      const y = dy + ibob;
+      px(ctx, Math.round(-12 * spread) + sx, y, 2, 1, capeRamp.dark);
+      px(ctx, Math.round(-10 * spread) + sx, y, 1, 1, capeRamp.light);
+      px(ctx, Math.round(10 * spread) + sx, y, 2, 1, capeRamp.dark);
+      px(ctx, Math.round(12 * spread) + sx, y, 1, 1, capeRamp.deep);
+    }
 
-    // Doctor Strange & The Watcher high upturned mystical collar
+    // Ornate golden rune hem for Doctor Strange, Odin, Heimdall, Loki, Thor, The Watcher!
+    if (
+      id === 'doctor-strange' ||
+      id === 'the-watcher' ||
+      id === 'odin' ||
+      id === 'loki' ||
+      id === 'heimdall'
+    ) {
+      const trim = id === 'loki' ? '#FACC15' : '#F59E0B';
+      px(ctx, -hw - 4 + sway, 44 + ibob, (hw + 4) * 2, 2, trim);
+    }
+
+    // Iconic towering high upturned mystical collar (Doctor Strange & The Watcher!)
     if (c.capeCollar) {
-      const collarTrim = id === 'the-watcher' ? '#FACC15' : '#F59E0B';
-      for (const side of [-1, 1] as const) {
-        ctx.save();
-        ctx.scale(side, 1);
-        celShape(
-          ctx,
-          () => {
-            ctx.beginPath();
-            ctx.moveTo(5.5, -10 + bob);
-            ctx.quadraticCurveTo(13.5, -13 + bob, 16.5, -24 + bob);
-            ctx.quadraticCurveTo(11.5, -22.5 + bob, 7.2, -16 + bob);
-            ctx.closePath();
-          },
-          capeRamp,
-          { lineWidth: 1.8 },
-        );
-        // Gold mystic edge trim
-        ctx.beginPath();
-        ctx.moveTo(16.0, -23.4 + bob);
-        ctx.quadraticCurveTo(12.8, -14.2 + bob, 6.2, -10.5 + bob);
-        ctx.lineWidth = 1.45;
-        ctx.strokeStyle = collarTrim;
-        ctx.stroke();
-        ctx.restore();
-      }
+      const trim = id === 'the-watcher' ? '#FACC15' : '#F59E0B';
+      const collarPts: Array<[number, number]> = [
+        [10, -20 + ibob],
+        [24, -24 + ibob],
+        [34, -46 + ibob],
+        [24, -48 + ibob],
+        [15, -34 + ibob],
+      ];
+      fillPixelPoly(ctx, collarPts, capeRamp, { outline: true, mirror: true });
+      // Crisp gold trim along inner/outer collar edge
+      pixelLine(ctx, 23, -47 + ibob, 33, -45 + ibob, trim, 2);
+      pixelLine(ctx, -23, -47 + ibob, -33, -45 + ibob, trim, 2);
+      pixelLine(ctx, 33, -45 + ibob, 23, -24 + ibob, trim, 2);
+      pixelLine(ctx, -33, -45 + ibob, -23, -24 + ibob, trim, 2);
     }
   }
 
-  // 2. Phoenix Force blazing layered fire wings!
+  // 2. Phoenix Force — HUGE blazing multi-layered fiery Phoenix wings!
   if (id === 'phoenix-force') {
-    const flap = Math.sin(timeSec * 5.2) * 0.14;
-    for (const side of [-1, 1] as const) {
-      ctx.save();
-      ctx.translate(side * 6, -5 + bob);
-      ctx.scale(side, 1);
-      ctx.rotate(flap);
-      // Outer fiery crimson-orange feathers
-      ctx.shadowColor = '#F97316';
-      ctx.shadowBlur = 10;
-      const wingGrad = ctx.createLinearGradient(0, -24, 34, 6);
-      wingGrad.addColorStop(0, '#FEF08A');
-      wingGrad.addColorStop(0.45, '#F97316');
-      wingGrad.addColorStop(1, '#DC2626');
-      ctx.fillStyle = wingGrad;
-      ctx.beginPath();
-      ctx.moveTo(0, 4);
-      ctx.bezierCurveTo(10, -22, 26, -30, 35, -24);
-      ctx.bezierCurveTo(28, -15, 29, -12, 33, -10);
-      ctx.bezierCurveTo(24, -4, 24, -1, 28, 3);
-      ctx.bezierCurveTo(18, 5, 16, 8, 20, 12);
-      ctx.bezierCurveTo(10, 11, 5, 9, 0, 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = '#7C2D12';
-      ctx.stroke();
+    const flap = Math.round(Math.sin(timeSec * 5.0) * 4);
+    const outerFire = makeRamp('#EA580C');
+    const midFire = makeRamp('#F97316');
+    const coreFire = makeRamp('#FDE047');
 
-      // Inner bright yellow flame feathers
-      ctx.fillStyle = '#FEF08A';
-      ctx.globalAlpha = 0.78;
-      ctx.beginPath();
-      ctx.moveTo(2, 2);
-      ctx.bezierCurveTo(10, -14, 20, -20, 26, -16);
-      ctx.bezierCurveTo(19, -7, 17, -2, 21, 2);
-      ctx.bezierCurveTo(12, 5, 6, 4, 2, 2);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
+    // Primary towering upper flame pinion
+    fillPixelPoly(
+      ctx,
+      [
+        [12, -4 + ibob],
+        [26, -24 + ibob + flap],
+        [48, -42 + ibob + flap],
+        [66, -48 + ibob + flap],
+        [56, -26 + ibob + flap],
+        [38, -10 + ibob + flap],
+        [16, 4 + ibob],
+      ],
+      outerFire,
+      { mirror: true },
+    );
+    // Mid-feathers fanning dramatically
+    fillPixelPoly(
+      ctx,
+      [
+        [14, 0 + ibob],
+        [38, -14 + ibob + flap],
+        [60, -20 + ibob + flap],
+        [48, -2 + ibob + flap],
+        [24, 10 + ibob],
+      ],
+      midFire,
+      { mirror: true },
+    );
+    // Lower flame plume
+    fillPixelPoly(
+      ctx,
+      [
+        [14, 6 + ibob],
+        [34, 4 + ibob + flap],
+        [48, 12 + ibob + flap],
+        [30, 18 + ibob + flap],
+        [14, 14 + ibob],
+      ],
+      outerFire,
+      { mirror: true },
+    );
+    // Blazing bright yellow-white inner Phoenix fire veins
+    fillPixelPoly(
+      ctx,
+      [
+        [16, -4 + ibob],
+        [34, -22 + ibob + flap],
+        [54, -36 + ibob + flap],
+        [40, -14 + ibob + flap],
+        [20, 2 + ibob],
+      ],
+      coreFire,
+      { outline: false, mirror: true },
+    );
+    symPx(ctx, 26, -22 + ibob + flap, 10, 3, '#FFFFFF');
   }
 
-  // 3. Mechanical / Insect Wings (Falcon, Vulture, Wasp)
+  // 3. Mechanical / Insect HD Pixel Wings (Falcon, Vulture, Wasp)
   if (c.hasWings) {
-    const flap = Math.sin(timeSec * (id === 'wasp' ? 18 : 4.5)) * (id === 'wasp' ? 0.22 : 0.12);
+    const flap = Math.round(
+      Math.sin(timeSec * (id === 'wasp' ? 16 : 4.5)) * (id === 'wasp' ? 5 : 4),
+    );
     const wingRamp = makeRamp(c.wingColor || '#94A3B8');
-    for (const side of [-1, 1] as const) {
-      ctx.save();
-      ctx.translate(side * 6, -5 + bob);
-      ctx.scale(side, 1);
-      ctx.rotate(flap);
 
-      if (id === 'wasp') {
-        // Translucent iridescent golden-cyan insect wings (upper + lower)
-        ctx.globalAlpha = 0.78;
-        ctx.fillStyle = '#FEF08A';
-        ctx.strokeStyle = '#CA8A04';
-        ctx.lineWidth = 1.5;
-        // Upper wing
-        ctx.beginPath();
-        ctx.moveTo(0, -1);
-        ctx.bezierCurveTo(10, -20, 28, -22, 30, -12);
-        ctx.bezierCurveTo(31, -4, 15, 2, 0, 1);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        // Lower smaller wing
-        ctx.beginPath();
-        ctx.moveTo(0, 2);
-        ctx.bezierCurveTo(12, 0, 24, 5, 22, 12);
-        ctx.bezierCurveTo(19, 17, 7, 12, 0, 5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        // Delicate wing veins
-        ctx.beginPath();
-        ctx.moveTo(2, -1);
-        ctx.quadraticCurveTo(14, -10, 26, -12);
-        ctx.moveTo(4, 3);
-        ctx.quadraticCurveTo(13, 6, 19, 9);
-        ctx.lineWidth = 0.9;
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.stroke();
-      } else {
-        // Falcon crimson-silver swept jet-feathers / Vulture emerald turbine wings
-        const accentColor = id === 'falcon' ? '#DC2626' : '#4ADE80';
-        // 3 layered sweeping wing blades
-        const blades = [
-          { y0: -2, tipX: 33, tipY: -22, midX: 16, midY: -19, h: 7.5 },
-          { y0: 2, tipX: 29, tipY: -8, midX: 15, midY: -7, h: 6.5 },
-          { y0: 5, tipX: 23, tipY: 4, midX: 12, midY: 3, h: 5.5 },
-        ];
-        for (const b of blades) {
-          celShape(
-            ctx,
-            () => {
-              ctx.beginPath();
-              ctx.moveTo(0, b.y0);
-              ctx.quadraticCurveTo(b.midX, b.midY, b.tipX, b.tipY);
-              ctx.quadraticCurveTo(b.midX + 4, b.midY + b.h * 0.9, 0, b.y0 + b.h);
-              ctx.closePath();
-            },
-            wingRamp,
-            { lineWidth: 1.65, metallic: true },
-          );
-        }
-        // Bright leading edge trim (Falcon red / Vulture neon green)
-        ctx.beginPath();
-        ctx.moveTo(1, -2);
-        ctx.quadraticCurveTo(16, -18, 32, -21);
-        ctx.lineWidth = 2.6;
-        ctx.strokeStyle = accentColor;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+    if (id === 'wasp') {
+      // Shimmering translucent-styled golden insect wings with dark venation!
+      fillPixelPoly(
+        ctx,
+        [
+          [12, -8 + ibob],
+          [32, -30 + ibob + flap],
+          [54, -34 + ibob + flap],
+          [60, -22 + ibob + flap],
+          [42, -8 + ibob + flap],
+          [16, 0 + ibob],
+        ],
+        wingRamp,
+        { mirror: true, metallic: true },
+      );
+      fillPixelPoly(
+        ctx,
+        [
+          [12, 2 + ibob],
+          [34, 4 + ibob - flap],
+          [46, 14 + ibob - flap],
+          [32, 20 + ibob - flap],
+          [14, 10 + ibob],
+        ],
+        wingRamp,
+        { mirror: true },
+      );
+      // Crisp insect wing veins
+      pixelLine(ctx, 16, -8 + ibob, 52, -28 + ibob + flap, '#FFFFFF', 2);
+      pixelLine(ctx, -16, -8 + ibob, -52, -28 + ibob + flap, '#FFFFFF', 2);
+      pixelLine(ctx, 18, -4 + ibob, 46, -16 + ibob + flap, '#A16207', 1);
+      pixelLine(ctx, -18, -4 + ibob, -46, -16 + ibob + flap, '#A16207', 1);
+    } else {
+      // Falcon EXO-7 Redwing swept crimson-silver feather blades / Vulture emerald steel turbine wings!
+      const accentCol = id === 'falcon' ? '#DC2626' : '#4ADE80';
+      const darkBlade = makeRamp(id === 'falcon' ? '#475569' : '#14532D');
+      // 3 distinct overlapping mechanical wing pinions!
+      fillPixelPoly(
+        ctx,
+        [
+          [12, -10 + ibob],
+          [34, -30 + ibob + flap],
+          [68, -44 + ibob + flap],
+          [60, -28 + ibob + flap],
+          [34, -14 + ibob + flap],
+          [16, -2 + ibob],
+        ],
+        wingRamp,
+        { mirror: true, metallic: true },
+      );
+      fillPixelPoly(
+        ctx,
+        [
+          [14, -2 + ibob],
+          [38, -14 + ibob + flap],
+          [60, -20 + ibob + flap],
+          [50, -6 + ibob + flap],
+          [28, 4 + ibob + flap],
+        ],
+        darkBlade,
+        { mirror: true, metallic: true },
+      );
+      fillPixelPoly(
+        ctx,
+        [
+          [14, 6 + ibob],
+          [34, 4 + ibob + flap],
+          [48, 6 + ibob + flap],
+          [36, 16 + ibob + flap],
+          [16, 12 + ibob],
+        ],
+        wingRamp,
+        { mirror: true, metallic: true },
+      );
+      // Glowing crimson / emerald leading edge energy strips!
+      pixelLine(ctx, 20, -18 + ibob + flap, 62, -40 + ibob + flap, accentCol, 3);
+      pixelLine(ctx, -20, -18 + ibob + flap, -62, -40 + ibob + flap, accentCol, 3);
+      if (id === 'vulture') {
+        // Spinning green wing turbine hubs!
+        pixelOval(ctx, 30, -18 + ibob + flap, 5, 5, makeRamp('#22C55E'));
+        pixelOval(ctx, -30, -18 + ibob + flap, 5, 5, makeRamp('#22C55E'));
       }
-      ctx.restore();
     }
   }
 
-  // 4. Doctor Octopus — 4 smoothly curving segmented titanium tentacles with pincers!
+  // 4. Doctor Octopus — 4 massive segmented titanium tentacles with glowing amber pincer claws!
   if (c.hasDocOckArms) {
     const steelRamp = makeRamp('#94A3B8');
-    const arms = [
-      { side: -1, y0: -6, cx1: -19, cy1: -24, tipX: -32, tipY: -18, phase: 0 },
-      { side: 1, y0: -6, cx1: 19, cy1: -24, tipX: 32, tipY: -18, phase: 1.7 },
-      { side: -1, y0: 2, cx1: -22, cy1: -3, tipX: -31, tipY: 11, phase: 3.1 },
-      { side: 1, y0: 2, cx1: 22, cy1: -3, tipX: 31, tipY: 11, phase: 4.5 },
-    ];
-    for (const a of arms) {
-      const wave = Math.sin(timeSec * 3.4 + a.phase) * 3.2;
-      const tx = a.tipX;
-      const ty = a.tipY + wave;
-      const cx1 = a.cx1;
-      const cy1 = a.cy1 + wave * 0.5;
+    const w1 = Math.round(Math.sin(timeSec * 3.5) * 4);
+    const w2 = Math.round(Math.cos(timeSec * 3.5) * 4);
 
-      // Dark outer tube ink + metallic core
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(a.side * 6, a.y0 + bob);
-      ctx.quadraticCurveTo(cx1, cy1 + bob, tx, ty + bob);
-      ctx.lineWidth = 7.0;
-      ctx.strokeStyle = INK;
-      ctx.stroke();
-      ctx.lineWidth = 4.2;
-      ctx.strokeStyle = steelRamp.base;
-      ctx.stroke();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = steelRamp.spec;
-      ctx.stroke();
-
-      // Articulated segment rings along Bezier curve
-      for (const t of [0.28, 0.52, 0.76]) {
-        const mt = 1 - t;
-        const px = mt * mt * (a.side * 6) + 2 * mt * t * cx1 + t * t * tx;
-        const py = mt * mt * (a.y0 + bob) + 2 * mt * t * (cy1 + bob) + t * t * (ty + bob);
-        ctx.beginPath();
-        ctx.arc(px, py, 2.3, 0, Math.PI * 2);
-        ctx.fillStyle = '#334155';
-        ctx.fill();
-        ctx.lineWidth = 1.1;
-        ctx.strokeStyle = INK;
-        ctx.stroke();
-      }
-
-      // 3-prong mechanical claw pincer at tip
-      const ang = Math.atan2(ty - cy1, tx - cx1);
-      ctx.translate(tx, ty + bob);
-      ctx.rotate(ang);
-      ctx.fillStyle = '#CBD5E1';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.4;
-      for (const clawDir of [-1, 1] as const) {
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(4.5, clawDir * 4.2, 8.2, clawDir * 2.2);
-        ctx.lineTo(4.5, clawDir * 1.2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
-      // Glowing amber claw core
-      ctx.beginPath();
-      ctx.arc(1.2, 0, 2.0, 0, Math.PI * 2);
-      ctx.fillStyle = '#FACC15';
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+    // Upper pair arching high over shoulders
+    drawPixelSteppedCurve(
+      ctx,
+      [
+        [14, -12 + ibob, 8],
+        [34, -36 + ibob + w1, 8],
+        [56, -42 + ibob + w1, 7],
+        [64, -30 + ibob + w1, 6],
+      ],
+      steelRamp,
+      { mirror: true, metallic: true },
+    );
+    // Lower pair fanning out dynamically
+    drawPixelSteppedCurve(
+      ctx,
+      [
+        [14, 4 + ibob, 8],
+        [38, -2 + ibob + w2, 8],
+        [56, 14 + ibob + w2, 7],
+        [62, 24 + ibob + w2, 6],
+      ],
+      steelRamp,
+      { mirror: true, metallic: true },
+    );
+    // Segmented metallic ring joints along tentacles
+    for (const [jx, jy] of [
+      [26, -24 + ibob + w1],
+      [44, -38 + ibob + w1],
+      [30, 0 + ibob + w2],
+      [48, 8 + ibob + w2],
+    ]) {
+      symPx(ctx, jx, jy, 2, 7, '#334155');
+    }
+    // Mechanical 3-prong claw pincers + glowing amber sensor eye!
+    for (const [cx, cy] of [
+      [64, -30 + ibob + w1],
+      [62, 24 + ibob + w2],
+    ]) {
+      fillPixelPoly(
+        ctx,
+        [
+          [cx, cy - 2],
+          [cx + 12, cy - 9],
+          [cx + 14, cy - 5],
+          [cx + 4, cy + 1],
+        ],
+        makeRamp('#CBD5E1'),
+        { mirror: true, metallic: true },
+      );
+      fillPixelPoly(
+        ctx,
+        [
+          [cx, cy + 5],
+          [cx + 12, cy + 12],
+          [cx + 14, cy + 8],
+          [cx + 4, cy + 3],
+        ],
+        makeRamp('#CBD5E1'),
+        { mirror: true, metallic: true },
+      );
+      symPx(ctx, cx + 1, cy + 1, 4, 4, '#FACC15');
+      symPx(ctx, cx + 2, cy + 2, 2, 2, '#FFFFFF');
     }
   }
 
-  // 5. Iron Spider — 4 gleaming articulated golden nanotech waldo legs!
+  // 5. Iron Spider — 4 sleek articulated golden nanotech waldo legs!
   if (c.hasIronSpiderLegs) {
     const goldRamp = makeRamp('#FACC15');
-    const legs = [
-      { side: -1, y0: -7, kneeX: -20, kneeY: -33, tipX: -34, tipY: -12, phase: 0 },
-      { side: 1, y0: -7, kneeX: 20, kneeY: -33, tipX: 34, tipY: -12, phase: 1.5 },
-      { side: -1, y0: -2, kneeX: -23, kneeY: -18, tipX: -32, tipY: 9, phase: 2.8 },
-      { side: 1, y0: -2, kneeX: 23, kneeY: -18, tipX: 32, tipY: 9, phase: 4.1 },
-    ];
-    for (const l of legs) {
-      const w = Math.sin(timeSec * 3.8 + l.phase) * 2.2;
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      // Bold ink silhouette
-      ctx.beginPath();
-      ctx.moveTo(l.side * 5, l.y0 + bob);
-      ctx.lineTo(l.kneeX, l.kneeY + bob + w * 0.5);
-      ctx.lineTo(l.tipX, l.tipY + bob + w);
-      ctx.lineWidth = 5.2;
-      ctx.strokeStyle = INK;
-      ctx.stroke();
-      // Gleaming gold nanotech limb
-      ctx.lineWidth = 2.9;
-      ctx.strokeStyle = goldRamp.base;
-      ctx.stroke();
-      ctx.lineWidth = 1.1;
-      ctx.strokeStyle = goldRamp.spec;
-      ctx.stroke();
-      // Crimson-gold joint pivot dot
-      ctx.beginPath();
-      ctx.arc(l.kneeX, l.kneeY + bob + w * 0.5, 2.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#B91C1C';
-      ctx.fill();
-      ctx.lineWidth = 1.2;
-      ctx.strokeStyle = INK;
-      ctx.stroke();
-      ctx.restore();
-    }
+    const w = Math.round(Math.sin(timeSec * 3.8) * 4);
+    drawPixelSteppedCurve(
+      ctx,
+      [
+        [12, -14 + ibob, 6],
+        [34, -56 + ibob + w, 6],
+        [60, -24 + ibob + w, 4],
+        [64, -12 + ibob + w, 2],
+      ],
+      goldRamp,
+      { mirror: true, metallic: true },
+    );
+    drawPixelSteppedCurve(
+      ctx,
+      [
+        [12, -2 + ibob, 6],
+        [42, -26 + ibob - w, 6],
+        [62, 14 + ibob - w, 4],
+        [64, 24 + ibob - w, 2],
+      ],
+      goldRamp,
+      { mirror: true, metallic: true },
+    );
+    // Crimson-gold metallic nanotech knee joints
+    shadedPixelBox(ctx, 31, -58 + ibob + w, 8, 8, makeRamp('#B91C1C'), { metallic: true });
+    shadedPixelBox(ctx, -39, -58 + ibob + w, 8, 8, makeRamp('#B91C1C'), { metallic: true });
+    shadedPixelBox(ctx, 39, -28 + ibob - w, 8, 8, makeRamp('#B91C1C'), { metallic: true });
+    shadedPixelBox(ctx, -47, -28 + ibob - w, 8, 8, makeRamp('#B91C1C'), { metallic: true });
   }
 
-  // 6. Captain America / Taskmaster iconic circular Vibranium Shield on back!
+  // 6. Captain America / Taskmaster — BIG gleaming concentric Vibranium Shield!
   if (c.hasShieldBack) {
     const isTask = id === 'taskmaster';
-    const sx = -11.5;
-    const sy = -1 + bob;
-    const r = 12.2;
-    ctx.save();
-    // Outer ring
-    ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
-    ctx.fillStyle = isTask ? '#F97316' : '#DC2626';
-    ctx.fill();
-    ctx.lineWidth = 2.0;
-    ctx.strokeStyle = INK;
-    ctx.stroke();
-    // White ring
-    ctx.beginPath();
-    ctx.arc(sx, sy, r * 0.76, 0, Math.PI * 2);
-    ctx.fillStyle = '#F8FAFC';
-    ctx.fill();
-    // Inner red/blue ring
-    ctx.beginPath();
-    ctx.arc(sx, sy, r * 0.54, 0, Math.PI * 2);
-    ctx.fillStyle = isTask ? '#1D4ED8' : '#DC2626';
-    ctx.fill();
-    // Center circle
-    ctx.beginPath();
-    ctx.arc(sx, sy, r * 0.34, 0, Math.PI * 2);
-    ctx.fillStyle = isTask ? '#F8FAFC' : '#1D4ED8';
-    ctx.fill();
-    // Crisp 5-point star / T crest
-    ctx.fillStyle = isTask ? '#1D4ED8' : '#FFFFFF';
-    drawStarPath(ctx, sx, sy, 5, r * 0.27, r * 0.12);
-    ctx.fill();
-    // Specular metallic sheen arc
-    ctx.beginPath();
-    ctx.arc(sx, sy, r * 0.88, -2.5, -1.2);
-    ctx.lineWidth = 1.8;
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.stroke();
-    ctx.restore();
+    const sx = -24;
+    const sy = -2 + ibob;
+    pixelOval(ctx, sx, sy, 22, 22, makeRamp(isTask ? '#F97316' : '#DC2626'), { metallic: true });
+    pixelOval(ctx, sx, sy, 17, 17, makeRamp('#F8FAFC'), { outline: false, metallic: true });
+    pixelOval(ctx, sx, sy, 12, 12, makeRamp(isTask ? '#1D4ED8' : '#DC2626'), { outline: false });
+    pixelOval(ctx, sx, sy, 8, 8, makeRamp(isTask ? '#F8FAFC' : '#1D4ED8'), { outline: false });
+    // Sharp 5-point pixel star in center!
+    const starCol = isTask ? '#1D4ED8' : '#FFFFFF';
+    fillPixelPoly(
+      ctx,
+      [
+        [sx, sy - 7],
+        [sx + 2, sy - 2],
+        [sx + 7, sy - 2],
+        [sx + 3, sy + 1],
+        [sx + 4, sy + 6],
+        [sx, sy + 3],
+        [sx - 4, sy + 6],
+        [sx - 3, sy + 1],
+        [sx - 7, sy - 2],
+        [sx - 2, sy - 2],
+      ],
+      makeRamp(starCol),
+      { outline: false, shade: false },
+    );
   }
 
-  // 7. Deadpool's iconic crossed silver katanas behind shoulders!
+  // 7. Deadpool's iconic crossed pixel katanas strapped behind shoulders!
   if (c.hasKatanas) {
-    for (const side of [-1, 1] as const) {
-      ctx.save();
-      ctx.translate(side * 10, -13 + bob);
-      ctx.rotate(side * 0.52);
-      // Scabbard / blade
-      celCapsule(ctx, 0, -9, 0, 12, 1.8, makeRamp('#CBD5E1'), 1.5, true);
-      // Crossguard (tsuba)
-      ctx.fillStyle = '#FACC15';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.2;
-      roundRectPath(ctx, -3.5, -10.5, 7, 2.2, 1);
-      ctx.fill();
-      ctx.stroke();
-      // Wrapped hilt
-      celCapsule(ctx, 0, -17, 0, -11, 1.7, makeRamp('#1E293B'), 1.4);
-      ctx.restore();
-    }
+    drawPixelSteppedCurve(
+      ctx,
+      [
+        [10, -14 + ibob, 5],
+        [32, -46 + ibob, 5],
+      ],
+      makeRamp('#CBD5E1'),
+      { mirror: true, metallic: true },
+    );
+    // Golden tsuba handguard + diamond-wrapped crimson-black tsuka hilts!
+    symPx(ctx, 25, -40 + ibob, 9, 4, INK);
+    symPx(ctx, 26, -39 + ibob, 7, 2, '#FACC15');
+    symPx(ctx, 29, -52 + ibob, 7, 11, INK);
+    symPx(ctx, 30, -51 + ibob, 5, 9, '#1E293B');
+    symPx(ctx, 31, -50 + ibob, 3, 2, '#DC2626');
+    symPx(ctx, 31, -46 + ibob, 3, 2, '#DC2626');
   }
 
-  // 8. Hawkeye's purple arrow quiver with fletched arrows on back!
+  // 8. Hawkeye's tactical purple quiver packed with fletched trick arrows!
   if (id === 'hawkeye') {
-    ctx.save();
-    ctx.translate(-9.5, -9 + bob);
-    ctx.rotate(-0.42);
-    celShape(
-      ctx,
-      () => roundRectPath(ctx, -3.2, -5, 6.4, 18, 2.4),
-      makeRamp('#4C1D95'),
-      { lineWidth: 1.7 },
-    );
-    // 3 arrow shafts + purple fletching feathers
-    for (const ax of [-1.8, 0, 1.8]) {
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(ax, -5);
-      ctx.lineTo(ax, -12.5);
-      ctx.stroke();
-      ctx.fillStyle = '#C084FC';
-      ctx.beginPath();
-      ctx.moveTo(ax, -13.2);
-      ctx.lineTo(ax - 1.8, -9.5);
-      ctx.lineTo(ax + 1.8, -9.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
+    shadedPixelBox(ctx, -28, -28 + ibob, 12, 30, makeRamp('#4C1D95'));
+    px(ctx, -27, -22 + ibob, 10, 2, '#A855F7');
+    px(ctx, -27, -10 + ibob, 10, 2, '#A855F7');
+    for (const ax of [-27, -23, -19]) {
+      px(ctx, ax, -42 + ibob, 2, 14, '#E2E8F0');
+      fillPixelPoly(
+        ctx,
+        [
+          [ax - 2, -44 + ibob],
+          [ax + 1, -48 + ibob],
+          [ax + 4, -44 + ibob],
+          [ax + 1, -38 + ibob],
+        ],
+        makeRamp('#C084FC'),
+      );
     }
-    ctx.restore();
   }
 
-  // 9. War Machine's signature shoulder-mounted rotary minigun!
+  // 9. War Machine's signature shoulder-mounted rotary gatling cannon!
   if (id === 'war-machine') {
-    ctx.save();
-    ctx.translate(-12.5, -15 + bob);
-    // Articulated turret mount
-    celCapsule(ctx, 4, 7, 0, 0, 2.2, makeRamp('#475569'), 1.5, true);
-    // Cannon housing
-    celShape(
-      ctx,
-      () => roundRectPath(ctx, -7, -3.5, 11, 6.5, 2.0),
-      makeRamp('#334155'),
-      { lineWidth: 1.6, metallic: true },
-    );
-    // Twin rotary barrels pointing forward-up
-    celCapsule(ctx, 3, -2.0, 10.5, -3.5, 1.3, makeRamp('#94A3B8'), 1.3, true);
-    celCapsule(ctx, 3, 1.2, 10.5, -0.3, 1.3, makeRamp('#94A3B8'), 1.3, true);
-    // Glowing red laser sight dot
-    ctx.beginPath();
-    ctx.arc(4, -3.4, 1.3, 0, Math.PI * 2);
-    ctx.fillStyle = '#EF4444';
-    ctx.fill();
-    ctx.restore();
+    // Support arm & receiver housing
+    shadedPixelBox(ctx, -22, -24 + ibob, 7, 12, makeRamp('#475569'), { metallic: true });
+    shadedPixelBox(ctx, -36, -38 + ibob, 22, 13, makeRamp('#334155'), { metallic: true });
+    // Triple rotating steel minigun barrels!
+    shadedPixelBox(ctx, -14, -37 + ibob, 17, 3, makeRamp('#CBD5E1'), { metallic: true, chamfer: false });
+    shadedPixelBox(ctx, -14, -33 + ibob, 17, 3, makeRamp('#94A3B8'), { metallic: true, chamfer: false });
+    shadedPixelBox(ctx, -14, -29 + ibob, 17, 3, makeRamp('#CBD5E1'), { metallic: true, chamfer: false });
+    px(ctx, -3, -38 + ibob, 3, 13, '#1E293B'); // barrel clamp ring
+    px(ctx, -30, -40 + ibob, 5, 2, '#EF4444'); // glowing red targeting sensor!
   }
 
-  // 10. Rocket Raccoon's big fluffy curved brown-and-black ringed tail!
+  // 10. Rocket Raccoon's big fluffy curved brown-and-black ringed raccoon tail!
   if (id === 'rocket') {
-    const wag = Math.sin(timeSec * 5.4) * 3.0;
-    const furRamp = makeRamp('#78350F');
-    ctx.save();
-    celShape(
+    const wag = Math.round(Math.sin(timeSec * 5.2) * 4);
+    drawPixelSteppedCurve(
       ctx,
-      () => {
-        ctx.beginPath();
-        ctx.moveTo(-6, 12 + bob);
-        ctx.bezierCurveTo(-18, 14 + bob, -28, 6 + bob + wag, -25, -4 + bob + wag);
-        ctx.bezierCurveTo(-22, -10 + bob + wag, -14, -7 + bob + wag * 0.6, -15, 2 + bob + wag * 0.4);
-        ctx.bezierCurveTo(-15, 7 + bob, -10, 8 + bob, -5, 7 + bob);
-        ctx.closePath();
-      },
-      furRamp,
-      { lineWidth: 1.9 },
+      [
+        [-12, 18 + ibob, 10],
+        [-30, 16 + ibob, 12],
+        [-45, 4 + ibob + wag, 12],
+        [-44, -10 + ibob + wag, 10],
+        [-38, -16 + ibob + wag, 7],
+      ],
+      makeRamp('#854D0E'),
+      { mirror: false },
     );
-    // Iconic dark charcoal rings on Rocket's fluffy tail
-    ctx.strokeStyle = '#1C1917';
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-14, 10.5 + bob);
-    ctx.lineTo(-16.5, 5.5 + bob);
-    ctx.moveTo(-20.5, 6.5 + bob + wag * 0.5);
-    ctx.lineTo(-23.5, 2.0 + bob + wag * 0.6);
-    ctx.moveTo(-22.5, -1.5 + bob + wag * 0.9);
-    ctx.lineTo(-18.5, -4.5 + bob + wag * 0.9);
-    ctx.stroke();
-    ctx.restore();
+    // Bold charcoal raccoon tail rings!
+    px(ctx, -28, 15 + ibob, 5, 11, '#1C1917');
+    px(ctx, -40, 6 + ibob + wag, 9, 5, '#1C1917');
+    px(ctx, -44, -4 + ibob + wag, 9, 5, '#1C1917');
+    px(ctx, -40, -14 + ibob + wag, 6, 4, '#1C1917');
   }
 
-  // 11. Venom & Carnage undulating symbiote tendrils behind shoulders!
+  // 11. Venom & Carnage writhing symbiote tendrils!
   if (id === 'venom' || id === 'carnage') {
     const isVenom = id === 'venom';
-    const tendrilColor = isVenom ? '#09090B' : '#991B1B';
-    const highlight = isVenom ? '#475569' : '#EF4444';
-    for (const side of [-1, 1] as const) {
-      const w = Math.sin(timeSec * 4.6 + side * 1.4) * 3.5;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(side * 10, -4 + bob);
-      ctx.bezierCurveTo(
-        side * 22,
-        -12 + bob + w,
-        side * 26,
-        -24 + bob - w * 0.6,
-        side * 29,
-        -16 + bob + w,
-      );
-      ctx.bezierCurveTo(
-        side * 24,
-        -16 + bob - w * 0.3,
-        side * 20,
-        -5 + bob + w * 0.4,
-        side * 9,
-        2 + bob,
-      );
-      ctx.closePath();
-      ctx.fillStyle = tendrilColor;
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = highlight;
-      ctx.stroke();
-      ctx.restore();
-    }
+    const w = Math.round(Math.sin(timeSec * 4.5) * 4);
+    const tendrilRamp = makeRamp(isVenom ? '#18181B' : '#B91C1C');
+    drawPixelSteppedCurve(
+      ctx,
+      [
+        [20, -6 + ibob, 7],
+        [40, -24 + ibob + w, 6],
+        [56, -40 + ibob - w, 4],
+        [62, -28 + ibob + w, 2],
+      ],
+      tendrilRamp,
+      { mirror: true },
+    );
+    drawPixelSteppedCurve(
+      ctx,
+      [
+        [20, 6 + ibob, 5],
+        [38, 10 + ibob - w, 4],
+        [52, 2 + ibob + w, 2],
+      ],
+      tendrilRamp,
+      { mirror: true },
+    );
   }
 }
 
 /**
- * Draws special under-skate vehicles (Silver Surfer's gleaming board, Green Goblin's bat glider).
+ * High-Res 32-bit Pixel-Art under-skate hover vehicles (Silver Surfer Cosmic Board, Green Goblin Bat-Glider).
  */
 export function drawUnderSkateVehicle(
   ctx: CanvasRenderingContext2D,
@@ -545,53 +494,56 @@ export function drawUnderSkateVehicle(
   bob: number,
 ): void {
   const id = player.id;
+  const hover = Math.round(Math.sin(timeSec * 4.5) * 2);
+  const gy = 54 + Math.round(bob * 0.3) + hover;
+
   if (id === 'silver-surfer') {
-    const hover = Math.sin(timeSec * 4) * 1.2;
-    celShape(
+    fillPixelPoly(
       ctx,
-      () => {
-        ctx.beginPath();
-        ctx.ellipse(1, 28.5 + bob * 0.3 + hover, 23, 4.4, -0.04, 0, Math.PI * 2);
-      },
-      makeRamp('#CBD5E1'),
-      { lineWidth: 1.9, metallic: true, lightX: -5, lightY: 27 + hover, lightRx: 11, lightRy: 1.5 },
+      [
+        [-46, gy],
+        [-28, gy - 7],
+        [28, gy - 7],
+        [48, gy],
+        [28, gy + 7],
+        [-28, gy + 7],
+      ],
+      makeRamp('#E2E8F0'),
+      { metallic: true },
     );
+    px(ctx, -26, gy - 4, 34, 2, '#FFFFFF');
+    px(ctx, -32, gy + 2, 52, 2, '#38BDF8');
   } else if (id === 'green-goblin') {
-    const hover = Math.sin(timeSec * 5.2) * 1.5;
-    const gy = 28 + bob * 0.3 + hover;
-    // Glowing orange thruster jets
-    ctx.save();
-    ctx.fillStyle = '#F97316';
-    ctx.shadowColor = '#F97316';
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.ellipse(-6, gy + 3.2, 3.2, 2.2, 0, 0, Math.PI * 2);
-    ctx.ellipse(6, gy + 3.2, 3.2, 2.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    // Bat-winged purple-silver glider
-    celShape(
+    // Blazing twin jet-thruster flames!
+    const flicker = Math.sin(timeSec * 20) > 0 ? 3 : 0;
+    symPx(ctx, 8, gy + 5, 7, 5 + flicker, '#F97316');
+    symPx(ctx, 10, gy + 6, 3, 4 + flicker, '#FEF08A');
+    // Bat-winged purple-and-steel Goblin Glider!
+    fillPixelPoly(
       ctx,
-      () => {
-        ctx.beginPath();
-        ctx.moveTo(0, gy - 3.2);
-        ctx.lineTo(13, gy - 1.5);
-        ctx.lineTo(24, gy - 4.5);
-        ctx.lineTo(18, gy + 2.8);
-        ctx.lineTo(0, gy + 3.5);
-        ctx.lineTo(-18, gy + 2.8);
-        ctx.lineTo(-24, gy - 4.5);
-        ctx.lineTo(-13, gy - 1.5);
-        ctx.closePath();
-      },
+      [
+        [-44, gy - 9],
+        [-26, gy - 4],
+        [0, gy - 6],
+        [26, gy - 4],
+        [44, gy - 9],
+        [48, gy + 2],
+        [32, gy + 6],
+        [0, gy + 4],
+        [-32, gy + 6],
+        [-48, gy + 2],
+      ],
       makeRamp('#64748B'),
-      { lineWidth: 1.8, metallic: true },
+      { metallic: true },
     );
+    shadedPixelBox(ctx, -10, gy - 5, 20, 8, makeRamp('#7E22CE'));
+    symPx(ctx, 36, gy - 6, 6, 3, '#E2E8F0');
   }
 }
 
 /**
- * Draws crisp vector chest emblems on the character's torso.
+ * Character-specific full torso armor, suit panels, straps & emblems (2x HD grid!)
+ * Makes EVERY Avenger unmistakable even from their body silhouette and costume alone!
  */
 export function drawChestEmblem(
   ctx: CanvasRenderingContext2D,
@@ -602,601 +554,675 @@ export function drawChestEmblem(
   const emblem = player.costume.chestEmblem;
   const id = player.id;
   const c = player.costume;
+  const icy = Math.round(cy);
 
-  ctx.save();
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
+  // ==================== CHARACTER-BESPOKE FULL TORSO SUITS ====================
 
-  // Special character torso details independent of chestEmblem
-  if (id === 'black-widow') {
-    // Crimson hourglass buckle at waist + gold chest zipper highlight
-    ctx.beginPath();
-    ctx.moveTo(0, cy - 5.5);
-    ctx.lineTo(0, cy + 5.5);
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = '#374151';
-    ctx.stroke();
-    ctx.fillStyle = '#EF4444';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(-2.6, cy + 5.0);
-    ctx.lineTo(2.6, cy + 5.0);
-    ctx.lineTo(0, cy + 7.4);
-    ctx.lineTo(2.6, cy + 9.8);
-    ctx.lineTo(-2.6, cy + 9.8);
-    ctx.lineTo(0, cy + 7.4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+  if (id === 'iron-man' || id === 'war-machine') {
+    const isWM = id === 'war-machine';
+    const plateRamp = makeRamp(isWM ? '#94A3B8' : '#FACC15');
+    const darkLine = isWM ? '#1E293B' : '#7F1D1D';
+    // Sculpted Mk85 armored pectoral & rib plates!
+    symPx(ctx, 4, icy - 13, torsoW - 6, 9, darkLine);
+    symPx(ctx, 5, icy - 12, torsoW - 8, 7, isWM ? '#475569' : '#DC2626');
+    // Gold/silver shoulder yoke & abdominal rib segments
+    symPx(ctx, torsoW - 7, icy - 16, 6, 12, plateRamp.base);
+    symPx(ctx, torsoW - 7, icy - 16, 2, 10, plateRamp.spec);
+    px(ctx, -torsoW + 5, icy + 4, (torsoW - 5) * 2, 3, plateRamp.base);
+    px(ctx, -torsoW + 7, icy + 9, (torsoW - 7) * 2, 3, plateRamp.dark);
+    // Glowing Arc Reactor in center!
+    const glow = isWM ? '#EF4444' : '#38BDF8';
+    pixelOval(ctx, 0, icy - 4, 7, 7, makeRamp('#1E293B'), { metallic: true });
+    pixelOval(ctx, 0, icy - 4, 5, 5, makeRamp(glow), { outline: false });
+    px(ctx, -2, icy - 6, 4, 4, '#FFFFFF');
+    return;
   }
 
-  if (id === 'luke-cage') {
-    // Signature heavy silver chain belt
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 2.6;
-    ctx.setLineDash([2.8, 1.4]);
-    ctx.beginPath();
-    ctx.moveTo(-torsoW * 0.8, cy + 8.0);
-    ctx.lineTo(torsoW * 0.8, cy + 8.0);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  if (id === 'shocker') {
-    // Iconic brown diamond-quilted lattice across torso
-    ctx.strokeStyle = '#78350F';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    for (let dx = -8; dx <= 8; dx += 5.5) {
-      ctx.moveTo(dx - 4, cy - 6);
-      ctx.lineTo(dx + 4, cy + 6);
-      ctx.moveTo(dx + 4, cy - 6);
-      ctx.lineTo(dx - 4, cy + 6);
+  if (id === 'spider-man' || id === 'miles-morales' || id === 'iron-spider') {
+    const isMiles = id === 'miles-morales';
+    const isIron = id === 'iron-spider';
+    if (id === 'spider-man') {
+      // Classic royal-blue side panels + red webbed central V-plastron!
+      symPx(ctx, torsoW - 8, icy - 6, 8, 22, '#1D4ED8');
+      symPx(ctx, torsoW - 8, icy - 6, 1, 22, INK);
+      // Crisp subtle web grid across red chest
+      px(ctx, -torsoW + 8, icy - 10, (torsoW - 8) * 2, 1, 'rgba(7,11,20,0.45)');
+      px(ctx, -torsoW + 8, icy - 3, (torsoW - 8) * 2, 1, 'rgba(7,11,20,0.45)');
+      px(ctx, -torsoW + 8, icy + 4, (torsoW - 8) * 2, 1, 'rgba(7,11,20,0.45)');
+      px(ctx, 0, icy - 16, 1, 30, 'rgba(7,11,20,0.45)');
+    } else if (isMiles) {
+      // Iconic Miles Morales crimson upper-shoulder V-yoke!
+      fillPixelPoly(
+        ctx,
+        [
+          [-torsoW + 1, icy - 17],
+          [torsoW - 1, icy - 17],
+          [torsoW - 1, icy - 8],
+          [0, icy + 2],
+          [-torsoW + 1, icy - 8],
+        ],
+        makeRamp('#DC2626'),
+        { outline: false },
+      );
+      pixelLine(ctx, -torsoW + 1, icy - 8, 0, icy + 2, INK, 1);
+      pixelLine(ctx, torsoW - 1, icy - 8, 0, icy + 2, INK, 1);
+    } else if (isIron) {
+      // Metallic dark navy rib flanks + HUGE golden wrapping nanotech spider!
+      symPx(ctx, torsoW - 7, icy - 4, 7, 19, '#1E3A8A');
+      px(ctx, -torsoW + 2, icy - 14, (torsoW - 2) * 2, 2, '#FACC15');
     }
-    ctx.stroke();
+
+    // Crisp iconic spider emblem!
+    const col = isIron ? '#FACC15' : isMiles ? '#EF4444' : '#070B14';
+    const big = isIron;
+    px(ctx, -2, icy - 7, 4, 4, col);
+    px(ctx, -3, icy - 3, 6, 7, col);
+    // 8 articulated crisp pixel spider legs!
+    const reach = big ? 13 : 9;
+    pixelLine(ctx, 3, icy - 5, reach, icy - 12, col, big ? 2 : 1);
+    pixelLine(ctx, -3, icy - 5, -reach, icy - 12, col, big ? 2 : 1);
+    pixelLine(ctx, 3, icy - 3, reach + 2, icy - 5, col, big ? 2 : 1);
+    pixelLine(ctx, -3, icy - 3, -(reach + 2), icy - 5, col, big ? 2 : 1);
+    pixelLine(ctx, 3, icy, reach + 1, icy + 4, col, big ? 2 : 1);
+    pixelLine(ctx, -3, icy, -(reach + 1), icy + 4, col, big ? 2 : 1);
+    pixelLine(ctx, 2, icy + 3, reach - 2, icy + 10, col, big ? 2 : 1);
+    pixelLine(ctx, -2, icy + 3, -(reach - 2), icy + 10, col, big ? 2 : 1);
+    return;
   }
 
-  if (id === 'thanos') {
-    // Monumental sculpted golden warlord chest plates
-    celShape(
+  if (id === 'captain-america') {
+    // Classic red & white vertical abdominal stripes!
+    for (let i = -3; i <= 2; i++) {
+      px(ctx, i * 5 + 1, icy + 3, 5, 11, Math.abs(i) % 2 === 0 ? '#DC2626' : '#F8FAFC');
+    }
+    px(ctx, -16, icy + 3, 32, 1, INK);
+    // Tactical brown leather chest harness straps!
+    symPx(ctx, 11, icy - 16, 3, 19, '#78350F');
+    // Bold crisp 5-point white pixel Star!
+    fillPixelPoly(
       ctx,
-      () => {
-        ctx.beginPath();
-        ctx.moveTo(-torsoW * 0.85, cy - 6.5);
-        ctx.lineTo(torsoW * 0.85, cy - 6.5);
-        ctx.lineTo(torsoW * 0.65, cy + 3.5);
-        ctx.lineTo(0, cy + 6.5);
-        ctx.lineTo(-torsoW * 0.65, cy + 3.5);
-        ctx.closePath();
-      },
-      makeRamp('#FACC15'),
-      { lineWidth: 1.5, metallic: true },
+      [
+        [0, icy - 14],
+        [3, icy - 7],
+        [10, icy - 7],
+        [4, icy - 3],
+        [6, icy + 3],
+        [0, icy - 1],
+        [-6, icy + 3],
+        [-4, icy - 3],
+        [-10, icy - 7],
+        [-3, icy - 7],
+      ],
+      makeRamp('#FFFFFF'),
+      { outline: true, shade: false },
     );
-    ctx.restore();
+    return;
+  }
+
+  if (id === 'deadpool') {
+    // Iconic crimson-and-black Deadpool chest panels + tactical X-straps + Deadpool belt buckle!
+    symPx(ctx, torsoW - 8, icy - 15, 8, 29, '#111827');
+    pixelLine(ctx, -torsoW + 3, icy - 15, torsoW - 3, icy + 12, '#334155', 3);
+    pixelLine(ctx, torsoW - 3, icy - 15, -torsoW + 3, icy + 12, '#334155', 3);
+    // Tactical brown leather belt pouches + red/black Deadpool emblem buckle!
+    symPx(ctx, 8, icy + 12, 6, 6, '#78350F');
+    pixelOval(ctx, 0, icy + 15, 5, 5, makeRamp('#DC2626'));
+    px(ctx, -3, icy + 13, 2, 4, '#0F172A');
+    px(ctx, 1, icy + 13, 2, 4, '#0F172A');
+    px(ctx, -3, icy + 14, 1, 2, '#FFFFFF');
+    px(ctx, 2, icy + 14, 1, 2, '#FFFFFF');
     return;
   }
 
   if (id === 'wolverine') {
-    // Iconic jet-black tiger stripes on sides of yellow chest!
-    ctx.fillStyle = '#0F172A';
-    for (const side of [-1, 1] as const) {
-      for (const dy of [-3.2, 0.8, 4.4]) {
-        ctx.beginPath();
-        ctx.moveTo(side * (torsoW * 0.88), cy + dy - 1.1);
-        ctx.lineTo(side * (torsoW * 0.34), cy + dy + 0.2);
-        ctx.lineTo(side * (torsoW * 0.84), cy + dy + 1.4);
-        ctx.closePath();
-        ctx.fill();
+    // Iconic jet-black curved tiger stripes along yellow torso sides + red-X belt buckle!
+    for (const dy of [-10, -2, 6]) {
+      fillPixelPoly(
+        ctx,
+        [
+          [torsoW - 1, icy + dy - 2],
+          [torsoW - 12, icy + dy + 1],
+          [torsoW - 1, icy + dy + 4],
+        ],
+        makeRamp('#0F172A'),
+        { outline: false, shade: false, mirror: true },
+      );
+    }
+    // Red-and-black X-Men belt buckle!
+    pixelOval(ctx, 0, icy + 15, 6, 6, makeRamp('#DC2626'));
+    pixelLine(ctx, -3, icy + 12, 3, icy + 18, '#FACC15', 2);
+    pixelLine(ctx, 3, icy + 12, -3, icy + 18, '#FACC15', 2);
+    return;
+  }
+
+  if (id === 'thanos') {
+    // Monumental sculpted golden Titan warlord breastplate + shoulder yoke + armored skirt tassets!
+    fillPixelPoly(
+      ctx,
+      [
+        [-torsoW + 2, icy - 16],
+        [torsoW - 2, icy - 16],
+        [torsoW - 4, icy + 3],
+        [0, icy + 10],
+        [-torsoW + 4, icy + 3],
+      ],
+      makeRamp('#FACC15'),
+      { metallic: true },
+    );
+    // Ornate chest engraving & center ridge
+    px(ctx, -2, icy - 15, 4, 22, '#B45309');
+    symPx(ctx, 6, icy - 10, 10, 2, '#B45309');
+    symPx(ctx, 5, icy - 2, 9, 2, '#B45309');
+    // Armored golden waist tasset apron hanging between legs
+    shadedPixelBox(ctx, -8, icy + 15, 16, 12, makeRamp('#FACC15'), { metallic: true });
+    px(ctx, -4, icy + 17, 8, 8, '#1E3A8A');
+    return;
+  }
+
+  if (id === 'doctor-doom') {
+    // Emerald armored tunic + twin gleaming gold cloak medallions & chain + silver steel chest trim!
+    px(ctx, -12, icy - 11, 24, 2, '#FACC15');
+    pixelOval(ctx, -13, icy - 10, 5, 5, makeRamp('#FACC15'), { metallic: true });
+    pixelOval(ctx, 13, icy - 10, 5, 5, makeRamp('#FACC15'), { metallic: true });
+    px(ctx, -14, icy - 11, 2, 2, '#FFFFFF');
+    px(ctx, 12, icy - 11, 2, 2, '#FFFFFF');
+    // Draped emerald royal tunic skirt below belt
+    shadedPixelBox(ctx, -10, icy + 15, 20, 11, makeRamp('#15803D'));
+    px(ctx, -2, icy + 15, 4, 11, '#14532D');
+    return;
+  }
+
+  if (id === 'ghost-rider') {
+    // Black leather biker jacket with open lapels, studded shoulders & diagonal metallic silver chain!
+    fillPixelPoly(
+      ctx,
+      [
+        [-10, icy - 16],
+        [0, icy - 6],
+        [-12, icy + 2],
+      ],
+      makeRamp('#27272A'),
+      { mirror: true },
+    );
+    px(ctx, -2, icy - 6, 4, 20, '#18181B');
+    // Diagonal gleaming metallic chain across chest!
+    for (let i = 0; i < 8; i++) {
+      const cx = -15 + i * 4;
+      const cy2 = icy - 13 + i * 3;
+      px(ctx, cx, cy2, 4, 3, '#CBD5E1');
+      px(ctx, cx + 1, cy2 + 1, 2, 1, '#0F172A');
+    }
+    return;
+  }
+
+  if (id === 'black-widow') {
+    // Sleek tactical spy catsuit with center zipper, silver shoulder seams & iconic CRIMSON HOURGLASS belt!
+    px(ctx, -1, icy - 16, 2, 28, '#374151');
+    symPx(ctx, 6, icy - 14, 2, 14, '#1F2937');
+    // Iconic crimson Black Widow hourglass emblem!
+    fillPixelPoly(
+      ctx,
+      [
+        [-6, icy + 10],
+        [6, icy + 10],
+        [2, icy + 15],
+        [6, icy + 20],
+        [-6, icy + 20],
+        [-2, icy + 15],
+      ],
+      makeRamp('#EF4444'),
+      { outline: true, shade: false },
+    );
+    return;
+  }
+
+  if (id === 'star-lord') {
+    // Iconic burgundy leather Ravager jacket with open front dark tee & gleaming silver jacket clasps!
+    px(ctx, -6, icy - 16, 12, 29, '#1E293B');
+    symPx(ctx, 6, icy - 16, 2, 29, INK);
+    // Silver Ravager jacket snap-buckles
+    for (const dy of [-11, -4, 3]) {
+      symPx(ctx, 8, icy + dy, 4, 2, '#CBD5E1');
+    }
+    return;
+  }
+
+  if (id === 'luke-cage') {
+    // Classic bright yellow t-shirt creases + gleaming silver chain belt!
+    px(ctx, -6, icy - 6, 12, 1, '#CA8A04');
+    for (let x = -torsoW + 3; x <= torsoW - 6; x += 5) {
+      shadedPixelBox(ctx, x, icy + 12, 4, 5, makeRamp('#E2E8F0'), { metallic: true, chamfer: false });
+    }
+    return;
+  }
+
+  if (id === 'shocker') {
+    // Bold diamond-quilted brown-and-yellow shock absorber suit!
+    for (let dy = -14; dy <= 10; dy += 7) {
+      for (let dx = -16; dx <= 16; dx += 8) {
+        const ox = dy % 14 === 0 ? 0 : 4;
+        pixelLine(ctx, dx + ox, icy + dy, dx + ox + 4, icy + dy + 4, '#78350F', 1);
+        pixelLine(ctx, dx + ox + 4, icy + dy, dx + ox, icy + dy + 4, '#78350F', 1);
       }
     }
+    return;
   }
+
+  if (id === 'crossbones') {
+    // Tactical black vest with unmistakable HUGE white crossed-bones X-straps!
+    pixelLine(ctx, -torsoW + 4, icy - 14, torsoW - 4, icy + 10, '#F8FAFC', 4);
+    pixelLine(ctx, torsoW - 4, icy - 14, -torsoW + 4, icy + 10, '#F8FAFC', 4);
+    return;
+  }
+
+  if (id === 'she-hulk') {
+    // Iconic purple-and-white athletic leotard with bold white side panels!
+    symPx(ctx, torsoW - 7, icy - 14, 7, 26, '#F8FAFC');
+    symPx(ctx, torsoW - 7, icy - 14, 1, 26, INK);
+    return;
+  }
+
+  if (id === 'cyclops') {
+    // Classic 90s Jim Lee blue X-Men suit with unmistakable golden diagonal chest harness & red-X buckle!
+    symPx(ctx, 9, icy - 16, 4, 29, '#FACC15');
+    pixelLine(ctx, -torsoW + 3, icy - 14, torsoW - 3, icy + 12, '#FACC15', 4);
+    pixelOval(ctx, 0, icy + 15, 6, 6, makeRamp('#DC2626'));
+    pixelLine(ctx, -3, icy + 12, 3, icy + 18, '#FACC15', 2);
+    pixelLine(ctx, 3, icy + 12, -3, icy + 18, '#FACC15', 2);
+    return;
+  }
+
+  if (id === 'magneto') {
+    // Iconic crimson armor with sculpted purple shoulder yoke & metallic collar clasp!
+    fillPixelPoly(
+      ctx,
+      [
+        [-torsoW + 1, icy - 17],
+        [torsoW - 1, icy - 17],
+        [torsoW - 2, icy - 6],
+        [0, icy + 2],
+        [-torsoW + 2, icy - 6],
+      ],
+      makeRamp('#7E22CE'),
+      { outline: true },
+    );
+    symPx(ctx, 10, icy - 13, 4, 4, '#E879F9');
+    return;
+  }
+
+  if (id === 'groot') {
+    // Sculpted gnarled tree-bark wood grain + wrapped emerald vine across chest!
+    for (const gx of [-14, -6, 2, 10, 16]) {
+      px(ctx, gx, icy - 14, 2, 26, '#451A03');
+    }
+    pixelLine(ctx, -18, icy - 10, 18, icy + 8, '#22C55E', 3);
+    px(ctx, -6, icy - 6, 5, 3, '#4ADE80');
+    px(ctx, 8, icy + 2, 5, 3, '#4ADE80');
+    return;
+  }
+
+  if (id === 'korg') {
+    // Faceted Kronan blue-grey mosaic rock torso + diagonal brown gladiator leather strap!
+    px(ctx, -torsoW + 3, icy - 6, (torsoW - 3) * 2, 2, '#334155');
+    px(ctx, -torsoW + 3, icy + 4, (torsoW - 3) * 2, 2, '#334155');
+    px(ctx, 0, icy - 15, 2, 28, '#334155');
+    pixelLine(ctx, -torsoW + 4, icy - 15, torsoW - 4, icy + 12, '#92400E', 5);
+    pixelOval(ctx, 0, icy - 2, 4, 4, makeRamp('#F59E0B'), { metallic: true });
+    return;
+  }
+
+  if (id === 'the-thing') {
+    // Craggy burnt-orange stone boulder plates across broad chest + royal-blue F4 belt & '4' emblem!
+    px(ctx, -torsoW + 4, icy - 6, (torsoW - 4) * 2, 2, '#7C2D12');
+    px(ctx, -torsoW + 6, icy + 3, (torsoW - 6) * 2, 2, '#7C2D12');
+    px(ctx, 0, icy - 15, 2, 22, '#7C2D12');
+    symPx(ctx, 10, icy - 13, 2, 8, '#7C2D12');
+    // Royal-blue F4 waist shorts top & crisp '4' buckle!
+    px(ctx, -torsoW + 1, icy + 10, (torsoW - 1) * 2, 9, '#1D4ED8');
+    pixelOval(ctx, 0, icy + 14, 6, 6, makeRamp('#F8FAFC'));
+    px(ctx, -3, icy + 11, 2, 4, '#1D4ED8');
+    px(ctx, -3, icy + 14, 6, 2, '#1D4ED8');
+    px(ctx, 1, icy + 11, 2, 7, '#1D4ED8');
+    return;
+  }
+
+  if (id === 'juggernaut') {
+    // Massive crimson-bronze Cyttorak armor straps & glowing amber crystal rivets!
+    pixelLine(ctx, -torsoW + 4, icy - 15, torsoW - 4, icy + 12, '#451A03', 5);
+    pixelLine(ctx, torsoW - 4, icy - 15, -torsoW + 4, icy + 12, '#451A03', 5);
+    pixelOval(ctx, 0, icy - 2, 6, 6, makeRamp('#F59E0B'), { metallic: true });
+    return;
+  }
+
+  // ==================== STANDARD SIGNATURE CHEST EMBLEMS (2x HD!) ====================
 
   switch (emblem) {
     case 'arc_reactor': {
-      const glowCol = id === 'war-machine' || id === 'ultron' ? '#EF4444' : '#38BDF8';
-      ctx.shadowColor = glowCol;
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.arc(0, cy - 0.5, 4.0, 0, Math.PI * 2);
-      ctx.fillStyle = glowCol;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.lineWidth = 1.4;
-      ctx.strokeStyle = INK;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, cy - 0.5, 2.0, 0, Math.PI * 2);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fill();
+      // Ultron glowing crimson chest core
+      pixelOval(ctx, 0, icy - 4, 7, 7, makeRamp('#1E293B'), { metallic: true });
+      pixelOval(ctx, 0, icy - 4, 5, 5, makeRamp('#EF4444'), { outline: false });
+      px(ctx, -2, icy - 6, 4, 4, '#FFFFFF');
       break;
     }
 
     case 'spider_logo': {
-      const col =
-        id === 'venom'
-          ? '#FFFFFF'
-          : id === 'iron-spider'
-            ? '#FACC15'
-            : id === 'miles-morales'
-              ? '#EF4444'
-              : '#090D1A';
-      // Red/Blue torso paneling for Spider-Man / Iron Spider
-      if (id === 'spider-man') {
-        // Blue side ribs on red torso
-        ctx.fillStyle = '#1D4ED8';
-        for (const side of [-1, 1] as const) {
-          ctx.beginPath();
-          ctx.moveTo(side * (torsoW * 0.55), cy - 3);
-          ctx.lineTo(side * (torsoW * 0.92), cy - 1);
-          ctx.lineTo(side * (torsoW * 0.82), cy + 7.5);
-          ctx.lineTo(side * (torsoW * 0.45), cy + 7.5);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-      ctx.fillStyle = col;
-      ctx.strokeStyle = col;
-      ctx.lineWidth = id === 'venom' || id === 'iron-spider' ? 1.55 : 1.25;
-      // Spider body
-      ctx.beginPath();
-      ctx.ellipse(0, cy + 0.8, 1.8, 2.6, 0, 0, Math.PI * 2);
-      ctx.ellipse(0, cy - 2.1, 1.2, 1.3, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // 8 crisp symmetrical spider legs
-      const spread = id === 'venom' || id === 'iron-spider' ? 1.35 : 1.0;
-      for (const side of [-1, 1] as const) {
-        ctx.beginPath();
-        // Upper 2 legs
-        ctx.moveTo(side * 1.2, cy - 1.5);
-        ctx.lineTo(side * 3.8 * spread, cy - 4.4 * spread);
-        ctx.lineTo(side * 5.2 * spread, cy - 2.4);
-        ctx.moveTo(side * 1.4, cy - 0.5);
-        ctx.lineTo(side * 4.8 * spread, cy - 1.5);
-        ctx.lineTo(side * 6.0 * spread, cy + 0.2);
-        // Lower 2 legs
-        ctx.moveTo(side * 1.4, cy + 0.8);
-        ctx.lineTo(side * 4.8 * spread, cy + 1.8);
-        ctx.lineTo(side * 5.8 * spread, cy + 4.4);
-        ctx.moveTo(side * 1.2, cy + 2.0);
-        ctx.lineTo(side * 3.6 * spread, cy + 4.6);
-        ctx.lineTo(side * 4.4 * spread, cy + 6.8);
-        ctx.stroke();
-      }
-      break;
-    }
-
-    case 'cap_star': {
-      // Iconic white & red vertical abdomen stripes below chest star
-      for (let i = -2; i <= 2; i++) {
-        ctx.fillStyle = i % 2 === 0 ? '#DC2626' : '#F8FAFC';
-        ctx.fillRect(i * 2.5 - 1.25, cy + 3.2, 2.5, 4.6);
-      }
-      ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.0;
-      drawStarPath(ctx, 0, cy - 1.2, 5, 4.4, 1.9);
-      ctx.fill();
-      ctx.stroke();
+      // Venom's HUGE menacing white symbiote spider stretching across his entire hulking chest!
+      px(ctx, -3, icy - 9, 6, 6, '#FFFFFF');
+      px(ctx, -5, icy - 3, 10, 9, '#FFFFFF');
+      pixelLine(ctx, 4, icy - 6, 18, icy - 14, '#FFFFFF', 3);
+      pixelLine(ctx, -4, icy - 6, -18, icy - 14, '#FFFFFF', 3);
+      pixelLine(ctx, 5, icy - 2, 20, icy - 4, '#FFFFFF', 3);
+      pixelLine(ctx, -5, icy - 2, -20, icy - 4, '#FFFFFF', 3);
+      pixelLine(ctx, 5, icy + 2, 19, icy + 7, '#FFFFFF', 3);
+      pixelLine(ctx, -5, icy + 2, -19, icy + 7, '#FFFFFF', 3);
+      pixelLine(ctx, 3, icy + 6, 13, icy + 14, '#FFFFFF', 3);
+      pixelLine(ctx, -3, icy + 6, -13, icy + 14, '#FFFFFF', 3);
       break;
     }
 
     case 'punisher_skull': {
-      // Bold iconic white Punisher skull (or Crossbones X-skull)
-      ctx.fillStyle = '#F8FAFC';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.1;
-      // Cranium
-      ctx.beginPath();
-      ctx.ellipse(0, cy - 1.8, 4.8, 3.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Elongated 4-tooth skull jaw
-      for (const tx of [-2.4, -0.8, 0.8, 2.4]) {
-        ctx.fillRect(tx - 0.65, cy + 1.2, 1.3, 4.6);
+      // HUGE unmistakable bold white Punisher Skull spanning Frank Castle's entire chest!
+      fillPixelPoly(
+        ctx,
+        [
+          [-10, icy - 12],
+          [10, icy - 12],
+          [12, icy - 4],
+          [8, icy + 2],
+          [-8, icy + 2],
+          [-12, icy - 4],
+        ],
+        makeRamp('#F8FAFC'),
+        { outline: false, shade: false },
+      );
+      // 4 iconic elongated Punisher skull fangs!
+      for (const tx of [-7, -3, 1, 5]) {
+        px(ctx, tx, icy + 1, 2, 11, '#F8FAFC');
       }
-      // Sunken angry eye sockets + nose
-      ctx.fillStyle = '#09090B';
-      ctx.beginPath();
-      ctx.ellipse(-1.9, cy - 1.8, 1.3, 1.1, 0.25, 0, Math.PI * 2);
-      ctx.ellipse(1.9, cy - 1.8, 1.3, 1.1, -0.25, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(0, cy - 0.6);
-      ctx.lineTo(-0.8, cy + 0.9);
-      ctx.lineTo(0.8, cy + 0.9);
-      ctx.closePath();
-      ctx.fill();
+      // Fierce angular black skull eye sockets + nasal triangle
+      symPx(ctx, 3, icy - 7, 5, 4, '#070B14');
+      px(ctx, -2, icy - 3, 4, 3, '#070B14');
       break;
     }
 
     case 'thor_discs': {
-      const discCol = id === 'thor-stormbreaker' ? '#38BDF8' : '#CBD5E1';
-      for (const dx of [-4.2, 4.2]) {
-        for (const dy of [-3.4, 2.0]) {
-          ctx.beginPath();
-          ctx.arc(dx, cy + dy, 2.4, 0, Math.PI * 2);
-          ctx.fillStyle = discCol;
-          if (id === 'thor-stormbreaker') {
-            ctx.shadowColor = '#38BDF8';
-            ctx.shadowBlur = 5;
-          }
-          ctx.fill();
-          ctx.shadowBlur = 0;
-          ctx.lineWidth = 1.2;
-          ctx.strokeStyle = INK;
-          ctx.stroke();
+      // 6 gleaming metallic Asgardian chest discs (silver for Classic Thor, crackling cyan for Thor Stormbreaker!)
+      const discRamp = makeRamp(id === 'thor-stormbreaker' ? '#38BDF8' : '#E2E8F0');
+      for (const dy of [-10, 0, 10]) {
+        pixelOval(ctx, -9, icy + dy, 4, 4, discRamp, { metallic: true });
+        pixelOval(ctx, 9, icy + dy, 4, 4, discRamp, { metallic: true });
+      }
+      px(ctx, -1, icy - 14, 2, 26, '#0F172A');
+      break;
+    }
+
+    case 'strange_eye': {
+      // Doctor Strange's diagonal Kamar-Taj sash + glowing golden Eye of Agamotto!
+      pixelLine(ctx, -torsoW + 3, icy - 15, torsoW - 3, icy + 12, '#1E3A8A', 5);
+      pixelLine(ctx, -torsoW + 3, icy - 15, torsoW - 3, icy + 12, '#38BDF8', 1);
+      shadedPixelBox(ctx, -8, icy - 8, 16, 10, makeRamp('#F59E0B'), { metallic: true });
+      pixelOval(ctx, 0, icy - 3, 3, 4, makeRamp('#22C55E'));
+      px(ctx, -1, icy - 4, 2, 2, '#FFFFFF');
+      break;
+    }
+
+    case 'panther_necklace': {
+      // Silver Vibranium claw necklace + glowing purple kinetic energy lines across chest!
+      pixelLine(ctx, -13, icy - 13, 0, icy - 9, '#CBD5E1', 2);
+      pixelLine(ctx, 13, icy - 13, 0, icy - 9, '#CBD5E1', 2);
+      for (const cx of [-10, -5, 0, 5, 10]) {
+        px(ctx, cx - 1, icy - 11, 2, 6, '#F8FAFC');
+      }
+      // Kinetic purple Wakandan runes
+      symPx(ctx, 4, icy - 1, 7, 2, '#A855F7');
+      symPx(ctx, 7, icy + 5, 5, 2, '#A855F7');
+      px(ctx, -2, icy + 2, 4, 2, '#C084FC');
+      break;
+    }
+
+    case 'moon_crescent': {
+      // Gleaming silver Crescent Moon on snow-white chest armor!
+      pixelOval(ctx, 0, icy - 3, 8, 8, makeRamp('#94A3B8'), { metallic: true });
+      pixelOval(ctx, 4, icy - 4, 6, 6, makeRamp('#F8FAFC'), { outline: false });
+      break;
+    }
+
+    case 'phoenix_bird': {
+      // Iconic giant golden Phoenix rising emblem spanning Jean Grey's crimson torso!
+      fillPixelPoly(
+        ctx,
+        [
+          [0, icy - 14],
+          [4, icy - 6],
+          [15, icy - 12],
+          [12, icy - 2],
+          [5, icy + 2],
+          [8, icy + 11],
+          [0, icy + 6],
+          [-8, icy + 11],
+          [-5, icy + 2],
+          [-12, icy - 2],
+          [-15, icy - 12],
+          [-4, icy - 6],
+        ],
+        makeRamp('#FACC15'),
+        { outline: true },
+      );
+      break;
+    }
+
+    case 'sentry_s': {
+      // Sentry's huge iconic royal-blue & golden 'S' belt emblem!
+      shadedPixelBox(ctx, -9, icy + 9, 18, 11, makeRamp('#1D4ED8'));
+      px(ctx, -5, icy + 11, 10, 2, '#FDE047');
+      px(ctx, -5, icy + 13, 4, 2, '#FDE047');
+      px(ctx, -5, icy + 14, 10, 2, '#FDE047');
+      px(ctx, 1, icy + 16, 4, 2, '#FDE047');
+      px(ctx, -5, icy + 17, 10, 2, '#FDE047');
+      break;
+    }
+
+    case 'hulk_muscles': {
+      // Sculpted heroic bare-chested pecs, deltoid lines & six-pack abs!
+      const sh = shadeColor(c.suitPrimary, -56, 16);
+      const hi = shadeColor(c.suitPrimary, 36, -8);
+      symPx(ctx, 2, icy - 5, 11, 2, sh);
+      symPx(ctx, 4, icy - 10, 7, 2, hi);
+      px(ctx, -1, icy - 7, 2, 19, sh);
+      px(ctx, -8, icy + 1, 16, 2, sh);
+      px(ctx, -7, icy + 7, 14, 2, sh);
+      // Tattered jagged purple shorts top for Hulk!
+      if (id === 'hulk') {
+        px(ctx, -torsoW + 1, icy + 11, (torsoW - 1) * 2, 8, '#7E22CE');
+        for (let tx = -torsoW + 3; tx <= torsoW - 5; tx += 6) {
+          px(ctx, tx, icy + 9, 3, 2, '#7E22CE');
         }
       }
       break;
     }
 
-    case 'strange_eye': {
-      // Golden Eye of Agamotto pendant with glowing green Time Stone
-      ctx.fillStyle = '#F59E0B';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.ellipse(0, cy - 1.2, 4.4, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.shadowColor = '#4ADE80';
-      ctx.shadowBlur = 6;
-      ctx.fillStyle = '#4ADE80';
-      ctx.beginPath();
-      ctx.arc(0, cy - 1.2, 1.65, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      break;
-    }
-
-    case 'panther_necklace': {
-      // Curved Vibranium claw necklace with subtle purple kinetic glow
-      ctx.strokeStyle = '#CBD5E1';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(0, cy - 6.5, 6.8, 0.35, Math.PI - 0.35);
-      ctx.stroke();
-      for (const a of [-0.95, -0.5, 0, 0.5, 0.95]) {
-        const px = Math.sin(a) * 6.8;
-        const py = cy - 6.5 + Math.cos(a) * 6.8;
-        ctx.fillStyle = '#E2E8F0';
-        ctx.beginPath();
-        ctx.moveTo(px - 0.8, py);
-        ctx.lineTo(px + 0.8, py);
-        ctx.lineTo(px, py + 2.8);
-        ctx.closePath();
-        ctx.fill();
-      }
-      // Purple kinetic circuit lines
-      ctx.strokeStyle = '#A855F7';
-      ctx.lineWidth = 1.1;
-      ctx.globalAlpha = 0.8;
-      ctx.beginPath();
-      ctx.moveTo(-5, cy + 1);
-      ctx.lineTo(-2, cy + 4);
-      ctx.moveTo(5, cy + 1);
-      ctx.lineTo(2, cy + 4);
-      ctx.stroke();
-      break;
-    }
-
-    case 'moon_crescent': {
-      ctx.fillStyle = '#CBD5E1';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.arc(0, cy - 0.5, 4.2, 0.55, Math.PI * 2 - 0.55);
-      ctx.arc(2.0, cy - 0.5, 3.2, Math.PI * 2 - 0.85, 0.85, true);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      break;
-    }
-
-    case 'phoenix_bird': {
-      ctx.fillStyle = '#FACC15';
-      ctx.strokeStyle = '#7C2D12';
-      ctx.lineWidth = 1.0;
-      ctx.beginPath();
-      ctx.moveTo(0, cy - 4.5);
-      ctx.quadraticCurveTo(3, cy - 2, 7.5, cy - 4.2);
-      ctx.quadraticCurveTo(5.5, cy + 1, 2.2, cy + 1.5);
-      ctx.lineTo(0, cy + 5.5);
-      ctx.lineTo(-2.2, cy + 1.5);
-      ctx.quadraticCurveTo(-5.5, cy + 1, -7.5, cy - 4.2);
-      ctx.quadraticCurveTo(-3, cy - 2, 0, cy - 4.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      break;
-    }
-
-    case 'sentry_s': {
-      // Bold royal-blue & golden 'S' shield belt buckle + chest lines
-      ctx.fillStyle = '#1D4ED8';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.ellipse(0, cy + 7.2, 4.2, 3.1, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#FDE047';
-      ctx.font = 'bold 5.5px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('S', 0, cy + 7.5);
-      break;
-    }
-
-    case 'hulk_muscles': {
-      // Sculpted heroic pectoral & abdominal comic linework
-      ctx.strokeStyle = shadeColor(c.suitPrimary, -52);
-      ctx.lineWidth = 1.45;
-      ctx.beginPath();
-      ctx.moveTo(-6.2, cy - 2.2);
-      ctx.quadraticCurveTo(-3, cy + 0.6, -0.5, cy - 1.2);
-      ctx.moveTo(6.2, cy - 2.2);
-      ctx.quadraticCurveTo(3, cy + 0.6, 0.5, cy - 1.2);
-      ctx.moveTo(0, cy - 1.0);
-      ctx.lineTo(0, cy + 5.8);
-      ctx.moveTo(-3.2, cy + 2.4);
-      ctx.lineTo(3.2, cy + 2.4);
-      ctx.moveTo(-2.6, cy + 4.8);
-      ctx.lineTo(2.6, cy + 4.8);
-      ctx.stroke();
-      break;
-    }
-
     case 'doom_clasps': {
-      // Twin golden cloak clasps connected by chain (Doctor Doom, Loki, Mysterio)
-      ctx.strokeStyle = '#FACC15';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(-5.8, cy - 4.2);
-      ctx.quadraticCurveTo(0, cy - 2.2, 5.8, cy - 4.2);
-      ctx.stroke();
-      for (const side of [-1, 1] as const) {
-        ctx.beginPath();
-        ctx.arc(side * 5.8, cy - 4.2, 2.3, 0, Math.PI * 2);
-        ctx.fillStyle = '#FACC15';
-        ctx.fill();
-        ctx.lineWidth = 1.2;
-        ctx.strokeStyle = INK;
-        ctx.stroke();
+      // Loki / Mysterio ornate golden cloak clasps & Asgardian trim
+      px(ctx, -12, icy - 10, 24, 2, '#FACC15');
+      pixelOval(ctx, -12, icy - 10, 4, 4, makeRamp('#FACC15'), { metallic: true });
+      pixelOval(ctx, 12, icy - 10, 4, 4, makeRamp('#FACC15'), { metallic: true });
+      if (id === 'loki') {
+        // Golden Asgardian chest V-armor trim!
+        pixelLine(ctx, -14, icy - 12, 0, icy + 6, '#FACC15', 3);
+        pixelLine(ctx, 14, icy - 12, 0, icy + 6, '#FACC15', 3);
       }
       break;
     }
 
     case 'iron_fist_dragon': {
-      // Deep-V skin opening showing black Shou-Lao winged dragon emblem
-      ctx.fillStyle = c.skinColor;
-      ctx.beginPath();
-      ctx.moveTo(-4.8, cy - 6.5);
-      ctx.lineTo(4.8, cy - 6.5);
-      ctx.lineTo(0, cy + 5.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.lineWidth = 1.2;
-      ctx.strokeStyle = '#FACC15';
-      ctx.stroke();
-      // Winged black dragon silhouette
-      ctx.fillStyle = '#0F172A';
-      ctx.beginPath();
-      ctx.moveTo(0, cy - 4.2);
-      ctx.lineTo(3.4, cy - 2.8);
-      ctx.lineTo(1.2, cy - 0.5);
-      ctx.lineTo(0, cy + 3.4);
-      ctx.lineTo(-1.2, cy - 0.5);
-      ctx.lineTo(-3.4, cy - 2.8);
-      ctx.closePath();
-      ctx.fill();
+      // Deep-V green collar with golden trim exposing the black Shou-Lao winged dragon chest tattoo!
+      fillPixelPoly(
+        ctx,
+        [
+          [-11, icy - 16],
+          [11, icy - 16],
+          [0, icy + 5],
+        ],
+        makeRamp(c.skinColor),
+        { outline: false },
+      );
+      pixelLine(ctx, -11, icy - 16, 0, icy + 5, '#FACC15', 2);
+      pixelLine(ctx, 11, icy - 16, 0, icy + 5, '#FACC15', 2);
+      // Black winged Shou-Lao dragon emblem!
+      px(ctx, -2, icy - 13, 4, 13, '#0F172A');
+      symPx(ctx, 2, icy - 11, 5, 4, '#0F172A');
+      symPx(ctx, 2, icy - 5, 3, 2, '#0F172A');
       break;
     }
 
     case 'dd_logo': {
-      ctx.fillStyle = '#EF4444';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 0.9;
-      ctx.font = '900 7.2px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.strokeText('DD', 0, cy - 0.4);
-      ctx.fillText('DD', 0, cy - 0.4);
+      // Interlocking bold crimson 'DD' Daredevil emblem!
+      px(ctx, -8, icy - 7, 2, 11, '#EF4444');
+      px(ctx, -6, icy - 7, 4, 2, '#EF4444');
+      px(ctx, -6, icy + 2, 4, 2, '#EF4444');
+      px(ctx, -2, icy - 5, 2, 7, '#EF4444');
+      px(ctx, 2, icy - 7, 2, 11, '#EF4444');
+      px(ctx, 4, icy - 7, 4, 2, '#EF4444');
+      px(ctx, 4, icy + 2, 4, 2, '#EF4444');
+      px(ctx, 8, icy - 5, 2, 7, '#EF4444');
       break;
     }
 
     case 'marvel_star': {
-      // Red upper chest yoke + gleaming 8-point golden Hala Star + red sash
-      ctx.fillStyle = '#DC2626';
-      ctx.beginPath();
-      ctx.moveTo(-torsoW * 0.88, cy - 6.5);
-      ctx.lineTo(torsoW * 0.88, cy - 6.5);
-      ctx.lineTo(torsoW * 0.65, cy - 0.8);
-      ctx.lineTo(0, cy + 2.2);
-      ctx.lineTo(-torsoW * 0.65, cy - 0.8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#FACC15';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 0.9;
-      drawStarPath(ctx, 0, cy - 1.5, 8, 4.5, 1.7);
-      ctx.fill();
-      ctx.stroke();
-      break;
-    }
-
-    case 'x_belt': {
-      // Iconic red-and-gold circular X-Men belt buckle
-      ctx.fillStyle = '#DC2626';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.arc(0, cy + 7.2, 3.1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#FACC15';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(-1.8, cy + 5.4);
-      ctx.lineTo(1.8, cy + 9.0);
-      ctx.moveTo(1.8, cy + 5.4);
-      ctx.lineTo(-1.8, cy + 9.0);
-      ctx.stroke();
+      // Captain Marvel's crimson upper Kree yoke + bright 8-point golden Hala Star + red waist sash!
+      fillPixelPoly(
+        ctx,
+        [
+          [-torsoW + 1, icy - 17],
+          [torsoW - 1, icy - 17],
+          [torsoW - 1, icy - 6],
+          [0, icy + 3],
+          [-torsoW + 1, icy - 6],
+        ],
+        makeRamp('#DC2626'),
+        { outline: false },
+      );
+      px(ctx, -2, icy - 13, 4, 16, '#FACC15');
+      px(ctx, -8, icy - 7, 16, 4, '#FACC15');
+      symPx(ctx, 4, icy - 10, 2, 2, '#FEF08A');
+      symPx(ctx, 4, icy - 2, 2, 2, '#FEF08A');
+      // Flowing crimson waist sash!
+      px(ctx, -torsoW + 1, icy + 11, (torsoW - 1) * 2, 4, '#DC2626');
       break;
     }
 
     case 'hydra_red': {
-      // Crisp crimson Hydra octopus-skull crest on dark officer tunic
-      ctx.fillStyle = '#DC2626';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.0;
-      ctx.beginPath();
-      ctx.arc(0, cy - 1.5, 2.7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#DC2626';
-      ctx.lineWidth = 1.4;
-      for (const side of [-1, 1] as const) {
-        ctx.beginPath();
-        ctx.moveTo(side * 1.2, cy + 0.6);
-        ctx.quadraticCurveTo(side * 4.8, cy + 1.5, side * 4.2, cy + 4.4);
-        ctx.moveTo(side * 0.5, cy + 1.2);
-        ctx.quadraticCurveTo(side * 2.2, cy + 3.0, side * 1.8, cy + 5.2);
-        ctx.stroke();
+      // Bold crimson Hydra octopus-skull insignia on black uniform!
+      pixelOval(ctx, 0, icy - 6, 5, 5, makeRamp('#DC2626'));
+      symPx(ctx, 2, icy - 7, 2, 2, '#070B14');
+      for (const tx of [-6, -3, 0, 3, 6]) {
+        px(ctx, tx, icy - 1, 2, 8, '#DC2626');
       }
       break;
     }
 
     case 'avengers_v': {
-      // Clean heroic V-chevron armor accent
-      ctx.strokeStyle = c.suitAccent;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(-torsoW * 0.62, cy - 4.2);
-      ctx.lineTo(0, cy + 1.8);
-      ctx.lineTo(torsoW * 0.62, cy - 4.2);
-      ctx.stroke();
-      break;
-    }
-
-    case 'drax_tattoos': {
-      // Bold symmetrical crimson Kree warrior chest tattoos
-      ctx.strokeStyle = '#DC2626';
-      ctx.lineWidth = 2.0;
-      for (const side of [-1, 1] as const) {
-        ctx.beginPath();
-        ctx.moveTo(side * 2.0, cy - 4.8);
-        ctx.quadraticCurveTo(side * 7.5, cy - 2.2, side * 5.8, cy + 3.5);
-        ctx.moveTo(side * 2.4, cy + 0.8);
-        ctx.lineTo(side * 6.8, cy + 4.8);
-        ctx.stroke();
+      // Crisp tactical V-chevron chest armor (Hawkeye, Falcon, Ant-Man, Wasp, Vision, Kang, Galactus, Taskmaster)
+      pixelLine(ctx, -12, icy - 10, 0, icy + 2, c.suitAccent, 3);
+      pixelLine(ctx, 12, icy - 10, 0, icy + 2, c.suitAccent, 3);
+      if (id === 'vision') {
+        // Vision's iconic golden diamond chest panel!
+        fillPixelPoly(
+          ctx,
+          [
+            [0, icy - 13],
+            [9, icy - 3],
+            [0, icy + 7],
+            [-9, icy - 3],
+          ],
+          makeRamp('#FACC15'),
+          { outline: true },
+        );
+      } else if (id === 'galactus') {
+        // Galactus glowing royal-blue & violet cosmic core harness!
+        shadedPixelBox(ctx, -12, icy - 12, 24, 18, makeRamp('#1D4ED8'), { metallic: true });
+        pixelOval(ctx, 0, icy - 3, 5, 5, makeRamp('#E879F9'));
       }
       break;
     }
 
+    case 'drax_tattoos': {
+      // Bold symmetrical crimson Kree warrior tattoos across muscular grey chest!
+      symPx(ctx, 4, icy - 11, 10, 4, '#DC2626');
+      symPx(ctx, 10, icy - 7, 4, 10, '#DC2626');
+      symPx(ctx, 4, icy + 3, 8, 4, '#DC2626');
+      px(ctx, -2, icy - 5, 4, 8, '#DC2626');
+      break;
+    }
+
     case 'sand_stripes': {
-      // Classic green-and-dark-green horizontal Sandman tee stripes
-      ctx.fillStyle = '#14532D';
-      for (const dy of [-4.5, -0.5, 3.5]) {
-        ctx.fillRect(-torsoW * 0.82, cy + dy, torsoW * 1.64, 2.0);
+      // Iconic horizontal Sandman dark-green striped shirt!
+      for (const dy of [-12, -4, 4, 11]) {
+        px(ctx, -torsoW + 2, icy + dy, (torsoW - 2) * 2, 4, '#14532D');
       }
       break;
     }
 
     case 'f4_emblem': {
-      // Iconic white circle with bold cobalt '4' (The Thing & Invisible Woman)
-      const ey = id === 'the-thing' ? cy + 7.2 : cy - 0.8;
-      const r = id === 'the-thing' ? 3.2 : 3.8;
-      ctx.beginPath();
-      ctx.arc(0, ey, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#F8FAFC';
-      ctx.fill();
-      ctx.lineWidth = 1.3;
-      ctx.strokeStyle = INK;
-      ctx.stroke();
-      ctx.fillStyle = '#1D4ED8';
-      ctx.font = `900 ${r * 1.65}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('4', 0, ey + 0.4);
+      // Crisp Fantastic Four white-collar + '4' badge (Invisible Woman)
+      px(ctx, -10, icy - 17, 20, 4, '#F8FAFC');
+      pixelOval(ctx, 0, icy - 3, 8, 8, makeRamp('#F8FAFC'));
+      px(ctx, -4, icy - 7, 2, 5, '#1D4ED8');
+      px(ctx, -4, icy - 3, 8, 2, '#1D4ED8');
+      px(ctx, 1, icy - 7, 2, 9, '#1D4ED8');
       break;
     }
 
     case 'asgard_crest': {
-      // Ornate golden Asgardian / Watcher geometric chest medallion
-      ctx.fillStyle = '#FEF08A';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.moveTo(0, cy - 4.8);
-      ctx.lineTo(4.2, cy - 0.5);
-      ctx.lineTo(0, cy + 3.8);
-      ctx.lineTo(-4.2, cy - 0.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, cy - 0.5, 1.5, 0, Math.PI * 2);
-      ctx.fillStyle = id === 'the-watcher' ? '#38BDF8' : '#DC2626';
-      ctx.fill();
+      // Ornate Asgardian / Celestial royal chest emblem (Heimdall, Odin, The Watcher)
+      fillPixelPoly(
+        ctx,
+        [
+          [0, icy - 12],
+          [8, icy - 3],
+          [0, icy + 8],
+          [-8, icy - 3],
+        ],
+        makeRamp('#FACC15'),
+        { metallic: true },
+      );
+      pixelOval(ctx, 0, icy - 2, 3, 4, makeRamp(id === 'the-watcher' ? '#38BDF8' : '#DC2626'));
       break;
     }
 
     case 'steel_bands': {
-      // Colossus iconic horizontal metallic chrome muscle ridges + yellow X-Men shoulder straps
-      ctx.strokeStyle = '#64748B';
-      ctx.lineWidth = 1.2;
-      for (const dy of [-3.5, -0.5, 2.5, 5.5]) {
-        ctx.beginPath();
-        ctx.moveTo(-torsoW * 0.72, cy + dy);
-        ctx.lineTo(torsoW * 0.72, cy + dy);
-        ctx.stroke();
+      // Colossus's gleaming horizontal organic-steel muscle plates + classic crimson/gold X-Men singlet!
+      for (const dy of [-10, -4, 2, 8]) {
+        px(ctx, -torsoW + 2, icy + dy, (torsoW - 2) * 2, 2, '#64748B');
       }
-      // Yellow chest V straps
-      ctx.strokeStyle = '#FACC15';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(-torsoW * 0.62, cy - 6.8);
-      ctx.lineTo(-2.5, cy + 6.5);
-      ctx.moveTo(torsoW * 0.62, cy - 6.8);
-      ctx.lineTo(2.5, cy + 6.5);
-      ctx.stroke();
+      pixelLine(ctx, -15, icy - 14, -4, icy + 10, '#FACC15', 4);
+      pixelLine(ctx, 15, icy - 14, 4, icy + 10, '#FACC15', 4);
       break;
     }
 
     case 'mystic_sash': {
-      // Wong's diagonal golden Kamar-Taj sorcerer sash
-      ctx.strokeStyle = '#F59E0B';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(-torsoW * 0.7, cy - 6.5);
-      ctx.lineTo(torsoW * 0.65, cy + 7.2);
-      ctx.stroke();
-      ctx.strokeStyle = '#FEF08A';
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
+      // Wong's Kamar-Taj diagonal golden mystic sash!
+      pixelLine(ctx, -14, icy - 15, 14, icy + 11, '#F59E0B', 5);
+      pixelLine(ctx, -13, icy - 15, 14, icy + 10, '#FEF08A', 2);
       break;
     }
 
     case 'jabari_fur': {
-      // M'Baku's thick shaggy snow-white Jabari gorilla fur shoulder mantle!
-      celShape(
+      // M'Baku's thick snow-white sculpted Jabari gorilla fur shoulder mantle!
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-torsoW * 1.1, cy - 7.5);
-          ctx.quadraticCurveTo(0, cy - 5.2, torsoW * 1.1, cy - 7.5);
-          ctx.quadraticCurveTo(torsoW * 1.25, cy - 1.0, torsoW * 0.75, cy + 1.2);
-          ctx.lineTo(torsoW * 0.35, cy - 1.0);
-          ctx.lineTo(0, cy + 1.8);
-          ctx.lineTo(-torsoW * 0.35, cy - 1.0);
-          ctx.lineTo(-torsoW * 0.75, cy + 1.2);
-          ctx.quadraticCurveTo(-torsoW * 1.25, cy - 1.0, -torsoW * 1.1, cy - 7.5);
-          ctx.closePath();
-        },
+        [
+          [-torsoW - 3, icy - 17],
+          [torsoW + 3, icy - 17],
+          [torsoW + 1, icy - 5],
+          [14, icy - 1],
+          [6, icy - 5],
+          [0, icy + 2],
+          [-6, icy - 5],
+          [-14, icy - 1],
+          [-torsoW - 1, icy - 5],
+        ],
         makeRamp('#E2E8F0'),
-        { lineWidth: 1.7 },
       );
       break;
     }
@@ -1204,13 +1230,13 @@ export function drawChestEmblem(
     default:
       break;
   }
-
-  ctx.restore();
 }
 
 /**
- * Draws iconic hand weapons / accessories (Infinity Gauntlet, Claws, Chi Fist,
- * Sandman's Sand Mace, Eldritch Mandala, Chaos Orbs, Pumpkin Bomb, Doom Orb).
+ * High-Res 32-bit Pixel-Art hand props (Infinity Gauntlet with all 6 vivid stones,
+ * Wolverine/Panther/Carnage razor claws, Iron Man repulsor glow, Iron Fist Chi fist,
+ * Sandman sand mace, Strange/Wong Eldritch mandala, Scarlet Witch Chaos orb,
+ * Green Goblin Pumpkin Bomb, Doctor Doom arcane orb, Red Skull Tesseract, Invisible Woman barrier).
  */
 export function drawHandSpecialProp(
   ctx: CanvasRenderingContext2D,
@@ -1220,326 +1246,232 @@ export function drawHandSpecialProp(
   isFrontHand: boolean,
   timeSec: number,
 ): void {
+  if (isFrontHand) return;
   const c = player.costume;
   const id = player.id;
+  const ix = Math.round(handX);
+  const iy = Math.round(handY);
 
-  ctx.save();
-  ctx.translate(handX, handY);
-
-  // 1. Thanos's Golden Infinity Gauntlet with all 6 faceted glowing Infinity Stones!
-  if (c.hasInfinityGauntlet && !isFrontHand) {
-    celShape(
-      ctx,
-      () => roundRectPath(ctx, -4.6, -4.6, 9.2, 9.2, 3.2),
-      makeRamp('#FACC15'),
-      { lineWidth: 1.8, metallic: true },
-    );
-    const stones = [
-      { x: -2.6, y: -1.8, col: '#A855F7' }, // Power
-      { x: -0.9, y: -2.2, col: '#38BDF8' }, // Space
-      { x: 0.9, y: -2.2, col: '#EF4444' }, // Reality
-      { x: 2.6, y: -1.8, col: '#F97316' }, // Soul
-      { x: 0.0, y: 0.6, col: '#FDE047' }, // Mind (center big)
-      { x: -2.6, y: 1.6, col: '#22C55E' }, // Time (thumb)
-    ];
-    for (const s of stones) {
-      ctx.shadowColor = s.col;
-      ctx.shadowBlur = 5;
-      ctx.fillStyle = s.col;
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.y === 0.6 ? 1.45 : 1.05, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.shadowBlur = 0;
+  // 1. Thanos's HUGE Golden Infinity Gauntlet with all 6 vividly glowing Infinity Stones!
+  if (c.hasInfinityGauntlet) {
+    shadedPixelBox(ctx, ix - 9, iy - 9, 18, 18, makeRamp('#FACC15'), { metallic: true });
+    // 4 knuckle stones + center Mind Stone + thumb Time Stone!
+    px(ctx, ix - 7, iy - 5, 4, 4, '#A855F7'); // Power
+    px(ctx, ix - 3, iy - 6, 4, 4, '#38BDF8'); // Space
+    px(ctx, ix + 1, iy - 6, 4, 4, '#EF4444'); // Reality
+    px(ctx, ix + 4, iy - 3, 4, 4, '#F97316'); // Soul
+    px(ctx, ix - 2, iy, 5, 5, '#FDE047'); // Mind (huge center stone!)
+    px(ctx, ix - 1, iy + 1, 2, 2, '#FFFFFF');
+    px(ctx, ix - 7, iy + 2, 4, 4, '#22C55E'); // Time (thumb)
   }
 
-  // 2. Wolverine / Black Panther / Carnage razor claws on front/back fist!
-  if (c.hasClaws && !isFrontHand) {
-    const clawCol =
-      id === 'carnage' ? '#DC2626' : id === 'black-panther' ? '#C084FC' : '#E2E8F0';
-    for (const dy of [-2.4, 0, 2.4]) {
-      ctx.beginPath();
-      ctx.moveTo(-2, dy);
-      ctx.quadraticCurveTo(-8.5, dy - 0.6, -12.2, dy + 1.2);
-      ctx.lineTo(-8.0, dy + 1.7);
-      ctx.closePath();
-      ctx.fillStyle = clawCol;
-      ctx.fill();
-      ctx.lineWidth = 1.25;
-      ctx.strokeStyle = INK;
-      ctx.stroke();
+  // 2. Iron Man glowing cyan palm repulsor blast!
+  if (id === 'iron-man') {
+    pixelOval(ctx, ix, iy, 5, 5, makeRamp('#38BDF8'), { outline: false });
+    px(ctx, ix - 2, iy - 2, 4, 4, '#FFFFFF');
+  }
+
+  // 3. Wolverine / Black Panther / Carnage gleaming 3-blade razor claws!
+  if (c.hasClaws) {
+    const col = id === 'carnage' ? '#EF4444' : id === 'black-panther' ? '#C084FC' : '#E2E8F0';
+    for (const dy of [-6, 0, 6]) {
+      fillPixelPoly(
+        ctx,
+        [
+          [ix - 2, iy + dy - 1],
+          [ix - 22, iy + dy],
+          [ix - 2, iy + dy + 2],
+        ],
+        makeRamp(col),
+        { metallic: true },
+      );
+      px(ctx, ix - 19, iy + dy, 6, 1, '#FFFFFF');
     }
   }
 
-  // 3. Iron Fist blazing golden Chi fist!
-  if (id === 'iron-fist' && !isFrontHand) {
-    const pulse = 1 + Math.sin(timeSec * 8) * 0.14;
-    ctx.shadowColor = '#FACC15';
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = '#FEF08A';
-    ctx.beginPath();
-    ctx.arc(0, 0, 5.2 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = '#CA8A04';
-    ctx.stroke();
+  // 4. Iron Fist blazing golden Chi flame fist!
+  if (id === 'iron-fist') {
+    const r = Math.sin(timeSec * 8) > 0 ? 10 : 8;
+    pixelOval(ctx, ix, iy, r, r, makeRamp('#FACC15'));
+    pixelOval(ctx, ix, iy, r - 3, r - 3, makeRamp('#FEF08A'), { outline: false });
+    px(ctx, ix - 2, iy - 2, 4, 4, '#FFFFFF');
   }
 
-  // 4. Sandman giant granular sand-mace fist!
-  if (id === 'sandman' && !isFrontHand) {
-    celShape(
-      ctx,
-      () => {
-        ctx.beginPath();
-        ctx.arc(-2, 0, 6.8, 0, Math.PI * 2);
-      },
-      makeRamp('#D9A76A'),
-      { lineWidth: 1.8 },
-    );
-    // Spiky sand-mace bumps
-    ctx.fillStyle = '#92400E';
+  // 5. Sandman giant granular sand-mace fist!
+  if (id === 'sandman') {
+    pixelOval(ctx, ix - 4, iy, 12, 12, makeRamp('#D9A76A'));
     for (const [dx, dy] of [
-      [-5, -3],
-      [-1, -4],
-      [-6, 1],
-      [-3, 3.5],
-      [1, 1],
+      [-10, -4],
+      [-2, -7],
+      [-8, 4],
+      [1, 3],
+      [-5, 0],
     ]) {
-      ctx.beginPath();
-      ctx.arc(dx, dy, 0.9, 0, Math.PI * 2);
-      ctx.fill();
+      px(ctx, ix + dx, iy + dy, 2, 2, '#78350F');
     }
   }
 
-  // 5. Doctor Strange & Wong spinning golden Eldritch Magic Mandala!
-  if ((id === 'doctor-strange' || id === 'wong') && !isFrontHand) {
-    ctx.save();
-    ctx.rotate(timeSec * 2.4);
-    ctx.shadowColor = '#F59E0B';
-    ctx.shadowBlur = 8;
-    ctx.strokeStyle = '#FBBF24';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 7.2, 0, Math.PI * 2);
-    ctx.stroke();
-    // Inscribed rotating square runes
-    ctx.lineWidth = 1.1;
-    ctx.strokeRect(-4.7, -4.7, 9.4, 9.4);
-    ctx.rotate(Math.PI / 4);
-    ctx.strokeRect(-4.7, -4.7, 9.4, 9.4);
-    ctx.restore();
+  // 6. Doctor Strange & Wong spinning golden Eldritch Mandala shield!
+  if (id === 'doctor-strange' || id === 'wong') {
+    const pulse = Math.sin(timeSec * 6) > 0 ? 2 : 0;
+    const r = 13 + pulse;
+    // Outer ring + inner square runes
+    for (let a = 0; a < 16; a++) {
+      const ang = (a * Math.PI * 2) / 16 + timeSec * 1.6;
+      const rx = ix + Math.round(Math.cos(ang) * r);
+      const ry = iy + Math.round(Math.sin(ang) * r);
+      px(ctx, rx - 1, ry - 1, 3, 3, '#F97316');
+      px(ctx, rx, ry, 1, 1, '#FEF08A');
+    }
+    px(ctx, ix - 7, iy - 7, 14, 2, '#FACC15');
+    px(ctx, ix - 7, iy + 5, 14, 2, '#FACC15');
+    px(ctx, ix - 7, iy - 7, 2, 14, '#FACC15');
+    px(ctx, ix + 5, iy - 7, 2, 14, '#FACC15');
   }
 
-  // 6. Scarlet Witch floating glowing Chaos Magic sphere!
-  if (id === 'scarlet-witch' && !isFrontHand) {
-    const pulse = 1 + Math.sin(timeSec * 6) * 0.16;
-    ctx.shadowColor = '#F43F5E';
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.45)';
-    ctx.beginPath();
-    ctx.arc(0, 0, 6.2 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#FDA4AF';
-    ctx.beginPath();
-    ctx.arc(0, 0, 3.0 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
+  // 7. Scarlet Witch crackling crimson Chaos Magic orb!
+  if (id === 'scarlet-witch') {
+    pixelOval(ctx, ix, iy, 10, 10, makeRamp('#E11D48'), { outline: false });
+    pixelOval(ctx, ix, iy, 6, 6, makeRamp('#FB7185'), { outline: false });
+    px(ctx, ix - 2, iy - 2, 4, 4, '#FFFFFF');
   }
 
-  // 7. Green Goblin glowing orange Pumpkin Bomb!
-  if (id === 'green-goblin' && !isFrontHand) {
-    ctx.shadowColor = '#F97316';
-    ctx.shadowBlur = 7;
-    celShape(
-      ctx,
-      () => {
-        ctx.beginPath();
-        ctx.arc(0, 0, 4.4, 0, Math.PI * 2);
-      },
-      makeRamp('#F97316'),
-      { lineWidth: 1.5 },
-    );
-    ctx.shadowBlur = 0;
-    // Glowing green jack-o-lantern eyes
-    ctx.fillStyle = '#4ADE80';
-    ctx.fillRect(-2.1, -1.2, 1.4, 1.2);
-    ctx.fillRect(0.7, -1.2, 1.4, 1.2);
-    ctx.fillRect(-1.5, 1.0, 3.0, 1.0);
+  // 8. Green Goblin glowing orange Jack-o'-Lantern Pumpkin Bomb!
+  if (id === 'green-goblin') {
+    pixelOval(ctx, ix, iy, 8, 8, makeRamp('#F97316'));
+    px(ctx, ix - 1, iy - 9, 2, 3, '#15803D');
+    px(ctx, ix - 4, iy - 2, 2, 2, '#4ADE80');
+    px(ctx, ix + 2, iy - 2, 2, 2, '#4ADE80');
+    px(ctx, ix - 3, iy + 2, 6, 2, '#4ADE80');
   }
 
-  // 8. Doctor Doom hovering emerald arcane energy sphere!
-  if (id === 'doctor-doom' && !isFrontHand) {
-    const pulse = 1 + Math.sin(timeSec * 5.2) * 0.14;
-    ctx.shadowColor = '#22C55E';
-    ctx.shadowBlur = 9;
-    ctx.fillStyle = 'rgba(34, 197, 94, 0.42)';
-    ctx.beginPath();
-    ctx.arc(0, 0, 5.8 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#BBF7D0';
-    ctx.beginPath();
-    ctx.arc(0, 0, 2.5 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.shadowBlur = 0;
+  // 9. Doctor Doom hovering emerald arcane energy sphere!
+  if (id === 'doctor-doom') {
+    pixelOval(ctx, ix, iy, 10, 10, makeRamp('#22C55E'), { outline: false });
+    pixelOval(ctx, ix, iy, 6, 6, makeRamp('#86EFAC'), { outline: false });
+    px(ctx, ix - 2, iy - 2, 4, 4, '#FFFFFF');
   }
 
-  // 9. Invisible Woman shimmering translucent cyan force-field barrier!
-  if (id === 'invisible-woman' && !isFrontHand) {
-    ctx.strokeStyle = '#38BDF8';
-    ctx.fillStyle = 'rgba(125, 211, 252, 0.25)';
-    ctx.lineWidth = 1.6;
-    ctx.shadowColor = '#38BDF8';
-    ctx.shadowBlur = 7;
-    ctx.beginPath();
-    ctx.arc(0, 0, 7.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.shadowBlur = 0;
+  // 10. Red Skull glowing cosmic blue Tesseract Cube!
+  if (id === 'red-skull') {
+    shadedPixelBox(ctx, ix - 6, iy - 6, 12, 12, makeRamp('#38BDF8'), { metallic: true, chamfer: false });
+    px(ctx, ix - 3, iy - 3, 6, 6, '#E0F2FE');
+    px(ctx, ix - 1, iy - 1, 2, 2, '#FFFFFF');
   }
 
-  ctx.restore();
+  // 11. Invisible Woman shimmering translucent cyan force-field barrier!
+  if (id === 'invisible-woman') {
+    px(ctx, ix - 14, iy - 12, 2, 24, '#38BDF8');
+    px(ctx, ix + 12, iy - 12, 2, 24, '#38BDF8');
+    px(ctx, ix - 12, iy - 14, 24, 2, '#7DD3FC');
+    px(ctx, ix - 12, iy + 12, 24, 2, '#7DD3FC');
+    px(ctx, ix - 8, iy - 8, 5, 2, '#FFFFFF');
+  }
 }
 
 /**
- * Draws either a sleek curved hockey stick (outfielders) or wide goalie paddle stick (goalkeepers),
- * anchored cleanly in the character's front hand!
+ * High-Res 32-bit Pixel-Art Hockey Stick (with sculpted Mjolnir hammer & Stormbreaker axe blades + Goalkeeper wide paddle!).
  */
 export function drawHockeyStick(
   ctx: CanvasRenderingContext2D,
   player: AnimalPlayer,
   handX: number,
   handY: number,
-  swingAngle: number,
+  swingOffset: number,
 ): void {
   const c = player.costume;
   const id = player.id;
   const stickRamp = makeRamp(c.stickColor || '#94A3B8');
-
-  ctx.save();
-  ctx.translate(handX, handY);
-  ctx.rotate(swingAngle);
+  const ix = Math.round(handX);
+  const iy = Math.round(handY);
+  const sw = Math.round(swingOffset * 18);
 
   if (player.isGoalkeeper) {
-    // Pro Goalkeeper Stick: upper shaft -> wide paddle -> heavy flat curved blade!
-    // Upper grip shaft
-    celCapsule(ctx, -3, -12, 3.5, 4, 1.5, stickRamp, 1.6);
-    // Wide goalie paddle
-    celShape(
+    drawPixelSteppedCurve(
       ctx,
-      () => {
-        ctx.beginPath();
-        ctx.moveTo(1.2, 2);
-        ctx.lineTo(5.8, 2);
-        ctx.lineTo(10.8, 17.5);
-        ctx.lineTo(5.2, 18.8);
-        ctx.closePath();
-      },
+      [
+        [ix - 6, iy - 24, 5],
+        [ix + 4, iy + 6, 5],
+      ],
       stickRamp,
-      { lineWidth: 1.8 },
+      { mirror: false },
     );
-    // Thick curved goalie blade with crisp white hockey tape
-    celShape(
+    drawPixelSteppedCurve(
       ctx,
-      () => {
-        ctx.beginPath();
-        ctx.moveTo(5.2, 18.0);
-        ctx.lineTo(10.8, 17.2);
-        ctx.quadraticCurveTo(18.5, 17.2, 22.8, 15.6);
-        ctx.quadraticCurveTo(23.8, 18.8, 21.8, 21.4);
-        ctx.quadraticCurveTo(14.5, 22.8, 6.2, 21.8);
-        ctx.closePath();
-      },
-      makeRamp('#F8FAFC'),
-      { lineWidth: 1.9 },
+      [
+        [ix + 4, iy + 6, 9],
+        [ix + 14 + Math.round(sw * 0.4), iy + 32, 11],
+      ],
+      stickRamp,
+      { mirror: false },
     );
-    // Diagonal grip tape stripes on blade
-    ctx.strokeStyle = c.suitPrimary;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(13.5, 17.5);
-    ctx.lineTo(12.2, 21.8);
-    ctx.moveTo(17.5, 17.0);
-    ctx.lineTo(16.2, 21.5);
-    ctx.stroke();
-  } else {
-    // Sleek Pro Carbon/Hero Hockey Stick
-    // Shaft from top butt-end through hand down to heel
-    celCapsule(ctx, -6, -12, 8.5, 18.5, 1.45, stickRamp, 1.65, id === 'iron-man' || id === 'silver-surfer');
-
-    // Top tape butt grip
-    ctx.fillStyle = '#0F172A';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.arc(-6, -12, 2.0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Signature blade: Thor Mjolnir hammer-head blade / Stormbreaker axe-blade / standard curved blade
-    if (id === 'thor') {
-      celShape(
-        ctx,
-        () => roundRectPath(ctx, 6.5, 14.5, 12.5, 7.6, 2.0),
-        makeRamp('#CBD5E1'),
-        { lineWidth: 1.85, metallic: true },
-      );
-      // Glowing cyan rune line on Mjolnir head
-      ctx.strokeStyle = '#38BDF8';
-      ctx.lineWidth = 1.3;
-      ctx.strokeRect(8.5, 16.5, 8.5, 3.6);
-    } else if (id === 'thor-stormbreaker') {
-      celShape(
-        ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(6.5, 15.5);
-          ctx.lineTo(18.5, 13.0);
-          ctx.quadraticCurveTo(22.5, 17.8, 19.2, 22.8);
-          ctx.lineTo(7.2, 21.0);
-          ctx.closePath();
-        },
-        makeRamp('#94A3B8'),
-        { lineWidth: 1.85, metallic: true },
-      );
-      ctx.strokeStyle = '#7DD3FC';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(18.2, 13.8);
-      ctx.quadraticCurveTo(21.2, 17.8, 18.8, 22.0);
-      ctx.stroke();
-    } else {
-      // Classic curved hockey stick blade
-      celShape(
-        ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(7.2, 17.2);
-          ctx.quadraticCurveTo(14.5, 18.2, 21.2, 15.2);
-          ctx.quadraticCurveTo(22.8, 17.6, 20.6, 20.4);
-          ctx.quadraticCurveTo(13.5, 22.6, 6.8, 20.8);
-          ctx.closePath();
-        },
-        makeRamp('#F8FAFC'),
-        { lineWidth: 1.85 },
-      );
-      // Colored blade tape strips
-      ctx.strokeStyle = c.suitAccent || '#38BDF8';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(12.2, 17.8);
-      ctx.lineTo(11.4, 21.3);
-      ctx.moveTo(16.2, 17.2);
-      ctx.lineTo(15.4, 20.9);
-      ctx.stroke();
-    }
+    const bx = ix + 14 + Math.round(sw * 0.4);
+    const by = iy + 33;
+    shadedPixelBox(ctx, bx, by, 28, 9, makeRamp('#F8FAFC'));
+    px(ctx, bx + 7, by, 4, 9, c.suitPrimary);
+    px(ctx, bx + 17, by, 4, 9, c.suitPrimary);
+    return;
   }
 
-  ctx.restore();
+  // Outfield pro hockey stick shaft
+  const heelX = ix + 16 + sw;
+  const heelY = iy + 33 - Math.abs(Math.round(sw * 0.35));
+  drawPixelSteppedCurve(
+    ctx,
+    [
+      [ix - 10, iy - 22, 4],
+      [ix + 2, iy + 2, 4],
+      [heelX, heelY, 4],
+    ],
+    stickRamp,
+    { mirror: false, metallic: id === 'iron-man' || id === 'silver-surfer' },
+  );
+  // Taped grip knob at top
+  shadedPixelBox(ctx, ix - 13, iy - 26, 7, 6, makeRamp('#1E293B'), { chamfer: false });
+
+  if (id === 'thor') {
+    // Iconic Uru metal Mjolnir hammer-head blade glowing with Asgardian lightning runes!
+    shadedPixelBox(ctx, heelX - 2, heelY - 5, 22, 14, makeRamp('#CBD5E1'), { metallic: true });
+    px(ctx, heelX + 4, heelY - 1, 10, 6, '#38BDF8');
+    px(ctx, heelX + 6, heelY + 1, 6, 2, '#FFFFFF');
+  } else if (id === 'thor-stormbreaker') {
+    // Massive glowing Stormbreaker axe-hammer head!
+    fillPixelPoly(
+      ctx,
+      [
+        [heelX - 2, heelY - 6],
+        [heelX + 18, heelY - 11],
+        [heelX + 24, heelY + 2],
+        [heelX + 18, heelY + 13],
+        [heelX - 2, heelY + 8],
+      ],
+      makeRamp('#94A3B8'),
+      { metallic: true },
+    );
+    pixelLine(ctx, heelX + 18, heelY - 10, heelX + 23, heelY + 2, '#7DD3FC', 3);
+    pixelLine(ctx, heelX + 23, heelY + 2, heelX + 18, heelY + 12, '#7DD3FC', 3);
+    pixelLine(ctx, heelX + 20, heelY - 7, heelX + 23, heelY + 2, '#FFFFFF', 1);
+  } else {
+    // Sleek taped pro hockey blade!
+    fillPixelPoly(
+      ctx,
+      [
+        [heelX - 2, heelY],
+        [heelX + 22, heelY],
+        [heelX + 28, heelY - 4],
+        [heelX + 28, heelY + 4],
+        [heelX + 22, heelY + 8],
+        [heelX - 2, heelY + 8],
+      ],
+      makeRamp('#F8FAFC'),
+    );
+    px(ctx, heelX + 6, heelY + 1, 4, 6, c.suitAccent || '#38BDF8');
+    px(ctx, heelX + 15, heelY + 1, 4, 6, c.suitAccent || '#38BDF8');
+  }
 }
 
 /**
- * Draws a sculpted, authentic hockey goalkeeper catcher mitt (trapper glove with laced pocket!).
+ * High-Res 32-bit Pixel-Art Goalkeeper Catcher Mitt (trapper glove with crisp laced pocket!).
  */
 export function drawGoalieCatcherMitt(
   ctx: CanvasRenderingContext2D,
@@ -1548,63 +1480,13 @@ export function drawGoalieCatcherMitt(
   y: number,
 ): void {
   const c = player.costume;
-  const mittRamp = makeRamp(c.suitSecondary || '#E2E8F0');
-  const trimCol = c.suitPrimary || '#1D4ED8';
-
-  ctx.save();
-  ctx.translate(x, y);
-  // Outer padded trapper cuff & thumb
-  celShape(
-    ctx,
-    () => {
-      ctx.beginPath();
-      ctx.moveTo(-6.2, -3.5);
-      ctx.bezierCurveTo(-9.2, -7.2, -2.0, -10.0, 3.2, -6.5);
-      ctx.bezierCurveTo(6.4, -3.8, 6.0, 2.5, 2.5, 5.2);
-      ctx.bezierCurveTo(-1.8, 7.2, -7.2, 4.2, -6.2, -3.5);
-      ctx.closePath();
-    },
-    mittRamp,
-    { lineWidth: 1.9 },
-  );
-  // Deep catching pocket webbing (dark recess + crossed leather laces)
-  ctx.fillStyle = '#0F172A';
-  ctx.beginPath();
-  ctx.ellipse(-1.2, -2.2, 3.4, 3.8, -0.3, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = trimCol;
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
-  // Crossed webbing laces
-  ctx.strokeStyle = '#F8FAFC';
-  ctx.lineWidth = 0.9;
-  ctx.beginPath();
-  ctx.moveTo(-3.4, -3.6);
-  ctx.lineTo(1.2, -0.8);
-  ctx.moveTo(-3.4, -0.8);
-  ctx.lineTo(1.2, -3.6);
-  ctx.stroke();
-  ctx.restore();
-}
-
-export function drawStarPath(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  spikes: number,
-  outerR: number,
-  innerR: number,
-): void {
-  let rot = -Math.PI / 2;
-  const step = Math.PI / spikes;
-  ctx.beginPath();
-  for (let i = 0; i < spikes * 2; i++) {
-    const r = i % 2 === 0 ? outerR : innerR;
-    const x = cx + Math.cos(rot) * r;
-    const y = cy + Math.sin(rot) * r;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-    rot += step;
-  }
-  ctx.closePath();
+  const ix = Math.round(x);
+  const iy = Math.round(y);
+  shadedPixelBox(ctx, ix - 10, iy - 12, 20, 22, makeRamp(c.suitSecondary || '#E2E8F0'));
+  px(ctx, ix - 7, iy - 8, 11, 12, '#0F172A');
+  px(ctx, ix - 5, iy - 6, 7, 2, '#F8FAFC');
+  px(ctx, ix - 5, iy - 2, 7, 2, '#F8FAFC');
+  px(ctx, ix - 3, iy - 8, 2, 12, '#F8FAFC');
+  px(ctx, ix + 1, iy - 8, 2, 12, '#F8FAFC');
+  px(ctx, ix - 8, iy + 6, 16, 4, c.suitPrimary);
 }

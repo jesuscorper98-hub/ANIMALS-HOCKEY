@@ -227,6 +227,9 @@ function formatGoogleAuthError(err: unknown): string {
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code?: unknown }).code ?? '')
       : '';
+  const rawMessage = err instanceof Error ? err.message : String(err ?? '');
+  const lower = rawMessage.toLowerCase();
+
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return 'Se cerró la ventana de Google antes de terminar. Inténtalo de nuevo.';
   }
@@ -236,12 +239,21 @@ function formatGoogleAuthError(err: unknown): string {
   if (code === 'auth/unauthorized-domain') {
     return 'Este dominio aún no está autorizado en Firebase Console (Authentication → Authorized domains).';
   }
-  if (code === 'auth/network-request-failed') {
-    return 'Sin conexión a internet. Comprueba tu red e inténtalo otra vez.';
+  if (
+    code === 'auth/network-request-failed' ||
+    code === 'unavailable' ||
+    lower.includes('client is offline') ||
+    lower.includes('could not reach cloud firestore') ||
+    lower.includes('unavailable')
+  ) {
+    return 'No se pudo conectar con la nube ahora mismo. Comprueba tu conexión y pulsa de nuevo para reintentar.';
   }
-  return err instanceof Error && err.message
-    ? err.message
-    : 'No se pudo iniciar sesión con Google.';
+  if (lower.includes('missing or insufficient permissions')) {
+    return 'No tienes permisos para acceder a esta cuenta en Firestore. Vuelve a iniciar sesión.';
+  }
+  return rawMessage && !rawMessage.trim().startsWith('{')
+    ? rawMessage
+    : 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.';
 }
 
 export default function App() {
@@ -377,25 +389,8 @@ export default function App() {
     ],
   );
 
-  // Firebase Auth Listener: auto-restores existing Google accounts across any device
-  useEffect(() => {
-    let active = true;
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (!active) return;
-
-      if (!fbUser) {
-        setFirebaseUser(null);
-        setProfile(null);
-        setIsAdmin(false);
-        setAdminPanelOpen(false);
-        setShowOnboardingModal(false);
-        setShowEditProfileModal(false);
-        if (authModeRef.current !== 'guest') {
-          setAuthMode('login');
-        }
-        return;
-      }
-
+  const hydrateGoogleUser = useCallback(
+    async (fbUser: User, isStillActive: () => boolean = () => true) => {
       setFirebaseUser(fbUser);
       setAuthError(null);
       try {
@@ -403,7 +398,7 @@ export default function App() {
           loadCloudAccount(fbUser.uid, initialCompact),
           checkIsAdminUser(fbUser),
         ]);
-        if (!active) return;
+        if (!isStillActive()) return;
 
         setIsAdmin(adminFlag);
 
@@ -429,19 +424,43 @@ export default function App() {
           }
         }
       } catch (err) {
-        if (!active) return;
+        if (!isStillActive()) return;
         setAuthError(formatGoogleAuthError(err));
         if (authModeRef.current === 'checking') {
           setAuthMode('login');
         }
       }
+    },
+    [applyPersistedState, initialCompact],
+  );
+
+  // Firebase Auth Listener: auto-restores existing Google accounts across any device
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
+
+      if (!fbUser) {
+        setFirebaseUser(null);
+        setProfile(null);
+        setIsAdmin(false);
+        setAdminPanelOpen(false);
+        setShowOnboardingModal(false);
+        setShowEditProfileModal(false);
+        if (authModeRef.current !== 'guest') {
+          setAuthMode('login');
+        }
+        return;
+      }
+
+      await hydrateGoogleUser(fbUser, () => active);
     });
 
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [applyPersistedState, initialCompact]);
+  }, [hydrateGoogleUser]);
 
   // Real-time Firestore listener: Admin Panel edits or cross-device changes apply LIVE!
   useEffect(() => {
@@ -506,7 +525,11 @@ export default function App() {
     setAuthError(null);
     setIsSigningIn(true);
     try {
-      await signInWithGooglePopup();
+      const signedInUser =
+        !fromGuest && auth.currentUser ? auth.currentUser : await signInWithGooglePopup();
+      if (signedInUser && authModeRef.current !== 'google') {
+        await hydrateGoogleUser(signedInUser);
+      }
     } catch (err) {
       linkingFromGuestRef.current = false;
       setAuthError(formatGoogleAuthError(err));

@@ -1,17 +1,23 @@
 import type { AnimalPlayer } from '../types/game';
 import {
   INK,
-  celShape,
-  drawEars,
-  drawHeroEyes,
-  drawHeroMouth,
-  headContourPath,
+  drawPixelEars,
+  drawPixelEyes,
+  drawPixelHeadBase,
+  drawPixelMouth,
+  drawPixelSteppedCurve,
+  fillPixelPoly,
   makeRamp,
-  roundRectPath,
+  pixelLine,
+  pixelOval,
+  px,
+  shadedPixelBox,
+  symPx,
 } from './spriteArtPrimitives';
 
 /**
- * Renders organic, monster, symbiote, skull, mystic, and bespoke human Marvel outfield heads.
+ * High-Res 32-bit 2D Pixel-Art portraits (2x HD grid, ~44x48px per head)
+ * for symbiotes, monsters, skulls, mystics, and bespoke human Marvel heroes & villains.
  */
 export function drawOrganicOrHumanHead(
   ctx: CanvasRenderingContext2D,
@@ -21,494 +27,429 @@ export function drawOrganicOrHumanHead(
 ): void {
   const c = player.costume;
   const id = player.id;
+  const icy = Math.round(cy);
   const skinRamp = makeRamp(c.skinColor);
   const hairRamp = makeRamp(c.hairColor);
 
   switch (c.headStyle) {
     case 'venom_head':
     case 'carnage_head': {
-      // Venom (pitch-black massive alien symbiote + huge sweeping pearly-white jagged eyes + fanged roaring maw & curling long pink tongue!)
-      // Carnage (veined crimson-and-black symbiote + blazing jagged flame-white eyes + wide fanged black-veined grin!)
+      // Venom (massive glossy black symbiote + huge sweeping jagged white eyes + fanged roaring maw & long animated pink tongue!)
+      // Carnage (veined crimson-and-black symbiote + jagged white eyes + black fanged grin!)
       const isVenom = c.headStyle === 'venom_head';
-      const headRamp = makeRamp(isVenom ? '#111827' : '#DC2626');
-      celShape(
+      drawPixelHeadBase(
         ctx,
-        () => headContourPath(ctx, 0, cy, isVenom ? 12.8 : 11.8, 12.8, isVenom ? 'square' : 'heroic'),
-        headRamp,
-        { lineWidth: 2.1, lightX: -4, lightY: cy - 6, lightRx: 4, lightRy: 2.6 },
+        icy,
+        isVenom ? 23 : 21,
+        23,
+        makeRamp(isVenom ? '#111827' : '#DC2626'),
+        isVenom ? 'square' : 'heroic',
       );
 
-      // Carnage swirling black symbiote bio-veins
       if (!isVenom) {
-        ctx.strokeStyle = '#09090B';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(-8, cy - 10);
-        ctx.quadraticCurveTo(-2, cy - 5, -9, cy + 2);
-        ctx.moveTo(8, cy - 10);
-        ctx.quadraticCurveTo(2, cy - 5, 9, cy + 2);
-        ctx.moveTo(0, cy - 12);
-        ctx.lineTo(0, cy - 6);
-        ctx.stroke();
+        // Carnage swirling jet-black symbiote veins across crimson head!
+        pixelLine(ctx, 10, icy - 20, 14, icy - 6, '#09090B', 3);
+        pixelLine(ctx, -10, icy - 20, -14, icy - 6, '#09090B', 3);
+        pixelLine(ctx, 0, icy - 22, 0, icy - 10, '#09090B', 2);
+        pixelLine(ctx, 16, icy - 2, 12, icy + 10, '#09090B', 2);
+        pixelLine(ctx, -16, icy - 2, -12, icy + 10, '#09090B', 2);
+      } else {
+        // Glossy blue-grey symbiote cranium highlight
+        px(ctx, -12, icy - 18, 10, 3, '#334155');
+        px(ctx, -14, icy - 15, 6, 2, '#475569');
       }
 
-      // Huge sweeping jagged symbiote pearly-white eyes (clean & symmetrical!)
-      for (const side of [-1, 1] as const) {
-        ctx.save();
-        ctx.scale(side, 1);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.moveTo(1.4, cy - 0.2);
-        ctx.bezierCurveTo(3.2, cy - 6.8, 8.2, cy - 9.2, 11.2, cy - 7.8);
-        ctx.lineTo(9.2, cy - 4.4);
-        ctx.lineTo(10.8, cy - 2.6);
-        ctx.bezierCurveTo(8.5, cy + 1.2, 4.5, cy + 2.2, 1.4, cy - 0.2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
+      // HUGE iconic sweeping jagged pearly-white symbiote eyes!
+      fillPixelPoly(
+        ctx,
+        [
+          [3, icy + 2],
+          [6, icy - 6],
+          [18, icy - 17],
+          [21, icy - 11],
+          [16, icy - 1],
+          [13, icy - 4],
+          [8, icy + 3],
+        ],
+        makeRamp('#FFFFFF'),
+        { outline: false, shade: false, mirror: true },
+      );
 
-      // Massive roaring fanged symbiote maw!
-      ctx.fillStyle = isVenom ? '#7F1D1D' : '#09090B';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(-8.8, cy + 3.2);
-      ctx.quadraticCurveTo(0, cy + 1.4, 8.8, cy + 3.2);
-      ctx.quadraticCurveTo(9.0, cy + 11.2, 0, cy + 12.2);
-      ctx.quadraticCurveTo(-9.0, cy + 11.2, -8.8, cy + 3.2);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Razor-sharp white upper & lower fangs
-      ctx.fillStyle = '#F8FAFC';
-      for (const fx of [-6.4, -3.8, -1.2, 1.2, 3.8, 6.4]) {
-        ctx.beginPath();
-        ctx.moveTo(fx - 1.0, cy + 3.0);
-        ctx.lineTo(fx, cy + 6.4);
-        ctx.lineTo(fx + 1.0, cy + 3.0);
-        ctx.closePath();
-        ctx.fill();
-      }
-      for (const fx of [-4.8, -2.0, 2.0, 4.8]) {
-        ctx.beginPath();
-        ctx.moveTo(fx - 0.9, cy + 10.6);
-        ctx.lineTo(fx, cy + 7.6);
-        ctx.lineTo(fx + 0.9, cy + 10.6);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Venom's iconic curling long pink-red tongue!
-      if (isVenom) {
-        const wag = Math.sin(timeSec * 5.0) * 1.4;
-        celShape(
+      // HUGE roaring fanged symbiote maw!
+      fillPixelPoly(
+        ctx,
+        [
+          [-18, icy + 6],
+          [0, icy + 9],
+          [18, icy + 6],
+          [15, icy + 21],
+          [0, icy + 23],
+          [-15, icy + 21],
+        ],
+        makeRamp(isVenom ? '#7F1D1D' : '#09090B'),
+        { outline: true, shade: false },
+      );
+      // Razor-sharp jagged white symbiote fangs top & bottom!
+      for (const fx of [-13, -7, -1, 5, 11]) {
+        fillPixelPoly(
           ctx,
-          () => {
-            ctx.beginPath();
-            ctx.moveTo(-2.4, cy + 7.2);
-            ctx.bezierCurveTo(-1.0, cy + 13.5, 4.5 + wag, cy + 17.5, 9.2 + wag, cy + 14.5);
-            ctx.bezierCurveTo(6.2 + wag, cy + 13.2, 2.5, cy + 11.8, 2.4, cy + 7.2);
-            ctx.closePath();
-          },
+          [
+            [fx, icy + 7],
+            [fx + 4, icy + 7],
+            [fx + 2, icy + 14],
+          ],
+          makeRamp('#F8FAFC'),
+          { outline: false, shade: false },
+        );
+      }
+      for (const fx of [-11, -5, 1, 7]) {
+        fillPixelPoly(
+          ctx,
+          [
+            [fx, icy + 21],
+            [fx + 4, icy + 21],
+            [fx + 2, icy + 15],
+          ],
+          makeRamp('#F8FAFC'),
+          { outline: false, shade: false },
+        );
+      }
+
+      // Venom's iconic long curling animated pink-red symbiote tongue!
+      if (isVenom) {
+        const wag = Math.round(Math.sin(timeSec * 5) * 2);
+        drawPixelSteppedCurve(
+          ctx,
+          [
+            [-2, icy + 16, 6],
+            [4, icy + 26, 6],
+            [14 + wag, icy + 30, 5],
+            [20 + wag, icy + 26, 3],
+          ],
           makeRamp('#F43F5E'),
-          { lineWidth: 1.4 },
+          { mirror: false },
         );
       }
       return;
     }
 
     case 'hulk_head': {
-      // Hulk: Massive square-jawed gamma-green titan head + tousled jagged black hair + heavy furious brow + roaring teeth!
-      drawEars(ctx, 13.0, cy + 1.0, skinRamp);
-      celShape(
+      // Hulk: Massive square-jawed gamma-green titan + shaggy jagged jet-black hair + furious overhanging brow + roaring teeth!
+      drawPixelEars(ctx, 23, icy + 2, skinRamp);
+      drawPixelHeadBase(ctx, icy, 23, 23, skinRamp, 'square');
+      // Sculpted shaggy jagged jet-black Hulk hair!
+      fillPixelPoly(
         ctx,
-        () => headContourPath(ctx, 0, cy + 0.5, 13.2, 13.0, 'square'),
-        skinRamp,
-        { lineWidth: 2.1, lightX: -4, lightY: cy - 5, lightRx: 4.5, lightRy: 2.5 },
-      );
-      // Iconic shaggy jet-black Hulk hair
-      celShape(
-        ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-13.2, cy - 2.5);
-          ctx.bezierCurveTo(-14.2, cy - 12.2, -7.2, cy - 16.0, 0, cy - 15.6);
-          ctx.bezierCurveTo(7.2, cy - 16.0, 14.2, cy - 12.2, 13.2, cy - 2.5);
-          ctx.lineTo(9.8, cy - 6.8);
-          ctx.lineTo(6.2, cy - 4.2);
-          ctx.lineTo(2.4, cy - 7.8);
-          ctx.lineTo(-1.8, cy - 4.8);
-          ctx.lineTo(-5.8, cy - 7.5);
-          ctx.lineTo(-9.6, cy - 4.6);
-          ctx.closePath();
-        },
+        [
+          [-24, icy - 10],
+          [-23, icy - 23],
+          [-14, icy - 29],
+          [0, icy - 31],
+          [14, icy - 29],
+          [23, icy - 23],
+          [24, icy - 10],
+          [17, icy - 14],
+          [11, icy - 8],
+          [4, icy - 15],
+          [-3, icy - 8],
+          [-10, icy - 15],
+          [-16, icy - 9],
+        ],
         hairRamp,
-        { lineWidth: 1.9 },
       );
-      drawHeroEyes(ctx, {
-        cy: cy - 0.8,
-        spacing: 4.9,
-        rx: 2.4,
-        ry: 1.85,
+      drawPixelEyes(ctx, {
+        cy: icy - 3,
+        spacing: 5,
+        w: 8,
+        h: 4,
         irisColor: '#22C55E',
         fierce: true,
         browColor: '#0F172A',
       });
-      drawHeroMouth(ctx, 'roar', cy + 6.8);
+      drawPixelMouth(ctx, 'roar', icy + 11);
       return;
     }
 
     case 'groot_head': {
-      // Groot: Sculpted living tree-bark head + natural jagged wooden crown crest + sprouting fresh green leaves + big adorable dark glossy eyes!
-      celShape(
+      // Groot: Sculpted living tree-bark head + natural jagged wooden crown spires + fresh green leaf sprout + big adorable dark glossy eyes!
+      drawPixelHeadBase(ctx, icy + 2, 20, 21, skinRamp, 'heroic');
+      // Natural jagged wooden bark crown spires!
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          // Jagged organic tree-bark crown at top
-          ctx.moveTo(-10.8, cy - 6.5);
-          ctx.lineTo(-11.2, cy - 15.8);
-          ctx.lineTo(-6.2, cy - 12.6);
-          ctx.lineTo(-3.2, cy - 18.2);
-          ctx.lineTo(0.8, cy - 13.8);
-          ctx.lineTo(4.8, cy - 17.5);
-          ctx.lineTo(8.2, cy - 12.5);
-          ctx.lineTo(11.4, cy - 15.2);
-          ctx.lineTo(11.2, cy - 6.2);
-          // Smooth sculpted wooden cheeks & chin
-          ctx.bezierCurveTo(12.0, cy + 4.5, 8.2, cy + 12.0, 0, cy + 12.4);
-          ctx.bezierCurveTo(-8.2, cy + 12.0, -12.0, cy + 4.5, -10.8, cy - 6.5);
-          ctx.closePath();
-        },
+        [
+          [-20, icy - 12],
+          [-21, icy - 29],
+          [-14, icy - 25],
+          [-11, icy - 36],
+          [-4, icy - 26],
+          [2, icy - 34],
+          [8, icy - 25],
+          [14, icy - 30],
+          [20, icy - 26],
+          [20, icy - 12],
+        ],
         skinRamp,
-        { lineWidth: 2.0, lightX: -3.5, lightY: cy - 8, lightRx: 3.5, lightRy: 2.5 },
       );
-      // Subtle vertical wood-grain bark grooves
-      ctx.strokeStyle = '#451A03';
-      ctx.lineWidth = 1.15;
-      for (const gx of [-6.2, -1.8, 3.2, 7.2]) {
-        ctx.beginPath();
-        ctx.moveTo(gx, cy - 12.5);
-        ctx.quadraticCurveTo(gx + 0.8, cy - 5.5, gx - 0.4, cy - 2.0);
-        ctx.stroke();
+      // Crisp dark bark wood-grain grooves
+      for (const gx of [-12, -3, 6, 13]) {
+        px(ctx, gx, icy - 24, 2, 13, '#451A03');
       }
-      // Fresh bright-green leaf sprouts popping out of crown!
-      const leafRamp = makeRamp('#4ADE80');
-      celShape(
+      // Fresh green pixel leaf sprout growing from crown!
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(5.8, cy - 13.5);
-          ctx.quadraticCurveTo(12.2, cy - 20.2, 15.5, cy - 15.2);
-          ctx.quadraticCurveTo(11.2, cy - 11.0, 5.8, cy - 13.5);
-          ctx.closePath();
-        },
-        leafRamp,
-        { lineWidth: 1.4 },
+        [
+          [12, icy - 28],
+          [22, icy - 38],
+          [28, icy - 32],
+          [20, icy - 24],
+        ],
+        makeRamp('#4ADE80'),
       );
-      // Big warm adorable glossy dark wooden Groot eyes!
-      for (const side of [-1, 1] as const) {
-        const ex = side * 4.5;
-        ctx.fillStyle = '#0F172A';
-        ctx.beginPath();
-        ctx.arc(ex, cy + 0.5, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(ex - 0.8, cy - 0.6, 1.0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(ex + 0.9, cy + 1.1, 0.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      // Gentle happy Groot smile
-      ctx.strokeStyle = '#291002';
-      ctx.lineWidth = 1.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-3.6, cy + 6.6);
-      ctx.quadraticCurveTo(0, cy + 8.6, 3.6, cy + 6.6);
-      ctx.stroke();
+      pixelLine(ctx, 14, icy - 29, 24, icy - 34, '#15803D', 1);
+      // Big adorable glossy dark wooden Groot eyes!
+      pixelOval(ctx, -9, icy - 2, 5, 6, makeRamp('#0F172A'));
+      pixelOval(ctx, 9, icy - 2, 5, 6, makeRamp('#0F172A'));
+      px(ctx, -11, icy - 4, 3, 3, '#FFFFFF');
+      px(ctx, 7, icy - 4, 3, 3, '#FFFFFF');
+      // Warm gentle Groot smile
+      px(ctx, -6, icy + 12, 12, 2, '#291002');
+      symPx(ctx, 6, icy + 10, 2, 2, '#291002');
       return;
     }
 
     case 'rocket_head': {
-      // Rocket Raccoon: Super cute-yet-fierce furry raccoon head + pointed tufted ears + dark charcoal bandit mask + bright white muzzle & black nose!
+      // Rocket Raccoon: Pointed tufted furry raccoon ears, fluffy side cheek fur, dark bandit mask, bright white muzzle & glossy black nose!
       const furRamp = makeRamp('#854D0E');
-      const whiteRamp = makeRamp('#F8FAFC');
-      // Pointed furry raccoon ears with cream inner ear
-      for (const side of [-1, 1] as const) {
-        ctx.save();
-        ctx.scale(side, 1);
-        celShape(
-          ctx,
-          () => {
-            ctx.beginPath();
-            ctx.moveTo(4.2, cy - 9.2);
-            ctx.lineTo(11.8, cy - 18.0);
-            ctx.lineTo(12.2, cy - 5.2);
-            ctx.closePath();
-          },
-          furRamp,
-          { lineWidth: 1.85 },
-        );
-        ctx.fillStyle = '#FDE68A';
-        ctx.beginPath();
-        ctx.moveTo(6.2, cy - 9.2);
-        ctx.lineTo(10.5, cy - 14.8);
-        ctx.lineTo(10.8, cy - 7.0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-
-      // Furry raccoon head with fluffy side cheek tufts!
-      celShape(
+      // Pointed tufted raccoon ears with cream inner ear!
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(0, cy - 12.2);
-          ctx.bezierCurveTo(8.5, cy - 12.2, 12.2, cy - 6.8, 11.8, cy - 1.5);
-          ctx.lineTo(15.2, cy + 1.2); // right cheek fur tuft
-          ctx.lineTo(12.5, cy + 4.8);
-          ctx.lineTo(13.8, cy + 6.8);
-          ctx.quadraticCurveTo(6.5, cy + 12.0, 0, cy + 12.2);
-          ctx.quadraticCurveTo(-6.5, cy + 12.0, -13.8, cy + 6.8);
-          ctx.lineTo(-12.5, cy + 4.8);
-          ctx.lineTo(-15.2, cy + 1.2); // left cheek fur tuft
-          ctx.lineTo(-11.8, cy - 1.5);
-          ctx.bezierCurveTo(-12.2, cy - 6.8, -8.5, cy - 12.2, 0, cy - 12.2);
-          ctx.closePath();
-        },
+        [
+          [10, icy - 18],
+          [20, icy - 35],
+          [22, icy - 14],
+        ],
         furRamp,
-        { lineWidth: 1.95 },
+        { mirror: true },
       );
-
-      // Iconic dark charcoal raccoon bandit eye mask!
-      for (const side of [-1, 1] as const) {
-        ctx.fillStyle = '#1C1917';
-        ctx.beginPath();
-        ctx.ellipse(side * 5.2, cy - 0.8, 4.4, 3.2, side * -0.25, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      // Bright white raccoon cheek stripes + snout muzzle!
-      celShape(
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          ctx.ellipse(0, cy + 5.8, 6.2, 4.6, 0, 0, Math.PI * 2);
-        },
-        whiteRamp,
-        { lineWidth: 1.45 },
+        [
+          [13, icy - 19],
+          [18, icy - 29],
+          [19, icy - 17],
+        ],
+        makeRamp('#FDE68A'),
+        { outline: false, mirror: true },
       );
-      // White eyebrow tufts
-      ctx.strokeStyle = '#F8FAFC';
-      ctx.lineWidth = 1.6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-7.8, cy - 4.4);
-      ctx.lineTo(-2.5, cy - 3.6);
-      ctx.moveTo(7.8, cy - 4.4);
-      ctx.lineTo(2.5, cy - 3.6);
-      ctx.stroke();
 
-      drawHeroEyes(ctx, {
-        cy: cy - 0.8,
-        spacing: 4.8,
-        rx: 2.35,
-        ry: 2.0,
+      drawPixelHeadBase(ctx, icy, 21, 21, furRamp, 'heroic');
+
+      // Fluffy side cheek fur tufts!
+      fillPixelPoly(
+        ctx,
+        [
+          [20, icy - 2],
+          [29, icy + 2],
+          [26, icy + 8],
+          [29, icy + 11],
+          [19, icy + 13],
+        ],
+        furRamp,
+        { mirror: true },
+      );
+
+      // Iconic dark charcoal raccoon bandit mask!
+      fillPixelPoly(
+        ctx,
+        [
+          [3, icy - 7],
+          [18, icy - 9],
+          [20, icy + 3],
+          [6, icy + 4],
+        ],
+        makeRamp('#1C1917'),
+        { outline: false, shade: false, mirror: true },
+      );
+      // White brow stripes & bright white cheek/snout muzzle!
+      symPx(ctx, 5, icy - 10, 11, 2, '#F8FAFC');
+      pixelOval(ctx, 0, icy + 10, 12, 9, makeRamp('#F8FAFC'), { outline: false });
+      drawPixelEyes(ctx, {
+        cy: icy - 4,
+        spacing: 5,
+        w: 8,
+        h: 5,
         irisColor: '#F59E0B',
         fierce: true,
         brows: false,
       });
-
-      // Cute glossy black raccoon button nose + cheeky smirk!
-      ctx.fillStyle = '#090D1A';
-      ctx.beginPath();
-      ctx.ellipse(0, cy + 3.6, 2.3, 1.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(-0.7, cy + 3.1, 0.55, 0, Math.PI * 2);
-      ctx.fill();
-      drawHeroMouth(ctx, 'grin', cy + 7.6);
+      // Glossy black raccoon nose + confident smirk/grin!
+      pixelOval(ctx, 0, icy + 6, 4, 3, makeRamp('#070B14'));
+      px(ctx, -2, icy + 5, 2, 1, '#FFFFFF');
+      drawPixelMouth(ctx, 'grin', icy + 12);
       return;
     }
 
     case 'goblin_hood': {
-      // Green Goblin: Pointed royal-purple medieval goblin hood sweeping cleanly to one side + wicked emerald goblin face + pointed ears + glowing yellow eyes + fanged maniacal grin!
+      // Green Goblin: Pointed royal-purple medieval goblin hood sweeping cleanly left + long pointed green ears + glowing yellow eyes + manic roar!
       const hoodRamp = makeRamp('#7E22CE');
-      // Pointed sweeping purple goblin cap tail behind head
-      celShape(
+      // Pointed purple medieval goblin cap tail sweeping dramatically to side!
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-4.5, cy - 11.5);
-          ctx.bezierCurveTo(-15.5, cy - 16.5, -24.5, cy - 9.5, -25.5, cy - 2.0);
-          ctx.quadraticCurveTo(-17.5, cy - 4.5, -10.5, cy - 2.2);
-          ctx.closePath();
-        },
+        [
+          [-10, icy - 24],
+          [-32, icy - 28],
+          [-50, icy - 14],
+          [-44, icy - 4],
+          [-26, icy - 14],
+          [-14, icy - 10],
+        ],
         hoodRamp,
-        { lineWidth: 1.9 },
       );
-      // Sharp pointed green goblin ears!
-      drawEars(ctx, 10.6, cy + 0.5, skinRamp, true);
-      // Emerald goblin face
-      celShape(
+      drawPixelEars(ctx, 19, icy + 2, skinRamp, true);
+      drawPixelHeadBase(ctx, icy + 2, 19, 21, skinRamp, 'sleek');
+      // Purple hood brow cuff
+      fillPixelPoly(
         ctx,
-        () => headContourPath(ctx, 0, cy + 0.6, 10.8, 12.0, 'sleek'),
-        skinRamp,
-        { lineWidth: 1.95 },
-      );
-      // Purple goblin hood brow cuff
-      celShape(
-        ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-11.8, cy - 3.0);
-          ctx.bezierCurveTo(-12.2, cy - 12.2, -5.8, cy - 15.2, 0, cy - 15.2);
-          ctx.bezierCurveTo(5.8, cy - 15.2, 12.2, cy - 12.2, 11.8, cy - 3.0);
-          ctx.quadraticCurveTo(0, cy - 6.8, -11.8, cy - 3.0);
-          ctx.closePath();
-        },
+        [
+          [-21, icy - 10],
+          [-19, icy - 24],
+          [0, icy - 28],
+          [19, icy - 24],
+          [21, icy - 10],
+          [14, icy - 14],
+          [0, icy - 10],
+          [-14, icy - 14],
+        ],
         hoodRamp,
-        { lineWidth: 1.9 },
       );
-      drawHeroEyes(ctx, {
-        cy: cy - 0.5,
-        spacing: 4.2,
-        rx: 2.5,
-        ry: 1.9,
+      drawPixelEyes(ctx, {
+        cy: icy - 2,
+        spacing: 4,
+        w: 8,
+        h: 4,
         irisColor: '#FACC15',
         glow: true,
         fierce: true,
         browColor: '#14532D',
       });
-      drawHeroMouth(ctx, 'roar', cy + 6.4);
+      drawPixelMouth(ctx, 'roar', icy + 11);
       return;
     }
 
     case 'skull_flame': {
-      // Ghost Rider: Blazing multi-layered animated orange-gold-white Hellfire flame mane roaring smoothly around a crisp anatomical ivory skull!
-      const flicker = Math.sin(timeSec * 11) * 2.2;
-      const flicker2 = Math.cos(timeSec * 9.5) * 2.0;
-
-      // Outer crimson-orange hellfire flame corona
-      ctx.save();
-      ctx.shadowColor = '#F97316';
-      ctx.shadowBlur = 12;
-      const outerGrad = ctx.createLinearGradient(0, cy - 30, 0, cy + 6);
-      outerGrad.addColorStop(0, '#FEF08A');
-      outerGrad.addColorStop(0.42, '#F97316');
-      outerGrad.addColorStop(1, '#DC2626');
-      ctx.fillStyle = outerGrad;
-      ctx.beginPath();
-      ctx.moveTo(-12.5, cy + 2.5);
-      ctx.bezierCurveTo(-18.5, cy - 8.5, -14.5, cy - 18.5, -9.5 + flicker2 * 0.5, cy - 23.5);
-      ctx.quadraticCurveTo(-6.5, cy - 16.5, -3.5, cy - 19.5);
-      ctx.bezierCurveTo(-2.5, cy - 26.5, 1.5 + flicker, cy - 31.5, 3.5 + flicker, cy - 30.5);
-      ctx.bezierCurveTo(6.5, cy - 23.5, 5.5, cy - 18.5, 9.5 - flicker2 * 0.5, cy - 24.5);
-      ctx.bezierCurveTo(15.5, cy - 17.5, 18.5, cy - 7.5, 12.5, cy + 2.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.lineWidth = 1.65;
-      ctx.strokeStyle = '#9A3412';
-      ctx.stroke();
-
-      // Inner bright yellow flame core
-      ctx.fillStyle = '#FEF08A';
-      ctx.globalAlpha = 0.78;
-      ctx.beginPath();
-      ctx.moveTo(-8.5, cy - 2);
-      ctx.bezierCurveTo(-10.5, cy - 14, -4.5, cy - 18, 0 + flicker * 0.6, cy - 24);
-      ctx.bezierCurveTo(4.5, cy - 18, 10.5, cy - 14, 8.5, cy - 2);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      // Clean sculpted ivory skull!
-      drawAnatomicalSkull(ctx, cy + 0.8, '#F8FAFC', '#FACC15', true);
+      // Ghost Rider: Blazing animated multi-layered pixel Hellfire mane roaring dramatically above crisp anatomical ivory skull!
+      const f1 = Math.round(Math.sin(timeSec * 12) * 4);
+      const f2 = Math.round(Math.cos(timeSec * 10) * 3);
+      // Outer blazing crimson-orange Hellfire silhouette!
+      fillPixelPoly(
+        ctx,
+        [
+          [-24, icy - 4],
+          [-28, icy - 24],
+          [-18, icy - 46 + f2],
+          [-10, icy - 34],
+          [0, icy - 58 + f1],
+          [10, icy - 35],
+          [19, icy - 48 - f2],
+          [28, icy - 24],
+          [24, icy - 4],
+        ],
+        makeRamp('#EA580C'),
+      );
+      // Mid bright golden-orange flame tongues
+      fillPixelPoly(
+        ctx,
+        [
+          [-18, icy - 8],
+          [-14, icy - 36 + f2],
+          [-6, icy - 26],
+          [0, icy - 48 + f1],
+          [7, icy - 27],
+          [14, icy - 38 - f2],
+          [18, icy - 8],
+        ],
+        makeRamp('#FACC15'),
+        { outline: false },
+      );
+      // White-hot inner flame core
+      fillPixelPoly(
+        ctx,
+        [
+          [-7, icy - 14],
+          [0, icy - 38 + f1],
+          [7, icy - 14],
+        ],
+        makeRamp('#FEF9C3'),
+        { outline: false, shade: false },
+      );
+      drawPixelAnatomicalSkull(ctx, icy + 3, '#F8FAFC', '#FACC15');
       return;
     }
 
     case 'skull_red': {
-      // Red Skull: Crisp anatomical crimson-red skull with sharp cheekbones, sunken black sockets, piercing yellow eyes & menacing teeth!
-      drawAnatomicalSkull(ctx, cy + 0.5, '#DC2626', '#FACC15', false);
+      // Red Skull: Crisp anatomical crimson-red skull with sharp sunken cheekbones, black sockets & yellow eyes!
+      drawPixelAnatomicalSkull(ctx, icy + 2, '#DC2626', '#FACC15');
       return;
     }
 
     case 'skull_mask': {
-      // Crossbones (black tactical ski mask with crisp painted white skull print + glowing red eyes) vs Taskmaster (white draped hood + ivory skull mask + glowing orange eyes!)
+      // Crossbones (matte-black tactical ski mask with bold painted white skull teeth & brow + glowing red eyes)
+      // vs Taskmaster (white draped hood + ivory skull mask + glowing orange eyes!)
       const isTask = id === 'taskmaster';
       if (isTask) {
-        // Taskmaster white draped hood framing sinister ivory skull face!
-        celShape(
+        fillPixelPoly(
           ctx,
-          () => {
-            ctx.beginPath();
-            ctx.moveTo(0, cy - 17.0);
-            ctx.bezierCurveTo(10.5, cy - 14.8, 15.2, cy - 6.2, 14.0, cy + 9.2);
-            ctx.quadraticCurveTo(0, cy + 13.5, -14.0, cy + 9.2);
-            ctx.bezierCurveTo(-15.2, cy - 6.2, -10.5, cy - 14.8, 0, cy - 17.0);
-            ctx.closePath();
-          },
+          [
+            [0, icy - 35],
+            [15, icy - 27],
+            [27, icy - 14],
+            [28, icy + 14],
+            [21, icy + 24],
+            [-21, icy + 24],
+            [-28, icy + 14],
+            [-27, icy - 14],
+            [-15, icy - 27],
+          ],
           makeRamp('#F8FAFC'),
-          { lineWidth: 2.0 },
         );
-        ctx.fillStyle = '#1E293B';
-        ctx.beginPath();
-        ctx.ellipse(0, cy + 1.2, 10.0, 10.8, 0, 0, Math.PI * 2);
-        ctx.fill();
-        drawAnatomicalSkull(ctx, cy + 1.4, '#F1F5F9', '#F97316', true, 0.84);
-      } else {
-        // Crossbones matte-black tactical ski mask + bold white painted skull faceprint + red eyes!
-        celShape(
+        fillPixelPoly(
           ctx,
-          () => headContourPath(ctx, 0, cy, 11.8, 12.4, 'square'),
-          makeRamp('#18181B'),
-          { lineWidth: 2.0 },
+          [
+            [0, icy - 22],
+            [18, icy - 12],
+            [18, icy + 18],
+            [-18, icy + 18],
+            [-18, icy - 12],
+          ],
+          makeRamp('#1E293B'),
+          { outline: false, shade: false },
         );
-        // Painted white skull nose & bone-teeth jaw overlay on black balaclava
-        ctx.fillStyle = '#F8FAFC';
-        ctx.beginPath();
-        ctx.moveTo(-7.2, cy + 3.2);
-        ctx.quadraticCurveTo(0, cy + 1.2, 7.2, cy + 3.2);
-        ctx.lineTo(6.0, cy + 9.6);
-        ctx.quadraticCurveTo(0, cy + 11.2, -6.0, cy + 9.6);
-        ctx.closePath();
-        ctx.fill();
-        // Vertical painted skull teeth lines
-        ctx.strokeStyle = '#09090B';
-        ctx.lineWidth = 1.25;
-        for (const tx of [-3.6, -1.2, 1.2, 3.6]) {
-          ctx.beginPath();
-          ctx.moveTo(tx, cy + 3.5);
-          ctx.lineTo(tx, cy + 9.8);
-          ctx.stroke();
+        drawPixelAnatomicalSkull(ctx, icy + 2, '#F1F5F9', '#F97316', true);
+      } else {
+        drawPixelHeadBase(ctx, icy, 21, 23, makeRamp('#18181B'), 'square');
+        // Bold painted white skull brow & jaw teeth print!
+        fillPixelPoly(
+          ctx,
+          [
+            [-13, icy + 6],
+            [13, icy + 6],
+            [11, icy + 19],
+            [-11, icy + 19],
+          ],
+          makeRamp('#F8FAFC'),
+          { outline: false, shade: false },
+        );
+        for (const tx of [-8, -3, 2, 7]) {
+          px(ctx, tx, icy + 8, 2, 11, '#09090B');
         }
-        // White brow ridges over fierce glowing crimson eyes
-        ctx.strokeStyle = '#F8FAFC';
-        ctx.lineWidth = 1.8;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-8.2, cy - 4.2);
-        ctx.lineTo(-2.2, cy - 2.6);
-        ctx.moveTo(8.2, cy - 4.2);
-        ctx.lineTo(2.2, cy - 2.6);
-        ctx.stroke();
-        drawHeroEyes(ctx, {
-          cy: cy - 0.8,
-          spacing: 4.5,
-          rx: 2.3,
-          ry: 1.65,
+        symPx(ctx, 4, icy - 10, 12, 4, '#F8FAFC');
+        drawPixelEyes(ctx, {
+          cy: icy - 4,
+          spacing: 5,
+          w: 8,
+          h: 4,
           irisColor: '#EF4444',
           glow: true,
-          fierce: true,
           brows: false,
         });
       }
@@ -516,555 +457,430 @@ export function drawOrganicOrHumanHead(
     }
 
     case 'silver_head': {
-      // Silver Surfer: Gleaming liquid-chrome sculpted bald head with mirror reflections & pure glowing white cosmic eyes!
-      drawEars(ctx, 11.0, cy + 0.5, makeRamp('#CBD5E1'));
-      celShape(
-        ctx,
-        () => headContourPath(ctx, 0, cy, 11.2, 12.2, 'heroic'),
-        makeRamp('#E2E8F0'),
-        { lineWidth: 2.0, metallic: true, lightX: -4.2, lightY: cy - 6.2, lightRx: 4.4, lightRy: 2.8 },
-      );
-      // Mirror-chrome icy-cyan highlight curve
-      ctx.strokeStyle = '#7DD3FC';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, cy, 9.6, -2.5, -1.4);
-      ctx.stroke();
-      drawHeroEyes(ctx, {
-        cy: cy - 0.6,
-        spacing: 4.3,
-        rx: 2.5,
-        ry: 1.75,
+      // Silver Surfer: Gleaming mirror-chrome bald head with sky-blue cosmic specular bands & pure-white glowing eyes!
+      drawPixelEars(ctx, 21, icy + 2, makeRamp('#CBD5E1'));
+      drawPixelHeadBase(ctx, icy, 21, 23, makeRamp('#E2E8F0'), 'heroic', true);
+      px(ctx, -12, icy - 17, 13, 3, '#FFFFFF');
+      px(ctx, -15, icy - 13, 7, 3, '#7DD3FC');
+      px(ctx, 10, icy - 6, 4, 14, '#94A3B8');
+      drawPixelEyes(ctx, {
+        cy: icy - 2,
+        spacing: 5,
+        w: 8,
+        h: 4,
         irisColor: '#FFFFFF',
         glow: true,
         brows: false,
       });
-      drawHeroMouth(ctx, 'stern', cy + 6.4);
+      drawPixelMouth(ctx, 'stern', icy + 12);
       return;
     }
 
     case 'scarlet_tiara': {
-      // Scarlet Witch (Wanda): Flowing lush auburn waves + unmistakable sculpted SCARLET M-SHAPED CHAOS TIARA + glowing rose-crimson eyes!
-      // Flowing rich auburn back hair
-      celShape(
+      // Scarlet Witch (Wanda): Lush wavy flowing auburn hair + unmistakable crimson M-shaped Chaos Tiara + glowing rose eyes!
+      // Flowing wavy silhouette back hair (ZERO brick rectangles!)
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-13.2, cy - 5.0);
-          ctx.bezierCurveTo(-16.5, cy + 4.5, -14.5, cy + 13.5, -8.5, cy + 14.5);
-          ctx.lineTo(8.5, cy + 14.5);
-          ctx.bezierCurveTo(14.5, cy + 13.5, 16.5, cy + 4.5, 13.2, cy - 5.0);
-          ctx.bezierCurveTo(12.2, cy - 14.5, -12.2, cy - 14.5, -13.2, cy - 5.0);
-          ctx.closePath();
-        },
+        [
+          [-20, icy - 20],
+          [0, icy - 26],
+          [20, icy - 20],
+          [28, icy - 4],
+          [30, icy + 16],
+          [23, icy + 29],
+          [14, icy + 24],
+          [-14, icy + 24],
+          [-23, icy + 29],
+          [-30, icy + 16],
+          [-28, icy - 4],
+        ],
         hairRamp,
-        { lineWidth: 1.9 },
       );
-      celShape(
+      drawPixelHeadBase(ctx, icy + 2, 19, 21, skinRamp, 'sleek');
+
+      // Sweeping parted auburn side bangs framing face
+      fillPixelPoly(
         ctx,
-        () => headContourPath(ctx, 0, cy + 0.5, 10.6, 11.6, 'sleek'),
-        skinRamp,
-        { lineWidth: 1.9 },
-      );
-      // Side hair framing cheeks
-      celShape(
-        ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-11.2, cy - 2.5);
-          ctx.bezierCurveTo(-11.8, cy - 12.2, -4.5, cy - 14.6, 0, cy - 14.6);
-          ctx.bezierCurveTo(4.5, cy - 14.6, 11.8, cy - 12.2, 11.2, cy - 2.5);
-          ctx.quadraticCurveTo(6.0, cy - 7.8, 0, cy - 7.5);
-          ctx.quadraticCurveTo(-6.0, cy - 7.8, -11.2, cy - 2.5);
-          ctx.closePath();
-        },
+        [
+          [-19, icy - 12],
+          [-14, icy - 21],
+          [14, icy - 21],
+          [19, icy - 12],
+          [17, icy + 4],
+          [14, icy - 8],
+          [0, icy - 14],
+          [-14, icy - 8],
+          [-17, icy + 4],
+        ],
         hairRamp,
-        { lineWidth: 1.7 },
+        { outline: false },
       );
-      // Iconic Scarlet Witch M-shaped crimson Chaos Tiara!
-      celShape(
+
+      // Iconic unmistakable Scarlet Witch crimson M-shaped Chaos Tiara!
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-11.0, cy - 4.2);
-          ctx.lineTo(-10.2, cy - 14.5);
-          ctx.lineTo(-5.2, cy - 9.2);
-          ctx.lineTo(0, cy - 13.5);
-          ctx.lineTo(5.2, cy - 9.2);
-          ctx.lineTo(10.2, cy - 14.5);
-          ctx.lineTo(11.0, cy - 4.2);
-          ctx.lineTo(5.0, cy - 5.8);
-          ctx.lineTo(0, cy - 3.6);
-          ctx.lineTo(-5.0, cy - 5.8);
-          ctx.closePath();
-        },
+        [
+          [-21, icy - 8],
+          [-21, icy - 27],
+          [-13, icy - 16],
+          [0, icy - 26],
+          [13, icy - 16],
+          [21, icy - 27],
+          [21, icy - 8],
+          [12, icy - 10],
+          [0, icy - 6],
+          [-12, icy - 10],
+        ],
         makeRamp('#DC2626'),
-        { lineWidth: 1.75, metallic: true },
       );
-      drawHeroEyes(ctx, {
-        cy: cy - 0.2,
-        spacing: 4.1,
-        rx: 2.35,
-        ry: 2.1,
+
+      drawPixelEyes(ctx, {
+        cy: icy - 2,
+        spacing: 5,
+        w: 7,
+        h: 5,
         irisColor: '#FB7185',
         glow: true,
         eyelashes: true,
         browColor: '#7C2D12',
       });
-      drawHeroMouth(ctx, 'lip', cy + 6.4, '#DC2626');
+      drawPixelMouth(ctx, 'lip', icy + 12, '#DC2626');
       return;
     }
 
     case 'strange_hair': {
-      // Doctor Strange: Distinguished slicked dark hair with unmistakable SILVER-WHITE TEMPLE STREAKS + neat sculpted goatee & mustache!
-      drawEars(ctx, 11.0, cy + 0.5, skinRamp);
-      celShape(
+      // Doctor Strange: Slicked dark hair with unmistakable SILVER-WHITE TEMPLE STREAKS + neat sculpted sorcerer goatee!
+      drawPixelEars(ctx, 21, icy + 2, skinRamp);
+      drawPixelHeadBase(ctx, icy + 2, 21, 21, skinRamp, 'heroic');
+      // Sculpted slicked-back sorcerer hair with subtle widow's peak
+      fillPixelPoly(
         ctx,
-        () => headContourPath(ctx, 0, cy + 0.4, 11.2, 12.0, 'heroic'),
-        skinRamp,
-        { lineWidth: 1.95 },
-      );
-      // Distinguished swept-back sorcerer hair
-      celShape(
-        ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-11.5, cy - 2.2);
-          ctx.bezierCurveTo(-12.8, cy - 12.8, -5.5, cy - 15.8, 0, cy - 15.6);
-          ctx.bezierCurveTo(5.5, cy - 15.8, 12.8, cy - 12.8, 11.5, cy - 2.2);
-          ctx.quadraticCurveTo(6.5, cy - 8.2, 0, cy - 6.8); // classic slight widow's peak
-          ctx.quadraticCurveTo(-6.5, cy - 8.2, -11.5, cy - 2.2);
-          ctx.closePath();
-        },
+        [
+          [-22, icy - 8],
+          [-21, icy - 22],
+          [-10, icy - 27],
+          [10, icy - 27],
+          [21, icy - 22],
+          [22, icy - 8],
+          [16, icy - 12],
+          [6, icy - 14],
+          [0, icy - 9],
+          [-6, icy - 14],
+          [-16, icy - 12],
+        ],
         hairRamp,
-        { lineWidth: 1.85 },
       );
-      // Iconic Doctor Strange SILVER TEMPLE STREAKS!
-      ctx.fillStyle = '#E2E8F0';
-      for (const side of [-1, 1] as const) {
-        ctx.beginPath();
-        ctx.moveTo(side * 11.4, cy - 3.0);
-        ctx.quadraticCurveTo(side * 10.8, cy - 9.2, side * 7.2, cy - 10.6);
-        ctx.lineTo(side * 8.6, cy - 5.5);
-        ctx.closePath();
-        ctx.fill();
-      }
-      drawHeroEyes(ctx, {
-        cy: cy - 0.6,
-        spacing: 4.2,
-        rx: 2.3,
-        ry: 1.95,
+      // Iconic Doctor Strange SILVER-WHITE TEMPLE STREAKS!
+      symPx(ctx, 15, icy - 21, 6, 12, '#E2E8F0');
+      symPx(ctx, 17, icy - 19, 3, 7, '#FFFFFF');
+
+      drawPixelEyes(ctx, {
+        cy: icy - 2,
+        spacing: 5,
+        w: 8,
+        h: 4,
         irisColor: '#38BDF8',
         fierce: true,
         browColor: '#1E293B',
       });
-      // Iconic sculpted Doctor Strange sorcerer goatee & thin mustache!
-      ctx.strokeStyle = '#1E293B';
-      ctx.fillStyle = '#1E293B';
-      ctx.lineWidth = 1.6;
-      ctx.lineCap = 'round';
-      // Mustache
-      ctx.beginPath();
-      ctx.moveTo(-4.0, cy + 5.8);
-      ctx.quadraticCurveTo(0, cy + 4.4, 4.0, cy + 5.8);
-      ctx.stroke();
-      // Pointed chin goatee
-      ctx.beginPath();
-      ctx.moveTo(-2.6, cy + 8.5);
-      ctx.lineTo(2.6, cy + 8.5);
-      ctx.lineTo(0, cy + 12.2);
-      ctx.closePath();
-      ctx.fill();
-      drawHeroMouth(ctx, 'stern', cy + 7.0);
+      // Sculpted Doctor Strange goatee & thin mustache!
+      px(ctx, -8, icy + 10, 16, 2, '#1E293B');
+      fillPixelPoly(
+        ctx,
+        [
+          [-6, icy + 15],
+          [6, icy + 15],
+          [3, icy + 23],
+          [-3, icy + 23],
+        ],
+        makeRamp('#1E293B'),
+        { outline: false, shade: false },
+      );
+      drawPixelMouth(ctx, 'stern', icy + 12);
       return;
     }
 
     case 'human_hero': {
-      // Bespoke unmistakable portraits for Hawkeye, Punisher, Luke Cage, Drax & Sandman!
-      drawEars(ctx, id === 'drax' || id === 'sandman' ? 12.2 : 11.2, cy + 0.5, skinRamp);
-      celShape(
-        ctx,
-        () =>
-          headContourPath(
-            ctx,
-            0,
-            cy + 0.4,
-            id === 'drax' || id === 'sandman' ? 12.4 : 11.4,
-            12.2,
-            id === 'drax' || id === 'sandman' || id === 'punisher' || id === 'luke-cage' ? 'square' : 'heroic',
-          ),
-        skinRamp,
-        { lineWidth: 1.95, lightX: -3.5, lightY: cy - 5, lightRx: 3.8, lightRy: 2.4 },
-      );
+      // Bespoke unmistakable 32-bit HD portraits for Hawkeye, Punisher, Luke Cage, Drax & Sandman!
+      const isWide = id === 'drax' || id === 'sandman';
+      drawPixelEars(ctx, isWide ? 23 : 21, icy + 2, skinRamp);
+      drawPixelHeadBase(ctx, icy + 2, isWide ? 23 : 21, 21, skinRamp, 'square');
 
       if (id === 'hawkeye') {
-        // Windswept spiky-swept archer hair + sleek purple tactical visor shades!
-        celShape(
+        // Spiky swept archer hair + sleek purple tactical shades!
+        fillPixelPoly(
           ctx,
-          () => {
-            ctx.beginPath();
-            ctx.moveTo(-11.4, cy - 3.0);
-            ctx.bezierCurveTo(-12.5, cy - 12.5, -5.0, cy - 16.2, 2.5, cy - 15.8);
-            ctx.lineTo(7.5, cy - 14.5);
-            ctx.bezierCurveTo(12.2, cy - 12.5, 12.2, cy - 6.8, 11.2, cy - 2.8);
-            ctx.quadraticCurveTo(4.5, cy - 8.5, -1.5, cy - 6.2);
-            ctx.quadraticCurveTo(-7.2, cy - 8.2, -11.4, cy - 3.0);
-            ctx.closePath();
-          },
+          [
+            [-21, icy - 10],
+            [-22, icy - 22],
+            [-12, icy - 31],
+            [-4, icy - 25],
+            [4, icy - 32],
+            [14, icy - 26],
+            [22, icy - 20],
+            [21, icy - 10],
+            [12, icy - 15],
+            [-12, icy - 15],
+          ],
           hairRamp,
-          { lineWidth: 1.85 },
         );
-        // Sleek purple Hawkeye tactical archer shades!
-        celShape(
-          ctx,
-          () => {
-            ctx.beginPath();
-            ctx.moveTo(-10.2, cy - 3.2);
-            ctx.lineTo(10.2, cy - 3.2);
-            ctx.lineTo(8.8, cy + 1.4);
-            ctx.lineTo(1.5, cy + 1.4);
-            ctx.lineTo(0, cy - 0.5);
-            ctx.lineTo(-1.5, cy + 1.4);
-            ctx.lineTo(-8.8, cy + 1.4);
-            ctx.closePath();
-          },
-          makeRamp('#9333EA'),
-          { lineWidth: 1.55, metallic: true },
-        );
-        drawHeroMouth(ctx, 'smirk', cy + 6.6);
+        shadedPixelBox(ctx, -20, icy - 8, 40, 10, makeRamp('#9333EA'), { metallic: true });
+        px(ctx, -16, icy - 6, 10, 2, '#E9D5FF');
+        px(ctx, 6, icy - 6, 10, 2, '#E9D5FF');
+        drawPixelMouth(ctx, 'smirk', icy + 12);
       } else if (id === 'punisher') {
-        // Slick jet-black swept military hair with sharp widow's peak + gritty 5-o'clock jaw stubble + intense glare!
-        celShape(
+        // Slick jet-black swept military hair with iconic Frank Castle widow's peak + gritty jaw stubble + intense glare!
+        fillPixelPoly(
           ctx,
-          () => {
-            ctx.beginPath();
-            ctx.moveTo(-11.4, cy - 2.8);
-            ctx.bezierCurveTo(-12.2, cy - 12.8, -5.5, cy - 15.0, 0, cy - 14.8);
-            ctx.bezierCurveTo(5.5, cy - 15.0, 12.2, cy - 12.8, 11.4, cy - 2.8);
-            ctx.lineTo(8.5, cy - 7.5);
-            ctx.lineTo(0, cy - 5.2); // classic Frank Castle widow's peak!
-            ctx.lineTo(-8.5, cy - 7.5);
-            ctx.closePath();
-          },
+          [
+            [-21, icy - 10],
+            [-20, icy - 22],
+            [-10, icy - 27],
+            [10, icy - 27],
+            [20, icy - 22],
+            [21, icy - 10],
+            [14, icy - 15],
+            [4, icy - 15],
+            [0, icy - 8],
+            [-4, icy - 15],
+            [-14, icy - 15],
+          ],
           hairRamp,
-          { lineWidth: 1.85 },
         );
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-        ctx.beginPath();
-        ctx.ellipse(0, cy + 7.8, 7.6, 3.6, 0, 0, Math.PI * 2);
-        ctx.fill();
-        drawHeroEyes(ctx, {
-          cy: cy - 0.8,
-          spacing: 4.3,
-          rx: 2.3,
-          ry: 1.75,
+        px(ctx, -14, icy + 10, 28, 11, 'rgba(15, 23, 42, 0.24)');
+        drawPixelEyes(ctx, {
+          cy: icy - 2,
+          spacing: 5,
+          w: 8,
+          h: 4,
           irisColor: '#475569',
           fierce: true,
           browColor: '#0F172A',
         });
-        drawHeroMouth(ctx, 'stern', cy + 6.8);
+        drawPixelMouth(ctx, 'stern', icy + 12);
       } else if (id === 'luke-cage') {
-        // Clean shaved head with warm specular sheen + sculpted goatee beard + confident smile!
-        ctx.fillStyle = '#1F1612';
-        ctx.beginPath();
-        ctx.moveTo(-4.2, cy + 5.6);
-        ctx.quadraticCurveTo(0, cy + 4.4, 4.2, cy + 5.6);
-        ctx.lineTo(3.4, cy + 11.8);
-        ctx.quadraticCurveTo(0, cy + 13.0, -3.4, cy + 11.8);
-        ctx.closePath();
-        ctx.fill();
-        drawHeroEyes(ctx, {
-          cy: cy - 1.0,
-          spacing: 4.4,
-          rx: 2.3,
-          ry: 1.9,
+        // Clean shaved bald head with warm shine + sculpted dark goatee + confident Power Man grin!
+        px(ctx, -10, icy - 17, 10, 3, skinRamp.spec);
+        px(ctx, -8, icy + 10, 16, 2, '#1F1612');
+        px(ctx, -6, icy + 16, 12, 6, '#1F1612');
+        drawPixelEyes(ctx, {
+          cy: icy - 2,
+          spacing: 5,
+          w: 8,
+          h: 4,
           irisColor: '#1E293B',
           fierce: true,
           browColor: '#1F1612',
         });
-        drawHeroMouth(ctx, 'grin', cy + 7.2);
+        drawPixelMouth(ctx, 'grin', icy + 11);
       } else if (id === 'drax') {
-        // Bald slate-grey warrior head with bold symmetrical crimson Kree tattoos over brow & cheeks!
-        ctx.strokeStyle = '#DC2626';
-        ctx.lineWidth = 2.1;
-        ctx.lineCap = 'round';
-        for (const side of [-1, 1] as const) {
-          ctx.beginPath();
-          ctx.moveTo(side * 2.5, cy - 11.2);
-          ctx.quadraticCurveTo(side * 8.2, cy - 8.5, side * 9.8, cy - 3.8);
-          ctx.moveTo(side * 8.8, cy + 2.5);
-          ctx.lineTo(side * 4.5, cy + 5.2);
-          ctx.stroke();
-        }
-        drawHeroEyes(ctx, {
-          cy: cy - 0.8,
-          spacing: 4.8,
-          rx: 2.3,
-          ry: 1.75,
+        // Bald slate-grey head with bold symmetrical crimson Kree warrior tattoos!
+        symPx(ctx, 5, icy - 18, 12, 4, '#DC2626');
+        symPx(ctx, 13, icy - 14, 6, 8, '#DC2626');
+        symPx(ctx, 9, icy + 6, 10, 4, '#DC2626');
+        px(ctx, -3, icy - 13, 6, 3, '#DC2626');
+        drawPixelEyes(ctx, {
+          cy: icy - 2,
+          spacing: 5,
+          w: 8,
+          h: 4,
           irisColor: '#94A3B8',
           fierce: true,
           browColor: '#334155',
         });
-        drawHeroMouth(ctx, 'roar', cy + 6.8);
+        drawPixelMouth(ctx, 'roar', icy + 11);
       } else if (id === 'sandman') {
         // Iconic brown wavy flat-top ridged Sandman haircut!
-        celShape(
-          ctx,
-          () => {
-            ctx.beginPath();
-            ctx.moveTo(-12.2, cy - 3.0);
-            ctx.lineTo(-11.8, cy - 14.5);
-            ctx.quadraticCurveTo(0, cy - 16.0, 11.8, cy - 14.5);
-            ctx.lineTo(12.2, cy - 3.0);
-            ctx.lineTo(9.2, cy - 7.4);
-            ctx.lineTo(-9.2, cy - 7.4);
-            ctx.closePath();
-          },
-          hairRamp,
-          { lineWidth: 1.9 },
-        );
-        // Classic horizontal Sandman hair wave ridges
-        ctx.strokeStyle = '#451A03';
-        ctx.lineWidth = 1.25;
-        for (const hy of [-12.5, -10.2]) {
-          ctx.beginPath();
-          ctx.moveTo(-9.5, cy + hy);
-          ctx.quadraticCurveTo(-4.5, cy + hy - 1.2, 0, cy + hy);
-          ctx.quadraticCurveTo(4.5, cy + hy + 1.2, 9.5, cy + hy);
-          ctx.stroke();
+        shadedPixelBox(ctx, -23, icy - 28, 46, 15, hairRamp, { chamfer: false });
+        for (const ry of [-24, -20, -16]) {
+          px(ctx, -19, icy + ry, 38, 2, '#451A03');
         }
-        drawHeroEyes(ctx, {
-          cy: cy - 0.8,
-          spacing: 4.6,
-          rx: 2.3,
-          ry: 1.85,
+        drawPixelEyes(ctx, {
+          cy: icy - 2,
+          spacing: 5,
+          w: 8,
+          h: 4,
           irisColor: '#78350F',
           fierce: true,
           browColor: '#78350F',
         });
-        drawHeroMouth(ctx, 'smirk', cy + 6.8);
+        drawPixelMouth(ctx, 'smirk', icy + 12);
       }
       return;
     }
 
     case 'human_long_hair': {
-      // Bespoke unmistakable portraits for Black Widow, Gamora, Storm, She-Hulk, Captain Marvel, Phoenix Force & Sentry!
+      // Bespoke unmistakable sculpted flowing hairstyles for Black Widow, Gamora, Storm, She-Hulk, Captain Marvel, Phoenix Force & Sentry!
       const isMale = id === 'sentry';
       const isPhoenix = id === 'phoenix-force';
       const isStorm = id === 'storm';
       const isCarol = id === 'captain-marvel';
       const isGamora = id === 'gamora';
       const isSheHulk = id === 'she-hulk';
+      const isWidow = id === 'black-widow';
+      const lift = isPhoenix || isStorm ? Math.round(Math.sin(timeSec * 4.5) * 2) : 0;
 
-      // Flowing voluminous back hair (lifted dramatically by energy for Phoenix, Storm & Sentry!)
-      const lift = isPhoenix || isStorm ? Math.sin(timeSec * 4.5) * 1.6 : 0;
-      celShape(
+      // Sculpted wavy/billowing silhouette back hair (unique per character!)
+      const wideBoost = isPhoenix || isStorm ? 6 : isWidow ? 2 : 0;
+      const bottomY = isWidow ? icy + 20 : isCarol ? icy + 22 : icy + 30;
+      fillPixelPoly(
         ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-13.4, cy - 5.2);
-          ctx.bezierCurveTo(
-            -17.5 - (isPhoenix || isStorm ? 2.5 : 0),
-            cy + 2.5 + lift,
-            -15.8,
-            cy + 13.5,
-            -8.8,
-            cy + 14.8,
-          );
-          ctx.lineTo(8.8, cy + 14.8);
-          ctx.bezierCurveTo(
-            15.8,
-            cy + 13.5,
-            17.5 + (isPhoenix || isStorm ? 2.5 : 0),
-            cy + 2.5 - lift,
-            13.4,
-            cy - 5.2,
-          );
-          ctx.bezierCurveTo(12.2, cy - 15.2, -12.2, cy - 15.2, -13.4, cy - 5.2);
-          ctx.closePath();
-        },
+        [
+          [-20 - wideBoost, icy - 18 + lift],
+          [0, icy - 28 + lift],
+          [20 + wideBoost, icy - 18 + lift],
+          [28 + wideBoost, icy - 2 + lift],
+          [30 + wideBoost, icy + 14 + lift],
+          [22 + wideBoost, bottomY],
+          [12, bottomY - 5],
+          [-12, bottomY - 5],
+          [-22 - wideBoost, bottomY],
+          [-30 - wideBoost, icy + 14 + lift],
+          [-28 - wideBoost, icy - 2 + lift],
+        ],
         hairRamp,
-        { lineWidth: 1.95 },
       );
 
-      celShape(
-        ctx,
-        () => headContourPath(ctx, 0, cy + 0.5, isMale ? 11.4 : 10.8, 11.8, isMale ? 'square' : 'sleek'),
-        skinRamp,
-        { lineWidth: 1.9, lightX: -3, lightY: cy - 3.5, lightRx: 3.5, lightRy: 2.4 },
-      );
-
-      // Sweeping front bangs customized per character!
-      celShape(
-        ctx,
-        () => {
-          ctx.beginPath();
-          ctx.moveTo(-11.4, cy - 1.8);
-          ctx.bezierCurveTo(-12.2, cy - 12.8, -4.5, cy - 15.6, 1.5, cy - 15.2);
-          ctx.bezierCurveTo(9.2, cy - 14.6, 12.4, cy - 9.2, 11.2, cy - 1.8);
-          ctx.quadraticCurveTo(5.5, cy - 8.2, -2.2, cy - 5.6);
-          ctx.quadraticCurveTo(-7.8, cy - 6.8, -11.4, cy - 1.8);
-          ctx.closePath();
-        },
-        hairRamp,
-        { lineWidth: 1.8, lightX: -2, lightY: cy - 10.5, lightRx: 4.5, lightRy: 1.8 },
-      );
-
-      // Character-specific iconic head details!
-      if (isStorm) {
-        // Storm's iconic golden X-Men forehead tiara headband!
-        ctx.fillStyle = '#FACC15';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(-10.5, cy - 6.5);
-        ctx.quadraticCurveTo(0, cy - 4.0, 10.5, cy - 6.5);
-        ctx.lineTo(10.5, cy - 8.6);
-        ctx.quadraticCurveTo(0, cy - 6.4, -10.5, cy - 8.6);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else if (isGamora) {
-        // Gamora's signature delicate silver cheekbone markings + magenta-tipped hair accent!
-        ctx.strokeStyle = '#E2E8F0';
-        ctx.lineWidth = 1.1;
-        for (const side of [-1, 1] as const) {
-          ctx.beginPath();
-          ctx.moveTo(side * 6.8, cy + 2.2);
-          ctx.lineTo(side * 4.5, cy + 4.4);
-          ctx.stroke();
-        }
-      } else if (isCarol) {
-        // Captain Marvel golden binary energy shimmer crown halo
-        ctx.strokeStyle = '#FEF08A';
-        ctx.lineWidth = 1.3;
-        ctx.globalAlpha = 0.7;
-        ctx.beginPath();
-        ctx.arc(0, cy - 4.5, 13.5, -2.6, -0.55);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
+      // Gamora's signature vivid magenta hair tips!
+      if (isGamora) {
+        fillPixelPoly(
+          ctx,
+          [
+            [18, icy + 12],
+            [29, icy + 14],
+            [23, bottomY],
+            [14, bottomY - 4],
+          ],
+          makeRamp('#C026D3'),
+          { outline: false, mirror: true },
+        );
       }
 
-      drawHeroEyes(ctx, {
-        cy: cy - 0.2,
-        spacing: 4.2,
-        rx: 2.35,
-        ry: isMale ? 1.95 : 2.2,
+      drawPixelHeadBase(
+        ctx,
+        icy + 2,
+        isMale ? 21 : 19,
+        21,
+        skinRamp,
+        isMale ? 'square' : 'sleek',
+      );
+
+      // Sweeping parted front bangs framing face cleanly!
+      fillPixelPoly(
+        ctx,
+        [
+          [-20, icy - 10],
+          [-17, icy - 22],
+          [0, icy - 25],
+          [17, icy - 22],
+          [20, icy - 10],
+          [16, icy + 2],
+          [12, icy - 10],
+          [2, icy - 15],
+          [-6, icy - 9],
+          [-14, icy - 11],
+          [-16, icy + 2],
+        ],
+        hairRamp,
+        { outline: false },
+      );
+
+      if (isStorm) {
+        // Storm's iconic golden X-Men forehead tiara headband!
+        px(ctx, -19, icy - 14, 38, 5, '#FACC15');
+        px(ctx, -19, icy - 9, 38, 1, INK);
+        fillPixelPoly(
+          ctx,
+          [
+            [-5, icy - 14],
+            [5, icy - 14],
+            [0, icy - 6],
+          ],
+          makeRamp('#FACC15'),
+        );
+      } else if (isGamora) {
+        // Silver cybernetic cheek markings!
+        symPx(ctx, 10, icy + 6, 5, 2, '#E2E8F0');
+        symPx(ctx, 13, icy + 8, 3, 2, '#CBD5E1');
+      } else if (isCarol) {
+        // Captain Marvel golden binary glow sparks around hair!
+        symPx(ctx, 22, icy - 20, 4, 4, '#FEF08A');
+        symPx(ctx, 26, icy - 10, 3, 3, '#FFFFFF');
+      } else if (isPhoenix) {
+        // Fiery golden streaks shimmering in Jean Grey's hair!
+        symPx(ctx, 20, icy - 10 + lift, 4, 14, '#FACC15');
+        symPx(ctx, 24, icy - 4 + lift, 3, 10, '#FEF08A');
+      }
+
+      drawPixelEyes(ctx, {
+        cy: icy - 2,
+        spacing: 5,
+        w: 7,
+        h: isMale ? 4 : 5,
         irisColor: c.eyeColor,
         glow: isStorm || isPhoenix || isCarol || isMale,
         fierce: isGamora || isPhoenix || isMale,
         eyelashes: !isMale,
-        browColor: isStorm ? '#E2E8F0' : isSheHulk ? '#064E3B' : '#1E1B24',
+        browColor: isStorm ? '#E2E8F0' : isSheHulk ? '#064E3B' : isCarol || isMale ? '#B45309' : INK,
       });
 
       if (isMale) {
-        drawHeroMouth(ctx, 'stern', cy + 6.6);
+        drawPixelMouth(ctx, 'stern', icy + 12);
       } else {
-        const lipCol =
-          id === 'black-widow'
-            ? '#DC2626'
-            : isGamora
-              ? '#A21CAF'
-              : isSheHulk
-                ? '#15803D'
-                : '#E11D48';
-        drawHeroMouth(ctx, 'lip', cy + 6.4, lipCol);
+        const lipCol = isWidow
+          ? '#DC2626'
+          : isGamora
+            ? '#A21CAF'
+            : isSheHulk
+              ? '#15803D'
+              : '#E11D48';
+        drawPixelMouth(ctx, 'lip', icy + 12, lipCol);
       }
       return;
     }
 
     default: {
-      // Safe symmetrical fallback (all 56 headStyles are explicitly handled above!)
-      celShape(
-        ctx,
-        () => headContourPath(ctx, 0, cy, 11.4, 12.0, 'heroic'),
-        skinRamp,
-        { lineWidth: 2.0 },
-      );
-      drawHeroEyes(ctx, { cy: cy - 0.8, irisColor: c.eyeColor });
-      drawHeroMouth(ctx, 'smirk', cy + 6.5);
+      drawPixelHeadBase(ctx, icy, 21, 21, skinRamp, 'heroic');
+      drawPixelEyes(ctx, { cy: icy - 2, irisColor: c.eyeColor });
+      drawPixelMouth(ctx, 'smirk', icy + 12);
     }
   }
 }
 
-/**
- * Shared clean anatomical comic skull renderer (Ghost Rider, Red Skull, Taskmaster).
- */
-function drawAnatomicalSkull(
+function drawPixelAnatomicalSkull(
   ctx: CanvasRenderingContext2D,
   cy: number,
   boneColor: string,
   eyeGlowColor: string,
-  glowEyes: boolean,
-  scale = 1,
+  compact = false,
 ): void {
-  const boneRamp = makeRamp(boneColor);
-  ctx.save();
-  ctx.translate(0, cy);
-  ctx.scale(scale, scale);
+  const icy = Math.round(cy);
+  const hw = compact ? 17 : 21;
+  const hh = compact ? 19 : 22;
+  drawPixelHeadBase(ctx, icy, hw, hh, makeRamp(boneColor), 'skull');
 
-  // Sculpted cranium + tapered cheekbone + skull jaw
-  celShape(
+  // Deep sunken obsidian eye sockets + piercing glowing pupils!
+  pixelOval(ctx, -7, icy - 4, 5, 5, makeRamp('#070B14'), { outline: false });
+  pixelOval(ctx, 7, icy - 4, 5, 5, makeRamp('#070B14'), { outline: false });
+  symPx(ctx, 5, icy - 5, 4, 3, eyeGlowColor);
+  symPx(ctx, 6, icy - 5, 2, 1, '#FFFFFF');
+
+  // Dark inverted-heart nasal cavity!
+  fillPixelPoly(
     ctx,
-    () => {
-      ctx.beginPath();
-      ctx.moveTo(0, -12.6);
-      ctx.bezierCurveTo(9.5, -12.6, 12.2, -6.2, 11.2, 0.8);
-      ctx.quadraticCurveTo(10.2, 4.2, 7.2, 5.2);
-      ctx.lineTo(6.4, 11.2);
-      ctx.quadraticCurveTo(0, 12.8, -6.4, 11.2);
-      ctx.lineTo(-7.2, 5.2);
-      ctx.quadraticCurveTo(-10.2, 4.2, -11.2, 0.8);
-      ctx.bezierCurveTo(-12.2, -6.2, -9.5, -12.6, 0, -12.6);
-      ctx.closePath();
-    },
-    boneRamp,
-    { lineWidth: 2.0, lightX: -3.5, lightY: -6.5, lightRx: 4, lightRy: 2.5 },
+    [
+      [0, icy + 1],
+      [3, icy + 7],
+      [-3, icy + 7],
+    ],
+    makeRamp('#070B14'),
+    { outline: false, shade: false },
   );
 
-  // Deep recessed obsidian eye sockets
-  for (const side of [-1, 1] as const) {
-    ctx.fillStyle = '#090D1A';
-    ctx.beginPath();
-    ctx.ellipse(side * 4.4, -0.8, 3.2, 2.7, side * -0.18, 0, Math.PI * 2);
-    ctx.fill();
-    // Piercing glowing pinprick pupils inside sockets!
-    ctx.save();
-    if (glowEyes) {
-      ctx.shadowColor = eyeGlowColor;
-      ctx.shadowBlur = 7;
-    }
-    ctx.fillStyle = eyeGlowColor;
-    ctx.beginPath();
-    ctx.arc(side * 4.4, -0.8, 1.35, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+  // Crisp exposed skeletal teeth grille!
+  shadedPixelBox(ctx, -10, icy + 10, 20, 9, makeRamp('#F8FAFC'), { chamfer: false });
+  px(ctx, -9, icy + 14, 18, 1, INK);
+  for (const tx of [-6, -2, 2, 6]) {
+    px(ctx, tx, icy + 10, 1, 9, INK);
   }
-
-  // Inverted-heart nasal cavity
-  ctx.fillStyle = '#090D1A';
-  ctx.beginPath();
-  ctx.moveTo(0, 1.2);
-  ctx.lineTo(1.5, 4.0);
-  ctx.lineTo(-1.5, 4.0);
-  ctx.closePath();
-  ctx.fill();
-
-  // Articulated skull jaw teeth grille
-  ctx.fillStyle = boneColor === '#DC2626' ? '#F8FAFC' : '#E2E8F0';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.2;
-  roundRectPath(ctx, -5.0, 5.8, 10.0, 4.4, 1.2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-5.0, 8.0);
-  ctx.lineTo(5.0, 8.0);
-  for (const tx of [-2.5, 0, 2.5]) {
-    ctx.moveTo(tx, 5.8);
-    ctx.lineTo(tx, 10.2);
-  }
-  ctx.stroke();
-
-  ctx.restore();
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'avengers-hockey-v3';
+const CACHE_NAME = 'avengers-hockey-v5';
 const CORE_ASSETS = [
   '/manifest.webmanifest',
   '/favicon.ico',

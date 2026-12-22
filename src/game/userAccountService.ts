@@ -272,6 +272,37 @@ export async function checkIsAdminUser(user: User | null): Promise<boolean> {
   }
 }
 
+function isTransientFirestoreError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore') ||
+    msg.includes('unavailable')
+  );
+}
+
+async function withTransientReadRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      if (!isTransientFirestoreError(error) || attempt === maxRetries) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 650 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 /** Fetches an existing user document from Firestore, or returns null for brand-new Google accounts */
 export async function loadCloudAccount(
   uid: string,
@@ -279,7 +310,11 @@ export async function loadCloudAccount(
 ): Promise<LoadedCloudAccount | null> {
   const path = `users/${uid}`;
   try {
-    const snap = await getDoc(doc(db, 'users', uid));
+    await auth.authStateReady();
+    if (auth.currentUser) {
+      await auth.currentUser.getIdToken().catch(() => undefined);
+    }
+    const snap = await withTransientReadRetry(() => getDoc(doc(db, 'users', uid)));
     if (!snap.exists()) return null;
     return parseCloudAccountDoc(uid, snap.data() as Record<string, unknown>, compact);
   } catch (error) {
@@ -322,7 +357,7 @@ export async function checkUsernameAvailability(
   }
   const path = `usernames/${rawUsername}`;
   try {
-    const snap = await getDoc(doc(db, 'usernames', rawUsername));
+    const snap = await withTransientReadRetry(() => getDoc(doc(db, 'usernames', rawUsername)));
     if (!snap.exists()) {
       return { available: true, error: null };
     }
@@ -578,7 +613,9 @@ export async function adminListAllUsers(compact = false): Promise<LoadedCloudAcc
     if (auth.currentUser) {
       await auth.currentUser.getIdToken();
     }
-    const snap = await getDocs(query(collection(db, 'users'), limit(100)));
+    const snap = await withTransientReadRetry(() =>
+      getDocs(query(collection(db, 'users'), limit(100))),
+    );
     const accounts: LoadedCloudAccount[] = [];
     snap.forEach((docSnap) => {
       accounts.push(

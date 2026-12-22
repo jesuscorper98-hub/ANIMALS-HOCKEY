@@ -36,11 +36,11 @@ export function PixelAnimalCanvas({
 
     let rafId = 0;
     const start = performance.now();
-    // Crisp 576x576 internal buffer with razor-sharp nearest-neighbor 2D pixel-art scaling
-    const internalSize = 576;
+    // Ultra-crisp 4K-grade 1024x1024 internal buffer (each logical pixel = exact 10x10 razor-sharp square!)
+    const internalSize = 1024;
     canvas.width = internalSize;
     canvas.height = internalSize;
-    const pixelSize = 13.8;
+    const pixelSize = 25.6;
 
     const renderFrame = (now: number) => {
       const elapsed = (now - start) / 1000;
@@ -55,8 +55,8 @@ export function PixelAnimalCanvas({
       drawAnimalHockeySprite(
         ctx,
         player,
-        internalSize * 0.49,
-        internalSize * 0.61,
+        internalSize * 0.5,
+        internalSize * 0.62,
         pixelSize,
         animate ? elapsed : 0.4,
         {
