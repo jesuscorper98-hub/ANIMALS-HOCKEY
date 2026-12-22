@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Coins, Gift, Sparkles, Check, ShoppingBag, Clock, Lock } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Coins, Gift, Sparkles, Check, ShoppingBag, Clock, Crown } from 'lucide-react';
 import { ANIMAL_BY_ID, RARITY_META, RARITY_ORDER } from '../data/animals';
 import {
+  MAX_DAILY_OFFERS,
   PACK_DROP_RATES,
   PACK_PRICE,
   getSpainMidnightCountdown,
+  isDailyOfferPurchased,
 } from '../game/progression';
 import type {
   AnimalPlayer,
@@ -24,6 +26,7 @@ interface ShopScreenProps {
   unlockedIds: string[];
   avengerPoints: Record<string, number>;
   leveledById: Record<string, AnimalPlayer>;
+  todayKey: string;
   dailyOffers: DailyShopOffer[];
   purchasedOfferIds: string[];
   dailyFreeReward: DailyFreeReward;
@@ -35,9 +38,10 @@ interface ShopScreenProps {
 
 export function ShopScreen({
   coins,
-  unlockedIds,
+  unlockedIds: _unlockedIds,
   avengerPoints,
   leveledById,
+  todayKey,
   dailyOffers,
   purchasedOfferIds,
   dailyFreeReward,
@@ -60,8 +64,7 @@ export function ShopScreen({
     return () => window.clearInterval(id);
   }, []);
 
-  const purchasedSet = useMemo(() => new Set(purchasedOfferIds), [purchasedOfferIds]);
-  const unlockedSet = useMemo(() => new Set(unlockedIds), [unlockedIds]);
+  const dailyLimitReached = purchasedOfferIds.length >= MAX_DAILY_OFFERS;
   const freeTargetChar =
     dailyFreeReward.kind === 'points' && dailyFreeReward.playerId
       ? ANIMAL_BY_ID[dailyFreeReward.playerId]
@@ -189,7 +192,10 @@ export function ShopScreen({
                   </div>
                   <div className="flex items-center gap-1 text-sky-300 font-bold text-[9px] sm:text-[11px] mt-1">
                     <MjolnirIcon size={12} />
-                    <span>10–150 Puntos</span>
+                    <span>10–150 Pts (tuyos)</span>
+                  </div>
+                  <div className="text-[8px] text-amber-200/80 font-mono mt-0.5 leading-tight">
+                    Todos al Nv.10 → +Monedas
                   </div>
                 </div>
 
@@ -343,108 +349,121 @@ export function ShopScreen({
                   compact ? 'text-[10px]' : 'text-xs sm:text-sm'
                 }`}
               >
-                OFERTAS DIARIAS · 10–80 PUNTOS DE VENGADOR
+                OFERTAS DIARIAS · SOLO TUS VENGADORES
               </h2>
             </div>
             <div className="flex items-center gap-1.5 font-mono text-[10px] text-rose-200/90">
               <Clock className="w-3 h-3 text-amber-300 shrink-0" />
               <span className="tabular-nums">
-                1 compra/día · Renovación fija 00:00 (España) en <strong className="text-amber-300">{spainCountdown}</strong>
+                1 compra cada una · Renovación 00:00 (España) en <strong className="text-amber-300">{spainCountdown}</strong>
               </span>
             </div>
           </div>
 
-          <div
-            className={`grid gap-2 ${
-              compact ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
-            }`}
-          >
-            {dailyOffers.map((offer) => {
-              const char = ANIMAL_BY_ID[offer.playerId];
-              if (!char) return null;
-              const meta = RARITY_META[char.rarity];
-              const bought = purchasedSet.has(offer.offerId);
-              const affordable = coins >= offer.coinCost && !bought;
-              const ownedPts = avengerPoints[char.id] ?? 0;
-              const isOwnedChar = unlockedSet.has(char.id);
+          {dailyOffers.length === 0 ? (
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 bg-amber-500/12 border border-amber-400/45 rounded-sm p-4 text-center sm:text-left">
+              <Crown className="w-6 h-6 text-amber-300 shrink-0" />
+              <div>
+                <div className="font-pixel text-xs text-amber-300">
+                  ¡TODOS TUS VENGADORES YA TIENEN PUNTOS AL MÁXIMO (NV.10)!
+                </div>
+                <p className="text-xs text-amber-100/80 mt-0.5">
+                  Abre sobres para desbloquear nuevos Vengadores o ganar monedas extra.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div
+              className={`grid gap-2 ${
+                compact ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+              }`}
+            >
+              {dailyOffers.map((offer) => {
+                const char = ANIMAL_BY_ID[offer.playerId];
+                if (!char) return null;
+                const meta = RARITY_META[char.rarity];
+                const bought = isDailyOfferPurchased(
+                  purchasedOfferIds,
+                  todayKey,
+                  offer.offerId,
+                  char.id,
+                );
+                const canBuy = !bought && !dailyLimitReached && coins >= offer.coinCost;
+                const ownedPts = avengerPoints[char.id] ?? 0;
 
-              return (
-                <div
-                  key={offer.offerId}
-                  style={{ borderColor: bought ? 'rgba(148,163,184,0.25)' : `${meta.color}88` }}
-                  className={`flex flex-col items-center justify-between rounded-sm border-2 bg-[#181D38]/95 ${
-                    compact ? 'p-1.5' : 'p-2.5'
-                  } ${bought ? 'opacity-65' : ''}`}
-                >
-                  <div className="w-full flex items-center justify-between text-[9px] font-mono">
-                    <span style={{ color: meta.text }} className="font-bold truncate">
-                      {meta.shortLabel.slice(0, 5)}
-                    </span>
-                    <span className="flex items-center gap-0.5 text-sky-300 tabular-nums">
-                      <MjolnirIcon size={11} />
-                      {ownedPts}
-                    </span>
-                  </div>
+                return (
+                  <div
+                    key={offer.offerId}
+                    style={{ borderColor: bought ? 'rgba(52,211,153,0.45)' : `${meta.color}88` }}
+                    className={`flex flex-col items-center justify-between rounded-sm border-2 bg-[#181D38]/95 ${
+                      compact ? 'p-1.5' : 'p-2.5'
+                    } ${bought ? 'opacity-65' : ''}`}
+                  >
+                    <div className="w-full flex items-center justify-between text-[9px] font-mono">
+                      <span style={{ color: meta.text }} className="font-bold truncate">
+                        {meta.shortLabel.slice(0, 5)}
+                      </span>
+                      <span className="flex items-center gap-0.5 text-sky-300 tabular-nums">
+                        <MjolnirIcon size={11} />
+                        {ownedPts}
+                      </span>
+                    </div>
 
-                  <PixelAnimalCanvas
-                    player={char}
-                    size={compact ? 48 : 66}
-                    animate={!bought}
-                  />
+                    <PixelAnimalCanvas
+                      player={char}
+                      size={compact ? 48 : 66}
+                      animate={!bought}
+                    />
 
-                  <div className="w-full text-center mt-0.5">
-                    <div
-                      className={`font-pixel text-white truncate ${
-                        compact ? 'text-[8px]' : 'text-[10px]'
+                    <div className="w-full text-center mt-0.5">
+                      <div
+                        className={`font-pixel text-white truncate ${
+                          compact ? 'text-[8px]' : 'text-[10px]'
+                        }`}
+                      >
+                        {char.name}
+                      </div>
+                      <div className="flex items-center justify-center gap-1 text-sky-300 font-mono font-bold text-xs tabular-nums mt-0.5">
+                        <MjolnirIcon size={13} />
+                        <span>+{offer.points} pts</span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!canBuy) return;
+                        soundEngine.playAbility();
+                        onBuyDailyOffer(offer);
+                      }}
+                      disabled={!canBuy}
+                      className={`w-full mt-1.5 flex items-center justify-center gap-1 font-pixel rounded-sm border transition-colors ${
+                        compact ? 'py-1 text-[8px]' : 'py-1.5 text-[10px]'
+                      } ${
+                        bought
+                          ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/50 cursor-default'
+                          : canBuy
+                            ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-white cursor-pointer'
+                            : 'bg-slate-800 text-slate-400 border-slate-700 cursor-not-allowed'
                       }`}
                     >
-                      {char.name}
-                    </div>
-                    <div className="flex items-center justify-center gap-1 text-sky-300 font-mono font-bold text-xs tabular-nums mt-0.5">
-                      <MjolnirIcon size={13} />
-                      <span>+{offer.points} pts</span>
-                    </div>
-                    {!isOwnedChar && (
-                      <div className="flex items-center justify-center gap-0.5 text-[8px] text-slate-400 font-mono mt-0.5">
-                        <Lock className="w-2.5 h-2.5" />
-                        <span>Se guardan pts</span>
-                      </div>
-                    )}
+                      {bought ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>COMPRADO</span>
+                        </>
+                      ) : (
+                        <>
+                          <Coins className="w-3 h-3" />
+                          <span className="tabular-nums">{offer.coinCost}</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-
-                  <button
-                    onClick={() => {
-                      if (!affordable) return;
-                      soundEngine.playAbility();
-                      onBuyDailyOffer(offer);
-                    }}
-                    disabled={!affordable}
-                    className={`w-full mt-1.5 flex items-center justify-center gap-1 font-pixel rounded-sm border transition-colors ${
-                      compact ? 'py-1 text-[8px]' : 'py-1.5 text-[10px]'
-                    } ${
-                      bought
-                        ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40 cursor-default'
-                        : affordable
-                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-white cursor-pointer'
-                          : 'bg-slate-800 text-slate-400 border-slate-700 cursor-not-allowed'
-                    }`}
-                  >
-                    {bought ? (
-                      <>
-                        <Check className="w-3 h-3" />
-                        <span>COMPRADO</span>
-                      </>
-                    ) : (
-                      <>
-                        <Coins className="w-3 h-3" />
-                        <span className="tabular-nums">{offer.coinCost}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       </div>
 

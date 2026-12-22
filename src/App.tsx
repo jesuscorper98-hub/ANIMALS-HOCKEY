@@ -39,10 +39,13 @@ import {
 } from './data/profileTitles';
 import {
   MAX_CHARACTER_LEVEL,
+  MAX_DAILY_OFFERS,
   PACK_PRICE,
   generateDailyShopOffers,
+  getRemainingPointsToMaxLevel,
   getTodayKey,
   getUpgradeCost,
+  isDailyOfferPurchased,
   rollAvengerPack,
   rollDailyFreeReward,
   withCharacterLevel,
@@ -317,6 +320,7 @@ export default function App() {
   const linkingFromGuestRef = useRef<boolean>(false);
   const isHydratingRef = useRef<boolean>(false);
   const lastSyncedFingerprintRef = useRef<string>('');
+  const boughtDailyLockRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     authModeRef.current = authMode;
@@ -656,15 +660,39 @@ export default function App() {
     [lineup, leveledById],
   );
 
-  // Strictly daily Spain-midnight (00:00 Europe/Madrid) shop offers & free gift — never change mid-day
+  // Keep synchronous daily offer lock aligned with persisted state (including Admin resets & midnight rollover)
+  useEffect(() => {
+    const nextLock = new Set<string>();
+    for (const id of purchasedDailyOffers[todayKey] ?? []) {
+      nextLock.add(`${todayKey}::${id}`);
+    }
+    boughtDailyLockRef.current = nextLock;
+  }, [purchasedDailyOffers, todayKey]);
+
+  // Strictly daily Spain-midnight (00:00 Europe/Madrid) shop offers & free gift — ONLY owned Avengers!
   const dailyOffers = useMemo(
-    () => generateDailyShopOffers(todayKey, ANIMALS),
-    [todayKey],
+    () =>
+      generateDailyShopOffers(
+        todayKey,
+        ANIMALS,
+        unlockedIds,
+        characterLevels,
+        avengerPoints,
+        purchasedDailyOffers[todayKey] ?? [],
+      ),
+    [todayKey, unlockedIds, characterLevels, avengerPoints, purchasedDailyOffers],
   );
 
   const dailyFreeReward = useMemo(
-    () => rollDailyFreeReward(todayKey, ANIMALS),
-    [todayKey],
+    () =>
+      rollDailyFreeReward(
+        todayKey,
+        ANIMALS,
+        unlockedIds,
+        characterLevels,
+        avengerPoints,
+      ),
+    [todayKey, unlockedIds, characterLevels, avengerPoints],
   );
 
   const seenAccountKey =
@@ -731,55 +759,157 @@ export default function App() {
     }));
   };
 
-  /** Buy a 1,000-coin Avenger Pack with exact user-requested drops & odds */
+  /** Buy a 1,000-coin Avenger Pack with owned-only points capped to Level 10 MAX + coin overflow */
   const handleBuyPack = (): PackOpenResult | null => {
     if (coins < PACK_PRICE) return null;
-    const result = rollAvengerPack(ANIMALS, unlockedIds);
+    const result = rollAvengerPack(ANIMALS, unlockedIds, characterLevels, avengerPoints);
     setCoins((c) => c - PACK_PRICE + result.coinsWon);
-    setAvengerPoints((prev) => {
-      const next = { ...prev };
-      for (const award of result.pointsAwards) {
-        next[award.playerId] = (next[award.playerId] ?? 0) + award.amount;
-      }
-      return next;
-    });
+    if (result.pointsAwards.length > 0) {
+      setAvengerPoints((prev) => {
+        const next = { ...prev };
+        for (const award of result.pointsAwards) {
+          const char = ANIMAL_BY_ID[award.playerId];
+          const maxAdd = getRemainingPointsToMaxLevel(
+            char,
+            characterLevels[award.playerId] ?? 1,
+            next[award.playerId] ?? 0,
+          );
+          const actualAdd = Math.min(award.amount, maxAdd);
+          if (actualAdd > 0) {
+            next[award.playerId] = (next[award.playerId] ?? 0) + actualAdd;
+          }
+        }
+        return next;
+      });
+    }
     if (result.newCharacter && !unlockedIds.includes(result.newCharacter.id)) {
       const newId = result.newCharacter.id;
-      setUnlockedIds((prev) => [...prev, newId]);
+      setUnlockedIds((prev) => (prev.includes(newId) ? prev : [...prev, newId]));
     }
     return result;
   };
 
-  /** Claim today's FREE daily gift (coins or Thor Hammer Avenger Points) */
+  /** Claim today's FREE daily gift (coins or owned Avenger Points capped to Level 10 MAX) */
   const handleClaimDailyFree = () => {
     if (dailyFreeClaimed) return;
-    setDailyFreeClaimDate(todayKey);
+    let nextCoins = coins;
+    let nextAvengerPoints = avengerPoints;
+
     if (dailyFreeReward.kind === 'coins') {
-      setCoins((c) => c + dailyFreeReward.amount);
-    } else if (dailyFreeReward.playerId) {
+      nextCoins = coins + dailyFreeReward.amount;
+      setCoins(nextCoins);
+    } else if (dailyFreeReward.playerId && unlockedIds.includes(dailyFreeReward.playerId)) {
       const pid = dailyFreeReward.playerId;
-      setAvengerPoints((prev) => ({
-        ...prev,
-        [pid]: (prev[pid] ?? 0) + dailyFreeReward.amount,
-      }));
+      const cap = getRemainingPointsToMaxLevel(
+        ANIMAL_BY_ID[pid],
+        characterLevels[pid] ?? 1,
+        avengerPoints[pid] ?? 0,
+      );
+      const actualAdd = Math.min(dailyFreeReward.amount, cap);
+      if (actualAdd > 0) {
+        nextAvengerPoints = {
+          ...avengerPoints,
+          [pid]: (avengerPoints[pid] ?? 0) + actualAdd,
+        };
+        setAvengerPoints(nextAvengerPoints);
+      } else {
+        nextCoins = coins + 250;
+        setCoins(nextCoins);
+      }
+    }
+
+    setDailyFreeClaimDate(todayKey);
+
+    const immediateNextState: PersistedGameState = {
+      ...currentPersistedState,
+      coins: nextCoins,
+      avengerPoints: nextAvengerPoints,
+      dailyFreeClaimDate: todayKey,
+    };
+    if (authMode === 'guest') {
+      try {
+        localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(immediateNextState));
+      } catch {
+        // Ignore storage quota errors
+      }
+    } else if (authMode === 'google' && firebaseUser && profile) {
+      const fp = buildStateFingerprint(immediateNextState);
+      syncCloudProgress(firebaseUser.uid, immediateNextState, compact)
+        .then(() => {
+          lastSyncedFingerprintRef.current = fp;
+        })
+        .catch((err) => {
+          console.error('Firestore daily free sync error:', err);
+        });
     }
   };
 
-  /** Purchase a daily rotating Avenger Points offer with coins */
+  /** Purchase a daily Avenger Points offer STRICTLY ONCE per day (owned heroes only, immediate persistence) */
   const handleBuyDailyOffer = (offer: DailyShopOffer) => {
+    if (!unlockedIds.includes(offer.playerId)) return;
     const todayBought = purchasedDailyOffers[todayKey] ?? [];
-    if (todayBought.includes(offer.offerId)) return;
+    if (todayBought.length >= MAX_DAILY_OFFERS) return;
+    if (isDailyOfferPurchased(todayBought, todayKey, offer.offerId, offer.playerId)) return;
+
+    const lockKey = `${todayKey}::${offer.offerId}`;
+    const charLockKey = `${todayKey}::${todayKey}_char_${offer.playerId}`;
+    if (
+      boughtDailyLockRef.current.has(lockKey) ||
+      boughtDailyLockRef.current.has(charLockKey)
+    ) {
+      return;
+    }
     if (coins < offer.coinCost) return;
 
-    setCoins((c) => c - offer.coinCost);
-    setAvengerPoints((prev) => ({
-      ...prev,
-      [offer.playerId]: (prev[offer.playerId] ?? 0) + offer.points,
-    }));
-    setPurchasedDailyOffers((prev) => ({
-      ...prev,
-      [todayKey]: [...(prev[todayKey] ?? []), offer.offerId],
-    }));
+    const remainingCap = getRemainingPointsToMaxLevel(
+      ANIMAL_BY_ID[offer.playerId],
+      characterLevels[offer.playerId] ?? 1,
+      avengerPoints[offer.playerId] ?? 0,
+    );
+    const awardedPts = Math.min(offer.points, remainingCap);
+    if (awardedPts <= 0) return;
+
+    // Synchronous lock prevents any double-click or race condition from ever buying an offer twice
+    boughtDailyLockRef.current.add(lockKey);
+    boughtDailyLockRef.current.add(charLockKey);
+
+    const nextCoins = coins - offer.coinCost;
+    const nextAvengerPoints = {
+      ...avengerPoints,
+      [offer.playerId]: (avengerPoints[offer.playerId] ?? 0) + awardedPts,
+    };
+    const nextPurchasedDailyOffers: Record<string, string[]> = {
+      ...purchasedDailyOffers,
+      [todayKey]: [...todayBought, offer.offerId],
+    };
+
+    setCoins(nextCoins);
+    setAvengerPoints(nextAvengerPoints);
+    setPurchasedDailyOffers(nextPurchasedDailyOffers);
+
+    // Flush immediately (no 1.1s debounce window) so refreshing right after buying keeps it locked as COMPRADO
+    const immediateNextState: PersistedGameState = {
+      ...currentPersistedState,
+      coins: nextCoins,
+      avengerPoints: nextAvengerPoints,
+      purchasedDailyOffers: nextPurchasedDailyOffers,
+    };
+    if (authMode === 'guest') {
+      try {
+        localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(immediateNextState));
+      } catch {
+        // Ignore storage quota errors
+      }
+    } else if (authMode === 'google' && firebaseUser && profile) {
+      const fp = buildStateFingerprint(immediateNextState);
+      syncCloudProgress(firebaseUser.uid, immediateNextState, compact)
+        .then(() => {
+          lastSyncedFingerprintRef.current = fp;
+        })
+        .catch((err) => {
+          console.error('Firestore daily offer sync error:', err);
+        });
+    }
   };
 
   // Enforces strict Goalkeeper (slot 0) vs Outfield (slots 1-4) rules
@@ -1407,6 +1537,7 @@ export default function App() {
             avengerPoints={avengerPoints}
             unlockedIds={unlockedIds}
             leveledById={leveledById}
+            todayKey={todayKey}
             dailyOffers={dailyOffers}
             purchasedOfferIds={purchasedDailyOffers[todayKey] ?? []}
             dailyFreeReward={dailyFreeReward}

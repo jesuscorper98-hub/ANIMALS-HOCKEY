@@ -9,6 +9,7 @@ import type {
 export const MAX_CHARACTER_LEVEL = 10;
 export const PACK_PRICE = 1000;
 export const SPAIN_TIMEZONE = 'Europe/Madrid';
+export const MAX_DAILY_OFFERS = 6;
 
 export const PACK_DROP_RATES: Record<Rarity, number> = {
   comun: 5,
@@ -51,6 +52,59 @@ export function getUpgradeCost(
   const lvl = Math.max(1, Math.round(currentLevel));
   const cost = 20 * Math.pow(2, lvl - 1);
   return { coins: cost, points: cost };
+}
+
+/**
+ * Total Avenger Points required to upgrade an outfield Avenger from `currentLevel` all the way to Level 10 MAX.
+ * Example: From Level 1 -> Level 10 = 20 + 40 + 80 + 160 + 320 + 640 + 1280 + 2560 + 5120 = 10,220 points.
+ */
+export function getTotalPointsNeededFromLevel(currentLevel: number): number {
+  const lvl = Math.max(1, Math.min(MAX_CHARACTER_LEVEL, Math.round(currentLevel || 1)));
+  if (lvl >= MAX_CHARACTER_LEVEL) return 0;
+  let total = 0;
+  for (let l = lvl; l < MAX_CHARACTER_LEVEL; l++) {
+    const cost = getUpgradeCost(l, false);
+    if (cost) total += cost.points;
+  }
+  return total;
+}
+
+/**
+ * Exact remaining Avenger Points a character can still receive before having enough to reach Level 10 MAX.
+ * Returns 0 if:
+ * - character is a Goalkeeper (fixed rarity stats, not upgradeable)
+ * - character is already Level 10 MAX
+ * - character already holds enough Avenger Points to reach Level 10 MAX
+ */
+export function getRemainingPointsToMaxLevel(
+  char: MarvelCharacter | undefined,
+  currentLevel: number,
+  currentPoints: number,
+): number {
+  if (!char || char.isGoalkeeper) return 0;
+  const totalNeeded = getTotalPointsNeededFromLevel(currentLevel);
+  if (totalNeeded <= 0) return 0;
+  const ownedPts = Math.max(0, Math.floor(currentPoints || 0));
+  return Math.max(0, totalNeeded - ownedPts);
+}
+
+/**
+ * Checks whether a purchased offer record list already includes a given character/offer for `dateKey`.
+ * Supports both new stable `${dateKey}_char_${playerId}` IDs and legacy `${dateKey}_slot_${idx}_${playerId}` IDs.
+ */
+export function isDailyOfferPurchased(
+  purchasedOfferIds: string[],
+  dateKey: string,
+  offerId: string,
+  playerId: string,
+): boolean {
+  const charKey = `${dateKey}_char_${playerId}`;
+  return purchasedOfferIds.some(
+    (entry) =>
+      entry === offerId ||
+      entry === charKey ||
+      (entry.startsWith(`${dateKey}_slot_`) && entry.endsWith(`_${playerId}`)),
+  );
 }
 
 /**
@@ -171,37 +225,99 @@ function hashString(str: string): number {
 }
 
 /**
- * Generates 6 STRICTLY DAILY Avenger Points offers (10–80 points each, scaled coin price).
- * Purely seeded by the Spanish calendar day (Europe/Madrid): unlocking characters, reloading,
- * or changing devices NEVER refreshes or resets these 6 offers before 00:00 hora española!
- * Excludes Goalkeepers because GKs have fixed stats and cannot be upgraded.
+ * Generates up to 6 STRICTLY DAILY Avenger Points offers (10–80 points each, scaled coin price).
+ * Rules:
+ * - ONLY owned upgradeable outfield Avengers (`unlockedIds`) can ever appear!
+ * - Excludes Goalkeepers (fixed stats) and heroes already maxed out to Level 10 (unless already bought today).
+ * - Any hero already purchased today stays pinned in its slot as COMPRADO so buying an offer never spawns a replacement offer mid-day.
+ * - Unbought offers cap their points to `getRemainingPointsToMaxLevel` so you never overbuy past Level 10 MAX.
+ * - Each offer uses a stable daily character key (`${dateKey}_char_${char.id}`) so it can strictly be purchased ONCE per day until 00:00 hora española.
  */
 export function generateDailyShopOffers(
   dateKey: string,
   allCharacters: MarvelCharacter[],
+  unlockedIds: string[],
+  characterLevels: Record<string, number> = {},
+  avengerPoints: Record<string, number> = {},
+  purchasedTodayIds: string[] = [],
 ): DailyShopOffer[] {
-  const rand = mulberry32(hashString(`avengers-daily-shop-es-v2-${dateKey}`));
+  const unlockedSet = new Set(unlockedIds);
+  const rand = mulberry32(hashString(`avengers-daily-shop-es-v3-${dateKey}`));
   const upgradeablePool = allCharacters.filter((c) => !c.isGoalkeeper);
-  const pool = [...upgradeablePool];
+  const shuffledAll = [...upgradeablePool];
 
-  // Deterministic Fisher-Yates shuffle locked to dateKey
-  for (let i = pool.length - 1; i > 0; i--) {
+  // Deterministic Fisher-Yates shuffle locked strictly to Spanish dateKey
+  for (let i = shuffledAll.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
+    [shuffledAll[i], shuffledAll[j]] = [shuffledAll[j], shuffledAll[i]];
   }
 
-  const chosen = pool.slice(0, 6);
-  // 6 balanced tiers strictly within 10..80 points
+  // Only heroes the player currently owns
+  const ownedShuffled = shuffledAll.filter((c) => unlockedSet.has(c.id));
+  const dailyRank = new Map<string, number>();
+  ownedShuffled.forEach((c, idx) => dailyRank.set(c.id, idx));
+
+  // 1. Always pin owned heroes already purchased today so they stay visible as COMPRADO
+  const boughtOwned: MarvelCharacter[] = [];
+  const unboughtEligible: MarvelCharacter[] = [];
+
+  for (const char of ownedShuffled) {
+    const offerId = `${dateKey}_char_${char.id}`;
+    const alreadyBought = isDailyOfferPurchased(
+      purchasedTodayIds,
+      dateKey,
+      offerId,
+      char.id,
+    );
+    if (alreadyBought) {
+      boughtOwned.push(char);
+    } else {
+      const remainingToMax = getRemainingPointsToMaxLevel(
+        char,
+        characterLevels[char.id] ?? 1,
+        avengerPoints[char.id] ?? 0,
+      );
+      if (remainingToMax > 0) {
+        unboughtEligible.push(char);
+      }
+    }
+  }
+
+  const chosen = [
+    ...boughtOwned.slice(0, MAX_DAILY_OFFERS),
+    ...unboughtEligible.slice(0, Math.max(0, MAX_DAILY_OFFERS - boughtOwned.length)),
+  ].sort((a, b) => (dailyRank.get(a.id) ?? 0) - (dailyRank.get(b.id) ?? 0));
+
+  // Deterministic 10..80 point tiers per character (derived from dateKey + char.id so prices never jitter mid-day)
   const pointTiers = [14, 24, 36, 48, 62, 76];
 
   return chosen.map((char, idx) => {
+    const offerId = `${dateKey}_char_${char.id}`;
+    const charRand = mulberry32(hashString(`avengers-daily-offer-pts-${dateKey}-${char.id}`));
     const basePts = pointTiers[idx % pointTiers.length];
-    const jitter = Math.floor(rand() * 9) - 4; // -4..+4
-    const points = Math.max(10, Math.min(80, basePts + jitter));
+    const jitter = Math.floor(charRand() * 9) - 4; // -4..+4
+    const rawPoints = Math.max(10, Math.min(80, basePts + jitter));
+
+    const alreadyBought = isDailyOfferPurchased(
+      purchasedTodayIds,
+      dateKey,
+      offerId,
+      char.id,
+    );
+    const remainingToMax = getRemainingPointsToMaxLevel(
+      char,
+      characterLevels[char.id] ?? 1,
+      avengerPoints[char.id] ?? 0,
+    );
+    const points = alreadyBought
+      ? rawPoints
+      : Math.max(1, Math.min(rawPoints, remainingToMax));
+
     const rate = OFFER_POINT_COST_MULT[char.rarity] ?? 7.5;
-    const coinCost = Math.max(60, Math.round((points * rate) / 5) * 5);
+    const coinCost = Math.max(15, Math.round((points * rate) / 5) * 5);
+
     return {
-      offerId: `${dateKey}_slot_${idx}_${char.id}`,
+      offerId,
       playerId: char.id,
       points,
       coinCost,
@@ -211,21 +327,50 @@ export function generateDailyShopOffers(
 
 /**
  * Rolls today's FREE daily gift strictly from the Spanish calendar day (00:00 Europe/Madrid).
- * Only picks upgradeable outfield Avengers when awarding points.
+ * Only picks owned upgradeable outfield Avengers that still need points for Level 10 MAX.
+ * If all owned Avengers are already maxed out, awards bonus coins instead!
  */
 export function rollDailyFreeReward(
   dateKey: string,
   allCharacters: MarvelCharacter[],
+  unlockedIds: string[],
+  characterLevels: Record<string, number> = {},
+  avengerPoints: Record<string, number> = {},
 ): DailyFreeReward {
-  const rand = mulberry32(hashString(`avengers-daily-free-es-v2-${dateKey}`));
+  const unlockedSet = new Set(unlockedIds);
+  const rand = mulberry32(hashString(`avengers-daily-free-es-v3-${dateKey}`));
   const isCoins = rand() < 0.5;
+  const coinFallbackAmount = 200 + Math.floor(rand() * 251); // 200 - 450 coins
+
   if (isCoins) {
-    const amount = 200 + Math.floor(rand() * 251); // 200 - 450 coins
-    return { kind: 'coins', amount };
+    return { kind: 'coins', amount: coinFallbackAmount };
   }
-  const pool = allCharacters.filter((c) => !c.isGoalkeeper);
-  const chosen = pool[Math.floor(rand() * pool.length)] ?? allCharacters[0];
-  const amount = 15 + Math.floor(rand() * 36); // 15 - 50 Avenger Points
+
+  const eligibleOwned = allCharacters.filter((c) => {
+    if (c.isGoalkeeper || !unlockedSet.has(c.id)) return false;
+    return (
+      getRemainingPointsToMaxLevel(
+        c,
+        characterLevels[c.id] ?? 1,
+        avengerPoints[c.id] ?? 0,
+      ) > 0
+    );
+  });
+
+  if (eligibleOwned.length === 0) {
+    // All owned outfield Avengers are already maxed out -> give coins instead!
+    return { kind: 'coins', amount: coinFallbackAmount + 100 };
+  }
+
+  const chosen = eligibleOwned[Math.floor(rand() * eligibleOwned.length)] ?? eligibleOwned[0];
+  const rawAmount = 15 + Math.floor(rand() * 36); // 15 - 50 Avenger Points
+  const remaining = getRemainingPointsToMaxLevel(
+    chosen,
+    characterLevels[chosen.id] ?? 1,
+    avengerPoints[chosen.id] ?? 0,
+  );
+  const amount = Math.max(1, Math.min(rawAmount, remaining));
+
   return {
     kind: 'points',
     amount,
@@ -234,56 +379,27 @@ export function rollDailyFreeReward(
 }
 
 /**
- * Opens a 1,000-coin Avenger Pack with exact user-specified rewards & odds:
- * - 200 to 450 coins
- * - 10 to 150 Avenger Points (on 1..3 upgradeable outfield Avengers — never wasted on Goalkeepers)
+ * Opens a 1,000-coin Avenger Pack with exact user-specified rewards & rules:
+ * - Base 200 to 450 coins
  * - New character odds: 5% Común, 4% Poco Común, 3% Raro, 2% Épico, 1% Mítico, 0.5% Legendario
- *   (can unlock BOTH outfield Avengers and rare/legendary Goalkeepers!)
+ *   (can unlock BOTH outfield Avengers and Goalkeepers!)
+ * - 10 to 150 Avenger Points STRICTLY ONLY for owned upgradeable outfield Avengers (`unlockedIds` + newly unlocked hero)
+ *   and STRICTLY capped so NO Avenger can EVER exceed the exact points needed to reach Level 10 MAX!
+ * - If an Avenger hits their exact Level 10 cap, excess points roll over to OTHER owned Avengers that still need points.
+ * - If ALL owned Avengers are already at Level 10 MAX (or have enough points for Level 10), all leftover points convert
+ *   into EXTRA BONUS COINS!
  */
 export function rollAvengerPack(
   allCharacters: MarvelCharacter[],
   unlockedIds: string[],
+  characterLevels: Record<string, number> = {},
+  avengerPoints: Record<string, number> = {},
 ): PackOpenResult {
   const unlockedSet = new Set(unlockedIds);
-  const coinsWon = 200 + Math.floor(Math.random() * 251); // 200..450
-  const totalPoints = 10 + Math.floor(Math.random() * 141); // 10..150
+  const baseCoinsWon = 200 + Math.floor(Math.random() * 251); // 200..450
+  const basePointsBudget = 10 + Math.floor(Math.random() * 141); // 10..150
 
-  // Pick 1..3 unlocked UPGRADEABLE (non-goalkeeper) characters to receive the Avenger Points
-  const unlockedOutfield = allCharacters.filter(
-    (c) => !c.isGoalkeeper && unlockedSet.has(c.id),
-  );
-  const allOutfield = allCharacters.filter((c) => !c.isGoalkeeper);
-  const pointsPool = unlockedOutfield.length > 0 ? unlockedOutfield : allOutfield;
-
-  const splitCount =
-    totalPoints >= 30 && pointsPool.length >= 2
-      ? Math.random() < 0.45
-        ? 1
-        : Math.random() < 0.72
-          ? 2
-          : Math.min(3, pointsPool.length)
-      : 1;
-
-  const shuffledPool = [...pointsPool].sort(() => Math.random() - 0.5);
-  const recipients = shuffledPool.slice(0, splitCount);
-  const pointsAwards: Array<{ playerId: string; amount: number }> = [];
-
-  let remaining = totalPoints;
-  recipients.forEach((char, idx) => {
-    if (idx === recipients.length - 1) {
-      pointsAwards.push({ playerId: char.id, amount: Math.max(1, remaining) });
-    } else {
-      const share = Math.max(
-        5,
-        Math.floor(remaining * (0.3 + Math.random() * 0.4)),
-      );
-      const actual = Math.min(remaining - (recipients.length - 1 - idx) * 5, share);
-      remaining -= actual;
-      pointsAwards.push({ playerId: char.id, amount: actual });
-    }
-  });
-
-  // Exact cumulative roll for NEW character unlock (total 15.5% chance!)
+  // 1. Roll NEW character unlock FIRST (total 15.5% chance!)
   const roll = Math.random() * 100;
   let rolledRarity: Rarity | null = null;
   if (roll < 0.5) rolledRarity = 'legendario';
@@ -294,6 +410,8 @@ export function rollAvengerPack(
   else if (roll < 15.5) rolledRarity = 'comun';
 
   let newCharacter: MarvelCharacter | null = null;
+  let duplicateRarityBonusPoints = 0;
+
   if (rolledRarity) {
     const lockedOfRarity = allCharacters.filter(
       (c) => c.rarity === rolledRarity && !unlockedSet.has(c.id),
@@ -302,19 +420,120 @@ export function rollAvengerPack(
       newCharacter =
         lockedOfRarity[Math.floor(Math.random() * lockedOfRarity.length)];
     } else {
-      // Player already owns every hero of that rarity -> award bonus points to an upgradeable hero of that rarity!
-      const ofRarity = allOutfield.filter((c) => c.rarity === rolledRarity);
-      const bonusTarget =
-        ofRarity[Math.floor(Math.random() * ofRarity.length)] ??
-        allOutfield[Math.floor(Math.random() * allOutfield.length)];
-      if (bonusTarget) {
-        pointsAwards.push({ playerId: bonusTarget.id, amount: 75 });
-      }
+      // Player already owns every hero of that rarity -> convert duplicate drop into +75 extra point budget
+      duplicateRarityBonusPoints = 75;
     }
   }
 
+  // 2. Build remaining Level-10 capacity map ONLY for owned upgradeable outfield Avengers!
+  const effectiveOwnedSet = new Set(unlockedSet);
+  if (newCharacter) {
+    effectiveOwnedSet.add(newCharacter.id);
+  }
+
+  const remainingCapById = new Map<string, number>();
+  const eligibleOwnedOutfield: MarvelCharacter[] = [];
+
+  for (const char of allCharacters) {
+    if (char.isGoalkeeper || !effectiveOwnedSet.has(char.id)) continue;
+    const cap = getRemainingPointsToMaxLevel(
+      char,
+      characterLevels[char.id] ?? 1,
+      avengerPoints[char.id] ?? 0,
+    );
+    if (cap > 0) {
+      remainingCapById.set(char.id, cap);
+      eligibleOwnedOutfield.push(char);
+    }
+  }
+
+  const awardsById = new Map<string, number>();
+  const grantPoints = (charId: string, desired: number): number => {
+    const cap = remainingCapById.get(charId) ?? 0;
+    if (cap <= 0 || desired <= 0) return 0;
+    const actual = Math.min(cap, Math.floor(desired));
+    if (actual <= 0) return 0;
+    remainingCapById.set(charId, cap - actual);
+    awardsById.set(charId, (awardsById.get(charId) ?? 0) + actual);
+    return actual;
+  };
+
+  let unallocatedPoints = basePointsBudget;
+
+  // Allocate base points across 1..3 random owned Avengers that still need points
+  if (eligibleOwnedOutfield.length > 0 && unallocatedPoints > 0) {
+    const splitCount =
+      unallocatedPoints >= 30 && eligibleOwnedOutfield.length >= 2
+        ? Math.random() < 0.45
+          ? 1
+          : Math.random() < 0.72
+            ? 2
+            : Math.min(3, eligibleOwnedOutfield.length)
+        : 1;
+
+    const shuffled = [...eligibleOwnedOutfield].sort(() => Math.random() - 0.5);
+    const primaryRecipients = shuffled.slice(0, splitCount);
+
+    let budgetLeft = unallocatedPoints;
+    primaryRecipients.forEach((char, idx) => {
+      if (budgetLeft <= 0) return;
+      const desired =
+        idx === primaryRecipients.length - 1
+          ? budgetLeft
+          : Math.min(
+              budgetLeft - (primaryRecipients.length - 1 - idx) * 5,
+              Math.max(5, Math.floor(budgetLeft * (0.3 + Math.random() * 0.4))),
+            );
+      const granted = grantPoints(char.id, desired);
+      budgetLeft -= granted;
+    });
+
+    unallocatedPoints = budgetLeft;
+  }
+
+  // Allocate duplicate-rarity bonus (+75 pts) preferentially to an owned hero of that rarity who still needs points
+  if (duplicateRarityBonusPoints > 0) {
+    let dupLeft = duplicateRarityBonusPoints;
+    if (rolledRarity) {
+      const sameRarityEligible = eligibleOwnedOutfield
+        .filter((c) => c.rarity === rolledRarity && (remainingCapById.get(c.id) ?? 0) > 0)
+        .sort(() => Math.random() - 0.5);
+      for (const char of sameRarityEligible) {
+        if (dupLeft <= 0) break;
+        dupLeft -= grantPoints(char.id, dupLeft);
+      }
+    }
+    unallocatedPoints += dupLeft;
+  }
+
+  // Spillover pass: if any hero hit their exact Level-10 point cap, pour the remaining points into OTHER owned Avengers!
+  if (unallocatedPoints > 0 && eligibleOwnedOutfield.length > 0) {
+    const others = eligibleOwnedOutfield
+      .filter((c) => (remainingCapById.get(c.id) ?? 0) > 0)
+      .sort(() => Math.random() - 0.5);
+    for (const char of others) {
+      if (unallocatedPoints <= 0) break;
+      unallocatedPoints -= grantPoints(char.id, unallocatedPoints);
+    }
+  }
+
+  const pointsAwards = Array.from(awardsById.entries()).map(([playerId, amount]) => ({
+    playerId,
+    amount,
+  }));
+
+  // 3. Any remaining unallocated points (because ALL owned Avengers are maxed to Level 10!) become EXTRA BONUS COINS!
+  let bonusCoinsFromMaxed = 0;
+  if (unallocatedPoints > 0) {
+    // 5 coins per overflow point; guarantee at least +250 extra coins when every owned Avenger is at MAX!
+    const rawBonus = Math.round((unallocatedPoints * 5) / 5) * 5;
+    bonusCoinsFromMaxed =
+      pointsAwards.length === 0 ? Math.max(250, rawBonus) : Math.max(50, rawBonus);
+  }
+
   return {
-    coinsWon,
+    coinsWon: baseCoinsWon + bonusCoinsFromMaxed,
+    bonusCoinsFromMaxed: bonusCoinsFromMaxed > 0 ? bonusCoinsFromMaxed : undefined,
     pointsAwards,
     newCharacter,
     rolledRarity,

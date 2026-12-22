@@ -268,6 +268,7 @@ export interface DailyFreeReward {
 
 export interface PackOpenResult {
   coinsWon: number;
+  bonusCoinsFromMaxed?: number;
   pointsAwards: Array<{ playerId: string; amount: number }>;
   newCharacter: MarvelCharacter | null;
   rolledRarity: Rarity | null;

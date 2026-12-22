@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Coins, Sparkles, ChevronRight, Check } from 'lucide-react';
+import { Coins, Sparkles, ChevronRight, Check, Crown } from 'lucide-react';
 import { ANIMAL_BY_ID, RARITY_META } from '../data/animals';
 import type { AnimalPlayer, PackOpenResult } from '../types/game';
 import { AvengerPackArt } from './AvengerPackArt';
@@ -306,13 +306,42 @@ export function PackOpeningModal({
                   />
                 );
               })}
+
+              {packResult.bonusCoinsFromMaxed && packResult.bonusCoinsFromMaxed > 0 && (
+                <div className="flex flex-col items-center justify-center text-center rounded-sm border-2 border-amber-300 bg-gradient-to-b from-amber-500/25 via-amber-900/35 to-[#151833]/95 p-3 shadow-[0_0_24px_rgba(251,191,36,0.3)]">
+                  <div className="w-11 h-11 flex items-center justify-center rounded-sm bg-amber-400/25 border border-amber-300 mb-2">
+                    <Crown className="w-6 h-6 text-amber-300" />
+                  </div>
+                  <div className="font-mono text-[9px] font-bold text-amber-200 tracking-wider uppercase">
+                    VENGADORES AL MÁXIMO
+                  </div>
+                  <div className="flex items-center gap-1 font-pixel text-sm sm:text-base text-amber-300 tabular-nums mt-1">
+                    <Coins className="w-4 h-4 shrink-0" />
+                    <span>+{packResult.bonusCoinsFromMaxed}</span>
+                  </div>
+                  <div className="text-[10px] text-amber-100/85 mt-1 leading-tight">
+                    Monedas extra en lugar de puntos sobrantes
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
           <div className="px-3 sm:px-5 py-2.5 border-t border-amber-400/25 bg-[#090E1F]/90 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-1.5 text-[10px] sm:text-xs text-sky-200">
-              <MjolnirIcon size={14} />
-              <span>Puntos sumados a tus Vengadores para subirlos hasta Nivel 10 MAX.</span>
+              {packResult.pointsAwards.length === 0 && packResult.bonusCoinsFromMaxed ? (
+                <>
+                  <Coins className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>
+                    ¡Todos tus Vengadores ya tienen los puntos del Nivel 10 MAX! Recibes monedas extra.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <MjolnirIcon size={14} />
+                  <span>Puntos sumados a tus Vengadores para subirlos hasta Nivel 10 MAX.</span>
+                </>
+              )}
             </div>
             <button
               type="button"

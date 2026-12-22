@@ -6,6 +6,7 @@ import {
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
+  setLogLevel,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -18,7 +19,8 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 20 },
         localCache: memoryLocalCache(),
       },
       databaseId,
@@ -89,34 +91,36 @@ async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return;
   }
+
+  // Silence transient 1-time WebChannel reconnect noise during cold boot/tab-wake;
+  // genuine offline/config errors are explicitly reported below and via handleFirestoreError.
+  setLogLevel('silent');
   try {
-    // Wait for Firebase Auth restoration before opening the first Firestore stream
-    // so a credential-change event cannot tear down the initial WebChannel handshake.
     await auth.authStateReady();
     if (auth.currentUser) {
       await auth.currentUser.getIdToken().catch(() => undefined);
     }
-  } catch {
-    // Proceed with connection check even if auth readiness throws
-  }
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await getDocFromServer(doc(db, 'test', 'connection'));
-      return;
-    } catch (error) {
-      const isOffline =
-        error instanceof Error && error.message.includes('the client is offline');
-      if (!isOffline) {
-        // Permission denied or document not found confirms the backend is reachable
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
         return;
-      }
-      if (attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-      } else {
-        console.error('Please check your Firebase configuration.');
+      } catch (error) {
+        const isOffline =
+          error instanceof Error && error.message.includes('the client is offline');
+        if (!isOffline) {
+          // Permission denied or document not found confirms the backend is reachable
+          return;
+        }
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+        } else {
+          console.error('Please check your Firebase configuration.');
+        }
       }
     }
+  } finally {
+    setLogLevel('error');
   }
 }
 
