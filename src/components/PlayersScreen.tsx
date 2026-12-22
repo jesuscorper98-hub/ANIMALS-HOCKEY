@@ -9,6 +9,7 @@ import {
   Snowflake,
   Hand,
   Eye,
+  ArrowUp,
   ArrowUpCircle,
   ShoppingBag,
   Coins,
@@ -25,9 +26,11 @@ import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 interface PlayersScreenProps {
   animals: AnimalPlayer[];
   unlockedIds: string[];
+  newUnlockedIds: string[];
   lineup: LineupSlot[];
   coins: number;
   avengerPoints: Record<string, number>;
+  onMarkAvengerSeen: (playerId: string) => void;
   onUpgradeCharacter: (playerId: string) => void;
   onToggleLineup: (playerId: string) => void;
   onGoToShop: () => void;
@@ -36,9 +39,11 @@ interface PlayersScreenProps {
 export function PlayersScreen({
   animals,
   unlockedIds,
+  newUnlockedIds,
   lineup,
   coins,
   avengerPoints,
+  onMarkAvengerSeen,
   onUpgradeCharacter,
   onToggleLineup,
   onGoToShop,
@@ -52,6 +57,7 @@ export function PlayersScreen({
   const [greetingActive, setGreetingActive] = useState(false);
 
   const unlockedSet = useMemo(() => new Set(unlockedIds), [unlockedIds]);
+  const newSet = useMemo(() => new Set(newUnlockedIds), [newUnlockedIds]);
   const lineupSet = useMemo(() => new Set(lineup.map((s) => s.playerId)), [lineup]);
 
   const selected = useMemo(
@@ -102,6 +108,9 @@ export function PlayersScreen({
 
   const handleOpenModal = (player: AnimalPlayer) => {
     soundEngine.playClick();
+    if (newSet.has(player.id)) {
+      onMarkAvengerSeen(player.id);
+    }
     setSelectedId(player.id);
     setGreetingActive(false);
   };
@@ -112,10 +121,13 @@ export function PlayersScreen({
     setTimeout(() => setGreetingActive(false), 1600);
   };
 
-  const selectedCost = selected ? getUpgradeCost(selected.level) : null;
+  const selectedCost = selected
+    ? getUpgradeCost(selected.level, selected.isGoalkeeper)
+    : null;
   const selectedPts = selected ? avengerPoints[selected.id] ?? 0 : 0;
   const canUpgradeSelected =
     selected &&
+    !selected.isGoalkeeper &&
     unlockedSet.has(selected.id) &&
     selectedCost !== null &&
     coins >= selectedCost.coins &&
@@ -123,54 +135,100 @@ export function PlayersScreen({
 
   const renderPlayerCard = (player: AnimalPlayer) => {
     const isUnlocked = unlockedSet.has(player.id);
+    const isNew = isUnlocked && newSet.has(player.id);
     const inLineup = lineupSet.has(player.id);
     const meta = RARITY_META[player.rarity];
     const pts = avengerPoints[player.id] ?? 0;
-    const upCost = getUpgradeCost(player.level);
+    const upCost = getUpgradeCost(player.level, player.isGoalkeeper);
     const canUpgrade =
       isUnlocked &&
+      !player.isGoalkeeper &&
       upCost !== null &&
       coins >= upCost.coins &&
       pts >= upCost.points;
-    const isMax = player.level >= MAX_CHARACTER_LEVEL;
+    const isMax = isUnlocked && !player.isGoalkeeper && player.level >= MAX_CHARACTER_LEVEL;
+
+    const cardSurfaceClass = isMax
+      ? 'bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-500 shadow-[0_0_20px_rgba(250,204,21,0.55)]'
+      : canUpgrade
+        ? 'bg-gradient-to-b from-emerald-900/95 via-[#0F2F2A]/95 to-[#0B1E23]/95 shadow-[0_0_16px_rgba(52,211,153,0.38)]'
+        : isUnlocked
+          ? 'bg-[#141A33]/95'
+          : 'bg-[#0D1020]/90';
+
+    const cardBorderColor = isMax
+      ? '#FEF08A'
+      : canUpgrade
+        ? '#34D399'
+        : inLineup
+          ? player.isGoalkeeper
+            ? '#FBBF24'
+            : '#34D399'
+          : `${meta.color}77`;
 
     return (
       <button
         key={player.id}
         onClick={() => handleOpenModal(player)}
-        style={{
-          borderColor: inLineup
-            ? player.isGoalkeeper
-              ? '#FBBF24'
-              : '#34D399'
-            : `${meta.color}77`,
-        }}
+        style={{ borderColor: cardBorderColor }}
         className={`group relative flex flex-col items-center text-left rounded-sm border-2 transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer ${
           compact ? 'p-1.5' : 'p-2.5'
-        } ${isUnlocked ? 'bg-[#141A33]/95' : 'bg-[#0D1020]/90'}`}
+        } ${cardSurfaceClass}`}
       >
-        {/* Top line: rarity & level / lock */}
+        {/* Top-Right Notification Badge: RED DOT (new Avenger, highest priority!) OR GREEN UP ARROW (can upgrade!) */}
+        {isNew ? (
+          <span
+            title="¡Nuevo Vengador desbloqueado!"
+            className="absolute -top-1.5 -right-1.5 z-20 flex items-center justify-center w-4 h-4 rounded-full bg-red-500 border-2 border-white shadow-[0_0_10px_rgba(239,68,68,0.95)] animate-pulse"
+          />
+        ) : canUpgrade ? (
+          <span
+            title="¡Listo para mejorar!"
+            className="absolute -top-2 -right-1.5 z-20 flex items-center justify-center w-5 h-5 rounded-full bg-emerald-400 text-slate-950 border-2 border-white shadow-[0_0_10px_rgba(52,211,153,0.9)] animate-bounce"
+          >
+            <ArrowUp className="w-3.5 h-3.5 stroke-[3]" />
+          </span>
+        ) : isMax ? (
+          <span
+            title="¡Mejorado al NIVEL MÁXIMO!"
+            className="absolute -top-2 -right-1.5 z-20 flex items-center justify-center w-5 h-5 rounded-full bg-yellow-200 text-amber-950 border-2 border-amber-700 shadow-md"
+          >
+            <Crown className="w-3 h-3" />
+          </span>
+        ) : null}
+
+        {/* Top line: rarity & level / fixed GK / lock */}
         <div
           className={`w-full flex items-center justify-between font-mono tabular-nums mb-0.5 ${
             compact ? 'text-[8px]' : 'text-[10px]'
           }`}
         >
-          <span style={{ color: meta.text }} className="font-bold">
+          <span
+            style={{ color: isMax ? '#451A03' : meta.text }}
+            className="font-bold"
+          >
             {meta.shortLabel.slice(0, compact ? 4 : 10)}
           </span>
           {isUnlocked ? (
-            <span
-              className={`font-bold flex items-center gap-0.5 ${
-                isMax
-                  ? 'text-amber-300'
-                  : canUpgrade
-                    ? 'text-emerald-300 animate-pulse'
-                    : 'text-sky-300'
-              }`}
-            >
-              {isMax ? 'MAX' : `NV ${player.level}`}
-              {inLineup && <Check className="w-2.5 h-2.5" />}
-            </span>
+            player.isGoalkeeper ? (
+              <span className="font-bold flex items-center gap-0.5 text-amber-300">
+                FIJO
+                {inLineup && <Check className="w-2.5 h-2.5" />}
+              </span>
+            ) : (
+              <span
+                className={`font-bold flex items-center gap-0.5 ${
+                  isMax
+                    ? 'text-slate-950'
+                    : canUpgrade
+                      ? 'text-emerald-300'
+                      : 'text-sky-300'
+                }`}
+              >
+                {isMax ? 'MAX' : `NV ${player.level}`}
+                {inLineup && <Check className="w-2.5 h-2.5" />}
+              </span>
+            )
           ) : (
             <span className="text-slate-400 flex items-center gap-0.5">
               <Lock className="w-2.5 h-2.5" /> SOBRE
@@ -178,7 +236,7 @@ export function PlayersScreen({
           )}
         </div>
 
-        {/* Ultra-HD 64x64 pixel sprite */}
+        {/* Ultra-HD pixel sprite */}
         <div className="relative my-0.5">
           <PixelAnimalCanvas
             player={player}
@@ -191,29 +249,43 @@ export function PlayersScreen({
         {/* Character identity */}
         <div className="w-full text-center mt-0.5">
           <div
-            className={`font-pixel text-white truncate ${
-              compact ? 'text-[9px]' : 'text-xs'
-            }`}
+            className={`font-pixel truncate ${
+              isMax ? 'text-slate-950' : 'text-white'
+            } ${compact ? 'text-[9px]' : 'text-xs'}`}
           >
             {player.name}
           </div>
           <div
-            className={`text-slate-300/80 truncate ${
-              compact ? 'text-[8px]' : 'text-[10px]'
-            }`}
+            className={`truncate ${
+              isMax ? 'text-amber-950/85 font-semibold' : 'text-slate-300/80'
+            } ${compact ? 'text-[8px]' : 'text-[10px]'}`}
           >
             {player.isGoalkeeper ? (
-              <span className="text-amber-300 font-semibold">Portero</span>
+              <span className="text-amber-300 font-semibold">Portero · Rareza</span>
             ) : (
-              <span className={player.alignment === 'heroe' ? 'text-emerald-300' : 'text-rose-400'}>
-                {player.alignment === 'heroe' ? 'Héroe' : 'Villano'}
-              </span>
-            )}{' '}
-            ·{' '}
-            <span className="inline-flex items-center gap-0.5 text-sky-300 font-mono">
-              <MjolnirIcon size={10} />
-              {pts}
-            </span>
+              <>
+                <span
+                  className={
+                    isMax
+                      ? 'text-amber-950 font-bold'
+                      : player.alignment === 'heroe'
+                        ? 'text-emerald-300'
+                        : 'text-rose-400'
+                  }
+                >
+                  {player.alignment === 'heroe' ? 'Héroe' : 'Villano'}
+                </span>{' '}
+                ·{' '}
+                <span
+                  className={`inline-flex items-center gap-0.5 font-mono ${
+                    isMax ? 'text-slate-950 font-bold' : 'text-sky-300'
+                  }`}
+                >
+                  <MjolnirIcon size={10} />
+                  {isMax ? 'MAX' : pts}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -239,21 +311,33 @@ export function PlayersScreen({
           </div>
         ) : (
           <div
-            className={`w-full grid grid-cols-3 gap-0.5 mt-1.5 pt-1 border-t border-slate-500/20 text-center font-mono tabular-nums ${
-              compact ? 'text-[9px]' : 'text-[11px]'
-            }`}
+            className={`w-full grid grid-cols-3 gap-0.5 mt-1.5 pt-1 border-t text-center font-mono tabular-nums ${
+              isMax ? 'border-amber-900/30' : 'border-slate-500/20'
+            } ${compact ? 'text-[9px]' : 'text-[11px]'}`}
           >
             <div>
-              <div className="text-[8px] text-amber-300/75">FUE</div>
-              <div className="font-bold text-amber-300">{player.stats.strength}</div>
+              <div className={`text-[8px] ${isMax ? 'text-amber-950/75' : 'text-amber-300/75'}`}>
+                FUE
+              </div>
+              <div className={`font-bold ${isMax ? 'text-slate-950' : 'text-amber-300'}`}>
+                {player.stats.strength}
+              </div>
             </div>
             <div>
-              <div className="text-[8px] text-sky-300/75">VEL</div>
-              <div className="font-bold text-sky-300">{player.stats.speed}</div>
+              <div className={`text-[8px] ${isMax ? 'text-amber-950/75' : 'text-sky-300/75'}`}>
+                VEL
+              </div>
+              <div className={`font-bold ${isMax ? 'text-slate-950' : 'text-sky-300'}`}>
+                {player.stats.speed}
+              </div>
             </div>
             <div>
-              <div className="text-[8px] text-rose-300/75">TIR</div>
-              <div className="font-bold text-rose-300">{player.stats.shooting}</div>
+              <div className={`text-[8px] ${isMax ? 'text-amber-950/75' : 'text-rose-300/75'}`}>
+                TIR
+              </div>
+              <div className={`font-bold ${isMax ? 'text-slate-950' : 'text-rose-300'}`}>
+                {player.stats.shooting}
+              </div>
             </div>
           </div>
         )}
@@ -282,7 +366,7 @@ export function PlayersScreen({
             VENGADORES Y VILLANOS
           </h1>
           <p className={`text-emerald-200/85 tabular-nums ${compact ? 'text-[10px]' : 'text-xs'}`}>
-            {unlockedIds.length} / {animals.length} desbloqueados · Nivel 1 (20) → Nivel 10 MAX (100) · Solo en Sobres
+            {unlockedIds.length} / {animals.length} desbloqueados · Campo: NV 1→10 MAX (Dorado) · Porteros: Stats fijas por rareza
           </p>
         </div>
 
@@ -449,7 +533,12 @@ export function PlayersScreen({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            style={{ borderColor: RARITY_META[selected.rarity].color }}
+            style={{
+              borderColor:
+                !selected.isGoalkeeper && selected.level >= MAX_CHARACTER_LEVEL
+                  ? '#FACC15'
+                  : RARITY_META[selected.rarity].color,
+            }}
             className={`relative w-full max-w-2xl bg-gradient-to-br from-[#161933] to-[#0D1326] border-2 rounded-sm shadow-2xl max-h-[94vh] overflow-y-auto ${
               compact ? 'p-3' : 'p-5 sm:p-6'
             }`}
@@ -466,24 +555,34 @@ export function PlayersScreen({
             </button>
 
             <div className="grid grid-cols-12 gap-3 sm:gap-5 items-center">
-              {/* Left: Live animated HD pixel sprite + Level & Avenger Points */}
-              <div className="col-span-5 flex flex-col items-center justify-center bg-[#0B0F21] border border-slate-500/25 rounded-sm p-3 relative">
+              {/* Left: Live animated HD pixel sprite + Level / Fixed GK Badge */}
+              <div
+                className={`col-span-5 flex flex-col items-center justify-center border rounded-sm p-3 relative ${
+                  !selected.isGoalkeeper && selected.level >= MAX_CHARACTER_LEVEL
+                    ? 'bg-gradient-to-b from-amber-500/30 via-yellow-500/15 to-[#0B0F21] border-yellow-400'
+                    : 'bg-[#0B0F21] border-slate-500/25'
+                }`}
+              >
                 <div className="text-[10px] font-mono text-slate-300 mb-1 text-center">
                   <span style={{ color: RARITY_META[selected.rarity].color }} className="font-bold">
                     {RARITY_META[selected.rarity].shortLabel}
                   </span>{' '}
                   ·{' '}
-                  <span
-                    className={
-                      selected.level >= MAX_CHARACTER_LEVEL
-                        ? 'text-amber-300 font-bold'
-                        : 'text-emerald-300 font-bold'
-                    }
-                  >
-                    {selected.level >= MAX_CHARACTER_LEVEL
-                      ? 'NIVEL MAX'
-                      : `NIVEL ${selected.level}/${MAX_CHARACTER_LEVEL}`}
-                  </span>
+                  {selected.isGoalkeeper ? (
+                    <span className="text-amber-300 font-bold">STATS FIJAS</span>
+                  ) : (
+                    <span
+                      className={
+                        selected.level >= MAX_CHARACTER_LEVEL
+                          ? 'text-yellow-300 font-bold'
+                          : 'text-emerald-300 font-bold'
+                      }
+                    >
+                      {selected.level >= MAX_CHARACTER_LEVEL
+                        ? 'NIVEL MAX'
+                        : `NIVEL ${selected.level}/${MAX_CHARACTER_LEVEL}`}
+                    </span>
+                  )}
                 </div>
 
                 {greetingActive && (
@@ -506,13 +605,15 @@ export function PlayersScreen({
                   />
                 </button>
 
-                {/* Thor Hammer Avenger Points pill */}
-                <div className="mt-1.5 flex items-center gap-1.5 bg-[#151B36] border border-sky-400/35 px-2.5 py-1 rounded-sm">
-                  <MjolnirIcon size={15} />
-                  <span className="font-mono text-xs font-bold text-sky-300 tabular-nums">
-                    {selectedPts} pts
-                  </span>
-                </div>
+                {/* Avenger Points pill (only for upgradeable outfield Avengers) */}
+                {!selected.isGoalkeeper && (
+                  <div className="mt-1.5 flex items-center gap-1.5 bg-[#151B36] border border-sky-400/35 px-2.5 py-1 rounded-sm">
+                    <MjolnirIcon size={15} />
+                    <span className="font-mono text-xs font-bold text-sky-300 tabular-nums">
+                      {selectedPts} pts
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Right: Stats, Rarity Ability, Upgrade Button & Lineup Button */}
@@ -545,7 +646,7 @@ export function PlayersScreen({
                   </p>
                 </div>
 
-                {/* 3 Core Stats with Next-Level Preview */}
+                {/* 3 Core Stats with Next-Level Preview (only for non-GK) */}
                 <div className="space-y-1.5 py-1.5 border-y border-slate-500/20">
                   {(selected.isGoalkeeper && selected.gkStats
                     ? [
@@ -560,7 +661,7 @@ export function PlayersScreen({
                       ]
                   ).map(({ label, value, color, Icon }) => {
                     const nextVal =
-                      selected.level < MAX_CHARACTER_LEVEL
+                      !selected.isGoalkeeper && selected.level < MAX_CHARACTER_LEVEL
                         ? getStatForLevel(selected.level + 1)
                         : null;
                     return (
@@ -589,18 +690,23 @@ export function PlayersScreen({
                   })}
                 </div>
 
-                {/* Unique Rarity-Tiered Ability OR Goalkeeper info */}
+                {/* Unique Rarity-Tiered Ability OR Fixed-Stat Goalkeeper info */}
                 {selected.isGoalkeeper || !selected.ability ? (
-                  <div className="bg-[#0B0F21] border border-amber-400/40 p-2.5 rounded-sm">
+                  <div className="bg-[#0B0F21] border border-amber-400/45 p-2.5 rounded-sm">
                     <div className="flex items-center justify-between text-[11px] mb-0.5">
                       <span className="font-pixel text-amber-300 flex items-center gap-1">
                         <Hand className="w-3.5 h-3.5 text-amber-300" />
-                        GUARDIÁN DE PORTERÍA
+                        ESTADÍSTICAS FIJAS POR RAREZA
                       </span>
-                      <span className="text-[10px] text-amber-200/75">Mejorable NV 1–10</span>
+                      <span
+                        className="text-[10px] font-mono font-bold"
+                        style={{ color: RARITY_META[selected.rarity].color }}
+                      >
+                        {RARITY_META[selected.rarity].shortLabel}
+                      </span>
                     </div>
                     <p className="text-[11px] text-slate-200/85 leading-snug">
-                      Solo juega de portero. Sube su nivel para aumentar sus salidas, paradas y reflejos hasta 100.
+                      Los porteros no tienen habilidad única ni mejoras: cuanto mayor sea su rareza (de Común a Legendario), mejores serán su velocidad, parada y reflejos en el partido.
                     </p>
                   </div>
                 ) : (
@@ -633,39 +739,41 @@ export function PlayersScreen({
                 <div className="flex flex-col gap-1.5 pt-0.5">
                   {unlockedSet.has(selected.id) ? (
                     <>
-                      {/* LEVEL UPGRADE BUTTON */}
-                      {selectedCost === null ? (
-                        <div className="flex items-center justify-center gap-2 py-2 px-3 font-pixel text-xs bg-amber-400/20 text-amber-300 border-2 border-amber-400 rounded-sm">
-                          <Crown className="w-4 h-4" />
-                          <span>NIVEL MAX (100 EN TODO)</span>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => {
-                            if (!canUpgradeSelected) return;
-                            soundEngine.playAbility();
-                            onUpgradeCharacter(selected.id);
-                            setGreetingActive(true);
-                            setTimeout(() => setGreetingActive(false), 1200);
-                          }}
-                          disabled={!canUpgradeSelected}
-                          className={`w-full flex items-center justify-center flex-wrap gap-2 py-2 px-3 font-pixel text-[10px] sm:text-xs border-2 transition-colors ${
-                            canUpgradeSelected
-                              ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-white cursor-pointer'
-                              : 'bg-slate-800/90 text-slate-400 border-slate-700 cursor-not-allowed'
-                          }`}
-                        >
-                          <ArrowUpCircle className="w-4 h-4 shrink-0" />
-                          <span>MEJORAR A NV {selected.level + 1}</span>
-                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
-                            <Coins className="w-3 h-3" />
-                            {selectedCost.coins}
-                          </span>
-                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
-                            <MjolnirIcon size={13} />
-                            {selectedPts}/{selectedCost.points}
-                          </span>
-                        </button>
+                      {/* LEVEL UPGRADE BUTTON (Field Avengers ONLY — GKs have fixed stats!) */}
+                      {!selected.isGoalkeeper && (
+                        selectedCost === null ? (
+                          <div className="flex items-center justify-center gap-2 py-2 px-3 font-pixel text-xs bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-300 text-slate-950 border-2 border-yellow-100 rounded-sm shadow-lg">
+                            <Crown className="w-4 h-4" />
+                            <span>NIVEL MAX (100 EN TODO)</span>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              if (!canUpgradeSelected) return;
+                              soundEngine.playAbility();
+                              onUpgradeCharacter(selected.id);
+                              setGreetingActive(true);
+                              setTimeout(() => setGreetingActive(false), 1200);
+                            }}
+                            disabled={!canUpgradeSelected}
+                            className={`w-full flex items-center justify-center flex-wrap gap-2 py-2 px-3 font-pixel text-[10px] sm:text-xs border-2 transition-colors ${
+                              canUpgradeSelected
+                                ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-white cursor-pointer'
+                                : 'bg-slate-800/90 text-slate-400 border-slate-700 cursor-not-allowed'
+                            }`}
+                          >
+                            <ArrowUpCircle className="w-4 h-4 shrink-0" />
+                            <span>MEJORAR A NV {selected.level + 1}</span>
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
+                              <Coins className="w-3 h-3" />
+                              {selectedCost.coins}
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
+                              <MjolnirIcon size={13} />
+                              {selectedPts}/{selectedCost.points}
+                            </span>
+                          </button>
+                        )
                       )}
 
                       {/* LINEUP BUTTON */}

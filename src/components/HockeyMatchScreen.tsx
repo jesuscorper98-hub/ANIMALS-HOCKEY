@@ -2819,11 +2819,12 @@ export function HockeyMatchScreen({
                         1,
                         Math.abs(closestPuckY - s.y) / Math.max(1, diveReach),
                       );
-                      const gkStatShift = ((55 - gkAvg) / 100) * 0.06;
+                      // Meaningful GK rarity gap: Common GK (~45) vs Legendary GK (~97)
+                      const gkStatShift = ((68 - gkAvg) / 100) * 0.22;
 
                       // Calibrated Goal Probability:
-                      // - Close shots (<=380px): ~14%-18% goal rate (1-2 goals per 10 shots!), 8-9 rejected!
-                      // - Cutback shots ("centro atrás"): slightly higher (~20%-23%)
+                      // - Close shots (<=380px): ~1-2 goals per 10 shots on average, clearly harder vs Legendary GKs
+                      // - Cutback shots ("centro atrás"): slightly higher
                       // - Long-range shots (>=460px): super tough (~2%-5% even at full power)
                       let goalChance: number;
                       if (isLongRangeShot) {
@@ -2831,8 +2832,8 @@ export function HockeyMatchScreen({
                           0.02 +
                           Math.pow(shotPower, 1.5) * 0.022 +
                           offCenterRatio * 0.012 +
-                          gkStatShift * 0.4;
-                        goalChance = Math.max(0.015, Math.min(0.055, goalChance));
+                          gkStatShift * 0.28;
+                        goalChance = Math.max(0.01, Math.min(0.07, goalChance));
                       } else if (isCloseRangeShot) {
                         goalChance =
                           0.075 +
@@ -2840,7 +2841,7 @@ export function HockeyMatchScreen({
                           offCenterRatio * 0.035 +
                           (isCutbackShot ? 0.055 : 0) +
                           gkStatShift;
-                        goalChance = Math.max(0.08, Math.min(isCutbackShot ? 0.24 : 0.19, goalChance));
+                        goalChance = Math.max(0.05, Math.min(isCutbackShot ? 0.30 : 0.25, goalChance));
                       } else {
                         // Mid-range transition (380px - 460px)
                         const midT = (shotOriginDist - 380) / 80;
@@ -2850,8 +2851,8 @@ export function HockeyMatchScreen({
                           offCenterRatio * 0.035 +
                           (isCutbackShot ? 0.05 : 0);
                         const farVal = 0.035 + Math.pow(shotPower, 1.4) * 0.02;
-                        goalChance = closeVal * (1 - midT) + farVal * midT + gkStatShift * 0.6;
-                        goalChance = Math.max(0.035, Math.min(0.14, goalChance));
+                        goalChance = closeVal * (1 - midT) + farVal * midT + gkStatShift * 0.65;
+                        goalChance = Math.max(0.02, Math.min(0.20, goalChance));
                       }
 
                       const shotBeatsKeeper = Math.random() < goalChance;

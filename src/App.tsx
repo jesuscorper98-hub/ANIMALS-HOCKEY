@@ -21,6 +21,7 @@ import {
   User as UserIcon,
   Loader2,
   Crown,
+  ArrowUp,
 } from 'lucide-react';
 import {
   ANIMALS,
@@ -98,11 +99,38 @@ import {
 } from './components/LandscapeLockOverlay';
 import { soundEngine } from './game/soundEngine';
 import { useIsCompactMobile } from './hooks/useIsCompactMobile';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 const GUEST_STORAGE_KEY = 'avengers_hockey_guest_v4';
 const LEGACY_STORAGE_KEY_V3 = 'avengers_hockey_save_v3';
 const LEGACY_STORAGE_KEY_V2 = 'avengers_hockey_save_v2';
 const GUEST_DEVICE_ID_KEY = 'avengers_hockey_device_id';
+const SEEN_UNLOCKED_KEY_PREFIX = 'avengers_hockey_seen_v1_';
+
+function loadSeenUnlockedIds(accountKey: string, seedUnlocked: string[]): string[] {
+  const key = `${SEEN_UNLOCKED_KEY_PREFIX}${accountKey}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((id): id is string => typeof id === 'string');
+      }
+    }
+    localStorage.setItem(key, JSON.stringify(seedUnlocked));
+  } catch {
+    // Ignore storage errors
+  }
+  return [...seedUnlocked];
+}
+
+function saveSeenUnlockedIds(accountKey: string, ids: string[]): void {
+  try {
+    localStorage.setItem(`${SEEN_UNLOCKED_KEY_PREFIX}${accountKey}`, JSON.stringify(ids));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function getOrCreateGuestDeviceId(): string {
   try {
@@ -282,7 +310,20 @@ export default function App() {
     authModeRef.current = authMode;
   }, [authMode]);
 
-  const todayKey = useMemo(() => getTodayKey(), []);
+  const [seenUnlockedIds, setSeenUnlockedIds] = useState<string[]>(() =>
+    loadSeenUnlockedIds('guest', initialGuest.state.unlockedIds),
+  );
+
+  // Live Spain (Europe/Madrid) date key: auto-refreshes right at 00:00 hora española
+  const [todayKey, setTodayKey] = useState<string>(() => getTodayKey());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = getTodayKey();
+      setTodayKey((prev) => (prev === next ? prev : next));
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const dailyFreeClaimed = dailyFreeClaimDate === todayKey;
 
   const applyPersistedState = useCallback(
@@ -370,6 +411,9 @@ export default function App() {
           linkingFromGuestRef.current = false;
           setProfile(existingAccount.profile);
           applyPersistedState(existingAccount.state);
+          setSeenUnlockedIds(
+            loadSeenUnlockedIds(fbUser.uid, existingAccount.state.unlockedIds),
+          );
           setShowOnboardingModal(false);
           setSettingsOpen(false);
           setAuthMode('google');
@@ -474,6 +518,7 @@ export default function App() {
   const handleContinueAsGuest = () => {
     const loaded = loadGuestProgress(compact);
     applyPersistedState(loaded.state);
+    setSeenUnlockedIds(loadSeenUnlockedIds('guest', loaded.state.unlockedIds));
     setAuthError(null);
     setAuthMode('guest');
     setScreen('MENU');
@@ -506,6 +551,7 @@ export default function App() {
     linkingFromGuestRef.current = false;
     setProfile(created.profile);
     applyPersistedState(created.state);
+    setSeenUnlockedIds(loadSeenUnlockedIds(firebaseUser.uid, created.state.unlockedIds));
     setShowOnboardingModal(false);
     setSettingsOpen(false);
     setAuthMode('google');
@@ -587,14 +633,49 @@ export default function App() {
     [lineup, leveledById],
   );
 
+  // Strictly daily Spain-midnight (00:00 Europe/Madrid) shop offers & free gift — never change mid-day
   const dailyOffers = useMemo(
-    () => generateDailyShopOffers(todayKey, ANIMALS, unlockedIds),
-    [todayKey, unlockedIds],
+    () => generateDailyShopOffers(todayKey, ANIMALS),
+    [todayKey],
   );
 
   const dailyFreeReward = useMemo(
-    () => rollDailyFreeReward(todayKey, ANIMALS, unlockedIds),
-    [todayKey, unlockedIds],
+    () => rollDailyFreeReward(todayKey, ANIMALS),
+    [todayKey],
+  );
+
+  const seenAccountKey =
+    authMode === 'google' && firebaseUser?.uid ? firebaseUser.uid : 'guest';
+
+  const newUnlockedIds = useMemo(() => {
+    const seenSet = new Set(seenUnlockedIds);
+    return unlockedIds.filter((id) => !seenSet.has(id));
+  }, [unlockedIds, seenUnlockedIds]);
+
+  const hasNewAvengers = newUnlockedIds.length > 0;
+
+  const hasUpgradeableAvenger = useMemo(() => {
+    return unlockedIds.some((id) => {
+      const char = ANIMAL_BY_ID[id];
+      if (!char || char.isGoalkeeper) return false;
+      const lvl = characterLevels[id] ?? 1;
+      if (lvl >= MAX_CHARACTER_LEVEL) return false;
+      const cost = getUpgradeCost(lvl, false);
+      if (!cost) return false;
+      return coins >= cost.coins && (avengerPoints[id] ?? 0) >= cost.points;
+    });
+  }, [unlockedIds, characterLevels, coins, avengerPoints]);
+
+  const handleMarkAvengerSeen = useCallback(
+    (playerId: string) => {
+      setSeenUnlockedIds((prev) => {
+        if (prev.includes(playerId)) return prev;
+        const next = [...prev, playerId];
+        saveSeenUnlockedIds(seenAccountKey, next);
+        return next;
+      });
+    },
+    [seenAccountKey],
   );
 
   const toggleMute = () => {
@@ -604,12 +685,14 @@ export default function App() {
     if (!next) soundEngine.playClick();
   };
 
-  /** Upgrade any unlocked character (field Avenger OR Goalkeeper) from Level 1 up to Level 10 MAX */
+  /** Upgrade any unlocked outfield Avenger from Level 1 up to Level 10 MAX (Goalkeepers have fixed rarity stats) */
   const handleUpgradeCharacter = (playerId: string) => {
     if (!unlockedIds.includes(playerId)) return;
+    const char = ANIMAL_BY_ID[playerId];
+    if (!char || char.isGoalkeeper) return;
     const currentLevel = characterLevels[playerId] ?? 1;
     if (currentLevel >= MAX_CHARACTER_LEVEL) return;
-    const cost = getUpgradeCost(currentLevel);
+    const cost = getUpgradeCost(currentLevel, false);
     if (!cost) return;
     const currentPts = avengerPoints[playerId] ?? 0;
     if (coins < cost.coins || currentPts < cost.points) return;
@@ -625,7 +708,7 @@ export default function App() {
     }));
   };
 
-  /** Buy a 5,000-coin Avenger Pack with exact user-requested drops & odds */
+  /** Buy a 1,000-coin Avenger Pack with exact user-requested drops & odds */
   const handleBuyPack = (): PackOpenResult | null => {
     if (coins < PACK_PRICE) return null;
     const result = rollAvengerPack(ANIMALS, unlockedIds);
@@ -834,7 +917,11 @@ export default function App() {
             ] as const
           ).map(([tab, microLabel, Icon, tooltip, activeStyle, idleStyle]) => {
             const active = screen === tab;
-            const showDot = tab === 'SHOP' && !dailyFreeClaimed;
+            const showShopDot = tab === 'SHOP' && !dailyFreeClaimed;
+            // On Vengadores (PLAYERS): red dot ALWAYS has priority if any new Avenger; otherwise green up-arrow if upgradeable!
+            const showHeroesNewDot = tab === 'PLAYERS' && hasNewAvengers;
+            const showHeroesUpgradeArrow =
+              tab === 'PLAYERS' && !hasNewAvengers && hasUpgradeableAvenger;
             return (
               <button
                 key={tab}
@@ -848,8 +935,22 @@ export default function App() {
                   compact ? 'w-10 h-10' : 'w-12 h-12 sm:w-13 sm:h-13'
                 } ${active ? `${activeStyle} shadow-lg scale-105` : `bg-[#171C36]/95 ${idleStyle}`}`}
               >
-                {showDot && (
+                {showShopDot && (
                   <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-400 border border-slate-950 rounded-full animate-pulse" />
+                )}
+                {showHeroesNewDot && (
+                  <span
+                    title="¡Nuevo Vengador desbloqueado!"
+                    className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 bg-red-500 border-2 border-white rounded-full shadow-[0_0_8px_rgba(239,68,68,0.95)] animate-pulse"
+                  />
+                )}
+                {showHeroesUpgradeArrow && (
+                  <span
+                    title="¡Tienes un Vengador listo para mejorar!"
+                    className="absolute -top-1.5 -right-1.5 w-4 h-4 flex items-center justify-center bg-emerald-400 text-slate-950 border border-white rounded-full shadow-[0_0_8px_rgba(52,211,153,0.95)] animate-bounce"
+                  >
+                    <ArrowUp className="w-2.5 h-2.5 stroke-[3]" />
+                  </span>
                 )}
                 <Icon className={compact ? 'w-4 h-4 shrink-0' : 'w-5 h-5 shrink-0'} />
                 <span
@@ -1078,49 +1179,71 @@ export default function App() {
                     </button>
                   </div>
                   <div className="grid grid-cols-5 gap-1 sm:gap-2">
-                    {playerTeam.map((p, idx) => (
-                      <button
-                        key={p.id}
-                        onClick={() => {
-                          soundEngine.playClick();
-                          setScreen('LINEUP');
-                        }}
-                        style={{
-                          borderColor:
-                            idx === 0 ? '#FBBF24' : `${RARITY_META[p.rarity].color}99`,
-                        }}
-                        className={`flex flex-col items-center bg-[#121831]/95 border-2 rounded-sm hover:border-white transition-colors cursor-pointer ${
-                          compact ? 'p-1' : 'p-1 sm:p-1.5'
-                        }`}
-                      >
-                        <div className="w-full flex items-center justify-between font-mono text-[7px] font-bold leading-none mb-0.5">
-                          <span className={idx === 0 ? 'text-amber-300' : 'text-sky-300/80'}>
-                            {idx === 0 ? 'POR' : p.role.slice(0, 3).toUpperCase()}
-                          </span>
-                          <span
-                            className={
-                              p.level >= MAX_CHARACTER_LEVEL
-                                ? 'text-amber-300'
-                                : 'text-emerald-300'
-                            }
-                          >
-                            {p.level >= MAX_CHARACTER_LEVEL ? 'MAX' : `N${p.level}`}
-                          </span>
-                        </div>
-                        <PixelAnimalCanvas
-                          player={p}
-                          size={compact ? 36 : 56}
-                          animate
-                        />
-                        <span
-                          className={`font-pixel text-white truncate w-full text-center mt-0.5 ${
-                            compact ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'
-                          }`}
+                    {playerTeam.map((p, idx) => {
+                      const isMaxedOutfield = !p.isGoalkeeper && p.level >= MAX_CHARACTER_LEVEL;
+                      return (
+                        <button
+                          key={p.id}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            setScreen('LINEUP');
+                          }}
+                          style={{
+                            borderColor: isMaxedOutfield
+                              ? '#FDE047'
+                              : idx === 0
+                                ? '#FBBF24'
+                                : `${RARITY_META[p.rarity].color}99`,
+                          }}
+                          className={`flex flex-col items-center border-2 rounded-sm hover:border-white transition-colors cursor-pointer ${
+                            isMaxedOutfield
+                              ? 'bg-gradient-to-b from-amber-400/35 via-yellow-500/20 to-amber-900/50 shadow-[0_0_12px_rgba(250,204,21,0.3)]'
+                              : 'bg-[#121831]/95'
+                          } ${compact ? 'p-1' : 'p-1 sm:p-1.5'}`}
                         >
-                          {p.name}
-                        </span>
-                      </button>
-                    ))}
+                          <div className="w-full flex items-center justify-between font-mono text-[7px] font-bold leading-none mb-0.5">
+                            <span
+                              className={
+                                isMaxedOutfield
+                                  ? 'text-yellow-200'
+                                  : idx === 0
+                                    ? 'text-amber-300'
+                                    : 'text-sky-300/80'
+                              }
+                            >
+                              {idx === 0 ? 'POR' : p.role.slice(0, 3).toUpperCase()}
+                            </span>
+                            <span
+                              className={
+                                p.isGoalkeeper
+                                  ? 'text-amber-300'
+                                  : isMaxedOutfield
+                                    ? 'text-yellow-200'
+                                    : 'text-emerald-300'
+                              }
+                            >
+                              {p.isGoalkeeper
+                                ? 'FIJO'
+                                : isMaxedOutfield
+                                  ? 'MAX'
+                                  : `N${p.level}`}
+                            </span>
+                          </div>
+                          <PixelAnimalCanvas
+                            player={p}
+                            size={compact ? 36 : 56}
+                            animate
+                          />
+                          <span
+                            className={`font-pixel truncate w-full text-center mt-0.5 ${
+                              isMaxedOutfield ? 'text-yellow-100' : 'text-white'
+                            } ${compact ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'}`}
+                          >
+                            {p.name}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1259,6 +1382,7 @@ export default function App() {
           <ShopScreen
             coins={coins}
             avengerPoints={avengerPoints}
+            unlockedIds={unlockedIds}
             leveledById={leveledById}
             dailyOffers={dailyOffers}
             purchasedOfferIds={purchasedDailyOffers[todayKey] ?? []}
@@ -1274,11 +1398,13 @@ export default function App() {
           <PlayersScreen
             animals={leveledAnimals}
             unlockedIds={unlockedIds}
+            newUnlockedIds={newUnlockedIds}
             lineup={lineup}
             coins={coins}
             avengerPoints={avengerPoints}
             onUpgradeCharacter={handleUpgradeCharacter}
             onToggleLineup={handleToggleLineup}
+            onMarkAvengerSeen={handleMarkAvengerSeen}
             onGoToShop={() => setScreen('SHOP')}
           />
         )}
@@ -1540,6 +1666,9 @@ export default function App() {
                 <span>{muted ? 'OFF' : 'ON'}</span>
               </button>
             </div>
+
+            {/* Install App / Add to Home Screen (iOS & Android with official logo) */}
+            <PWAInstallButton />
 
             {/* Training & Custom Controls CTA */}
             <div className="bg-gradient-to-br from-sky-950/80 to-indigo-950/75 border-2 border-amber-400/65 rounded-sm p-3 space-y-2">

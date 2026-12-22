@@ -1,7 +1,11 @@
-import { useMemo, useState } from 'react';
-import { Coins, Gift, Sparkles, Check, ShoppingBag } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Coins, Gift, Sparkles, Check, ShoppingBag, Clock, Lock } from 'lucide-react';
 import { ANIMAL_BY_ID, RARITY_META, RARITY_ORDER } from '../data/animals';
-import { PACK_DROP_RATES, PACK_PRICE } from '../game/progression';
+import {
+  PACK_DROP_RATES,
+  PACK_PRICE,
+  getSpainMidnightCountdown,
+} from '../game/progression';
 import type {
   AnimalPlayer,
   DailyFreeReward,
@@ -17,6 +21,7 @@ import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 
 interface ShopScreenProps {
   coins: number;
+  unlockedIds: string[];
   avengerPoints: Record<string, number>;
   leveledById: Record<string, AnimalPlayer>;
   dailyOffers: DailyShopOffer[];
@@ -30,6 +35,7 @@ interface ShopScreenProps {
 
 export function ShopScreen({
   coins,
+  unlockedIds,
   avengerPoints,
   leveledById,
   dailyOffers,
@@ -43,8 +49,19 @@ export function ShopScreen({
   const compact = useIsCompactMobile();
   const [packResult, setPackResult] = useState<PackOpenResult | null>(null);
   const [freeClaimBanner, setFreeClaimBanner] = useState<string | null>(null);
+  const [spainCountdown, setSpainCountdown] = useState(() =>
+    getSpainMidnightCountdown().formatted,
+  );
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setSpainCountdown(getSpainMidnightCountdown().formatted);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const purchasedSet = useMemo(() => new Set(purchasedOfferIds), [purchasedOfferIds]);
+  const unlockedSet = useMemo(() => new Set(unlockedIds), [unlockedIds]);
   const freeTargetChar =
     dailyFreeReward.kind === 'points' && dailyFreeReward.playerId
       ? ANIMAL_BY_ID[dailyFreeReward.playerId]
@@ -99,15 +116,15 @@ export function ShopScreen({
           </div>
           {!compact && (
             <p className="text-xs text-amber-100/80">
-              Consigue nuevos Vengadores en Sobres, recoge tu regalo diario y compra Puntos de Vengador con el Martillo de Thor.
+              Sobres por {PACK_PRICE.toLocaleString('es-ES')} monedas, regalo diario y 6 ofertas diarias (1 compra al día · renovación 00:00 hora española).
             </p>
           )}
         </div>
 
-        <div className="flex items-center gap-2 bg-[#16122B]/90 border border-amber-400/40 px-2.5 py-1 rounded-sm">
-          <MjolnirIcon size={compact ? 14 : 18} />
-          <span className={`font-mono text-sky-200 ${compact ? 'text-[10px]' : 'text-xs'}`}>
-            Puntos de Vengador = Mejora NV 1 → 10
+        <div className="flex items-center gap-2 bg-[#16122B]/90 border border-amber-400/45 px-2.5 py-1 rounded-sm">
+          <Clock className={compact ? 'w-3.5 h-3.5 text-amber-300' : 'w-4 h-4 text-amber-300'} />
+          <span className={`font-mono text-amber-200 tabular-nums ${compact ? 'text-[10px]' : 'text-xs'}`}>
+            00:00 (España) en <strong className="text-white">{spainCountdown}</strong>
           </span>
         </div>
       </div>
@@ -118,14 +135,13 @@ export function ShopScreen({
           compact ? 'gap-2 pt-2 pb-2' : 'gap-3.5 pt-3 pb-4'
         }`}
       >
-        {/* TOP LEFT (col-span-7): FEATURED RED-BLUE-WHITE SOBRE VENGADOR — 5,000 MONEDAS */}
+        {/* TOP LEFT (col-span-7): FEATURED RED-BLUE-WHITE SOBRE VENGADOR — 1,000 MONEDAS */}
         <section
           className={`col-span-7 flex flex-col justify-between bg-gradient-to-br from-[#280F24]/95 via-[#13193B]/95 to-[#0D1E42]/95 border-2 border-red-400/80 rounded-sm shadow-2xl ${
             compact ? 'p-2.5' : 'p-4'
           }`}
         >
           <div className="flex items-center gap-3">
-            {/* New Collectible Red-Blue-White Booster Pack Graphic */}
             <div className="shrink-0">
               <AvengerPackArt
                 variant="standard"
@@ -229,7 +245,7 @@ export function ShopScreen({
                   compact ? 'text-[9px]' : 'text-[11px]'
                 }`}
               >
-                REGALO DIARIO · CADA DÍA
+                REGALO DIARIO · 00:00 (ESPAÑA)
               </div>
               <h2
                 className={`font-pixel text-white mt-0.5 ${
@@ -317,9 +333,9 @@ export function ShopScreen({
           </button>
         </section>
 
-        {/* BOTTOM FULL-WIDTH (col-span-12): OFERTAS DIARIAS DE PUNTOS DE VENGADOR */}
+        {/* BOTTOM FULL-WIDTH (col-span-12): 6 OFERTAS DIARIAS FIJAS (10–80 PTS · 1 COMPRA/DÍA · RESET 00:00 ESPAÑA) */}
         <section className="col-span-12 bg-[#11152B]/92 border-2 border-rose-500/40 rounded-sm p-3 shadow-xl">
-          <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div className="flex items-center gap-2">
               <MjolnirIcon size={compact ? 16 : 20} />
               <h2
@@ -327,12 +343,15 @@ export function ShopScreen({
                   compact ? 'text-[10px]' : 'text-xs sm:text-sm'
                 }`}
               >
-                OFERTAS DIARIAS · PUNTOS DE VENGADOR
+                OFERTAS DIARIAS · 10–80 PUNTOS DE VENGADOR
               </h2>
             </div>
-            <span className="font-mono text-[10px] text-rose-200/80">
-              Cambian todos los días
-            </span>
+            <div className="flex items-center gap-1.5 font-mono text-[10px] text-rose-200/90">
+              <Clock className="w-3 h-3 text-amber-300 shrink-0" />
+              <span className="tabular-nums">
+                1 compra/día · Renovación fija 00:00 (España) en <strong className="text-amber-300">{spainCountdown}</strong>
+              </span>
+            </div>
           </div>
 
           <div
@@ -347,6 +366,7 @@ export function ShopScreen({
               const bought = purchasedSet.has(offer.offerId);
               const affordable = coins >= offer.coinCost && !bought;
               const ownedPts = avengerPoints[char.id] ?? 0;
+              const isOwnedChar = unlockedSet.has(char.id);
 
               return (
                 <div
@@ -384,6 +404,12 @@ export function ShopScreen({
                       <MjolnirIcon size={13} />
                       <span>+{offer.points} pts</span>
                     </div>
+                    {!isOwnedChar && (
+                      <div className="flex items-center justify-center gap-0.5 text-[8px] text-slate-400 font-mono mt-0.5">
+                        <Lock className="w-2.5 h-2.5" />
+                        <span>Se guardan pts</span>
+                      </div>
+                    )}
                   </div>
 
                   <button

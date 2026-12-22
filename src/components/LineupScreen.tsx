@@ -602,8 +602,20 @@ export function LineupScreen({
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-white truncate">
                           {p.name}{' '}
-                          <span className="font-mono text-[10px] text-emerald-300">
-                            {p.level >= MAX_CHARACTER_LEVEL ? 'MAX' : `NV${p.level}`}
+                          <span
+                            className={`font-mono text-[10px] ${
+                              p.isGoalkeeper
+                                ? 'text-amber-300'
+                                : p.level >= MAX_CHARACTER_LEVEL
+                                  ? 'text-yellow-300'
+                                  : 'text-emerald-300'
+                            }`}
+                          >
+                            {p.isGoalkeeper
+                              ? 'FIJO'
+                              : p.level >= MAX_CHARACTER_LEVEL
+                                ? 'MAX'
+                                : `NV${p.level}`}
                           </span>
                         </div>
                         <div className="text-[10px] truncate" style={{ color: meta.text }}>

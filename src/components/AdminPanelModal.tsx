@@ -757,50 +757,59 @@ export function AdminPanelModal({
                                   </button>
                                 </div>
 
-                                {/* Level & Avenger Points Controls */}
-                                <div className="flex items-center justify-between gap-1.5 text-[10px]">
-                                  <div className="flex items-center gap-1">
-                                    <span className="font-mono text-[9px] text-slate-400">Niv:</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setCharacterLevel(char.id, lvl - 1)}
-                                      className="w-5 h-5 bg-[#192448] hover:bg-sky-500/40 text-white rounded-xs font-bold cursor-pointer"
-                                    >
-                                      -
-                                    </button>
-                                    <span className="font-mono font-bold text-amber-300 w-7 text-center tabular-nums">
-                                      {lvl >= MAX_CHARACTER_LEVEL ? 'MAX' : lvl}
+                                {/* Level & Avenger Points Controls (Outfield only — GKs have fixed rarity stats!) */}
+                                {char.isGoalkeeper && char.gkStats ? (
+                                  <div className="flex items-center justify-between gap-1 text-[9px] font-mono bg-[#0A1022] border border-amber-400/30 rounded-xs px-2 py-1">
+                                    <span className="text-amber-300 font-bold">STATS FIJAS</span>
+                                    <span className="text-slate-200 tabular-nums">
+                                      VEL {char.gkStats.speed} · PAR {char.gkStats.diving} · REF {char.gkStats.reflexes}
                                     </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setCharacterLevel(char.id, lvl + 1)}
-                                      className="w-5 h-5 bg-[#192448] hover:bg-sky-500/40 text-white rounded-xs font-bold cursor-pointer"
-                                    >
-                                      +
-                                    </button>
                                   </div>
+                                ) : (
+                                  <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                                    <div className="flex items-center gap-1">
+                                      <span className="font-mono text-[9px] text-slate-400">Niv:</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setCharacterLevel(char.id, lvl - 1)}
+                                        className="w-5 h-5 bg-[#192448] hover:bg-sky-500/40 text-white rounded-xs font-bold cursor-pointer"
+                                      >
+                                        -
+                                      </button>
+                                      <span className="font-mono font-bold text-amber-300 w-7 text-center tabular-nums">
+                                        {lvl >= MAX_CHARACTER_LEVEL ? 'MAX' : lvl}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setCharacterLevel(char.id, lvl + 1)}
+                                        className="w-5 h-5 bg-[#192448] hover:bg-sky-500/40 text-white rounded-xs font-bold cursor-pointer"
+                                      >
+                                        +
+                                      </button>
+                                    </div>
 
-                                  <div className="flex items-center gap-1">
-                                    <MjolnirIcon size={12} />
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      max={1000000}
-                                      value={pts}
-                                      onChange={(e) =>
-                                        setCharacterPoints(char.id, Number(e.target.value))
-                                      }
-                                      className="w-16 px-1.5 py-0.5 bg-[#0A1022] border border-sky-400/35 text-[10px] font-mono text-sky-200 rounded-xs tabular-nums"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => setCharacterPoints(char.id, pts + 100)}
-                                      className="px-1.5 py-0.5 bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-400/40 rounded-xs font-mono text-[9px] cursor-pointer"
-                                    >
-                                      +100
-                                    </button>
+                                    <div className="flex items-center gap-1">
+                                      <MjolnirIcon size={12} />
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={1000000}
+                                        value={pts}
+                                        onChange={(e) =>
+                                          setCharacterPoints(char.id, Number(e.target.value))
+                                        }
+                                        className="w-16 px-1.5 py-0.5 bg-[#0A1022] border border-sky-400/35 text-[10px] font-mono text-sky-200 rounded-xs tabular-nums"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setCharacterPoints(char.id, pts + 100)}
+                                        className="px-1.5 py-0.5 bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-400/40 rounded-xs font-mono text-[9px] cursor-pointer"
+                                      >
+                                        +100
+                                      </button>
+                                    </div>
                                   </div>
-                                </div>
+                                )}
                               </div>
                             </div>
                           );

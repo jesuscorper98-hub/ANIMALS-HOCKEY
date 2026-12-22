@@ -151,10 +151,10 @@ export function AvengerCardReveal({
           <>
             <div className="flex items-center gap-1 font-pixel text-[8px] text-amber-300">
               <Hand className="w-2.5 h-2.5 shrink-0" />
-              <span className="truncate">GUARDIÁN DE PORTERÍA</span>
+              <span className="truncate">PORTERO · STATS POR RAREZA</span>
             </div>
             <p className="text-[9px] text-slate-300/85 leading-snug mt-0.5 line-clamp-2">
-              Portero exclusivo: reacciona, sale a cortar y rechaza remates rivales.
+              Sin habilidad ni mejoras: sus estadísticas fijas dependen de su rareza.
             </p>
           </>
         ) : (

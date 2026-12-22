@@ -597,9 +597,9 @@ type RawGkDef = [
 ];
 
 const RAW_GOALKEEPERS: RawGkDef[] = [
-  // COMÚN (2 Porteros)
+  // COMÚN (2 Porteros · stats base comunes)
   [
-    'mbaku', 61, "M'Baku", 'Líder Jabari', 'heroe', 'comun', 54, 62, 58,
+    'mbaku', 61, "M'Baku", 'Líder Jabari', 'heroe', 'comun', 42, 48, 45,
     'chest_beat', '¡Nadie pasa a los Jabari!', 0,
     {
       headStyle: 'mbaku_mask', chestEmblem: 'jabari_fur',
@@ -609,7 +609,7 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
   [
-    'korg', 62, 'Korg', 'Guerrero Kronan', 'heroe', 'comun', 50, 64, 57,
+    'korg', 62, 'Korg', 'Guerrero Kronan', 'heroe', 'comun', 38, 52, 44,
     'hop_cheer', '¡Hola colega, aquí no entra!', 0,
     {
       headStyle: 'korg_rock', chestEmblem: 'none',
@@ -619,9 +619,9 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
 
-  // POCO COMÚN (2 Porteros)
+  // POCO COMÚN (2 Porteros · mejora notable frente a Común)
   [
-    'wong', 63, 'Wong', 'Hechicero Guardián', 'heroe', 'poco_comun', 60, 68, 70,
+    'wong', 63, 'Wong', 'Hechicero Guardián', 'heroe', 'poco_comun', 54, 58, 62,
     'frost_pulse', '¡El Sanctum está sellado!', 180,
     {
       headStyle: 'wong_head', chestEmblem: 'mystic_sash',
@@ -631,7 +631,7 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
   [
-    'blob', 65, 'Blob', 'Fred Dukes', 'villano', 'poco_comun', 48, 76, 64,
+    'blob', 65, 'Blob', 'Fred Dukes', 'villano', 'poco_comun', 44, 68, 54,
     'roar_shake', '¡Nada mueve al Blob!', 195,
     {
       headStyle: 'blob_head', chestEmblem: 'none',
@@ -641,9 +641,9 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
 
-  // RARO (2 Porteros)
+  // RARO (2 Porteros · muralla sólida)
   [
-    'colossus', 66, 'Colossus', 'Piotr Rasputin', 'heroe', 'raro', 66, 80, 75,
+    'colossus', 66, 'Colossus', 'Piotr Rasputin', 'heroe', 'raro', 64, 76, 70,
     'chest_beat', '¡Muro de acero orgánico!', 360,
     {
       headStyle: 'colossus_steel', chestEmblem: 'steel_bands',
@@ -653,7 +653,7 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
   [
-    'the-thing', 67, 'The Thing', 'Ben Grimm', 'heroe', 'raro', 63, 82, 74,
+    'the-thing', 67, 'The Thing', 'Ben Grimm', 'heroe', 'raro', 60, 79, 68,
     'roar_shake', '¡Es hora de las tortas!', 380,
     {
       headStyle: 'thing_rock', chestEmblem: 'f4_emblem',
@@ -663,9 +663,9 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
 
-  // ÉPICO (2 Porteros)
+  // ÉPICO (2 Porteros · élite en reflejos y parada)
   [
-    'invisible-woman', 68, 'Mujer Invisible', 'Sue Storm', 'heroe', 'epico', 78, 84, 86,
+    'invisible-woman', 68, 'Mujer Invisible', 'Sue Storm', 'heroe', 'epico', 78, 82, 85,
     'frost_pulse', '¡Campo de fuerza impenetrable!', 580,
     {
       headStyle: 'invisible_woman', chestEmblem: 'f4_emblem',
@@ -675,7 +675,7 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
   [
-    'juggernaut', 69, 'Juggernaut', 'Cain Marko', 'villano', 'epico', 68, 90, 79,
+    'juggernaut', 69, 'Juggernaut', 'Cain Marko', 'villano', 'epico', 68, 88, 77,
     'horn_charge', '¡Soy el Imparable Juggernaut!', 600,
     {
       headStyle: 'juggernaut_dome', chestEmblem: 'none',
@@ -685,9 +685,9 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
 
-  // MÍTICO (2 Porteros)
+  // MÍTICO (2 Porteros · guardianes supremos)
   [
-    'heimdall', 70, 'Heimdall', 'Guardián del Bifrost', 'heroe', 'mitico', 82, 90, 92,
+    'heimdall', 70, 'Heimdall', 'Guardián del Bifrost', 'heroe', 'mitico', 85, 91, 93,
     'crown_glow', '¡Mis ojos ven cada tiro!', 860,
     {
       headStyle: 'heimdall_helm', chestEmblem: 'asgard_crest',
@@ -697,7 +697,7 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
   [
-    'abomination', 71, 'Abomination', 'Emil Blonsky', 'villano', 'mitico', 76, 93, 86,
+    'abomination', 71, 'Abomination', 'Emil Blonsky', 'villano', 'mitico', 78, 94, 86,
     'roar_shake', '¡Aplastaré cada disco!', 880,
     {
       headStyle: 'abomination_head', chestEmblem: 'hulk_muscles',
@@ -707,9 +707,9 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
 
-  // LEGENDARIO (2 Porteros)
+  // LEGENDARIO (2 Porteros · imbatibles bajo palos)
   [
-    'odin', 72, 'Odin', 'Padre de Todo', 'heroe', 'legendario', 87, 97, 95,
+    'odin', 72, 'Odin', 'Padre de Todo', 'heroe', 'legendario', 92, 98, 96,
     'crown_glow', '¡Por la gloria de Asgard!', 1300,
     {
       headStyle: 'odin_helm', chestEmblem: 'asgard_crest',
@@ -719,7 +719,7 @@ const RAW_GOALKEEPERS: RawGkDef[] = [
     },
   ],
   [
-    'the-watcher', 73, 'The Watcher', 'Uatu el Vigilante', 'heroe', 'legendario', 90, 95, 99,
+    'the-watcher', 73, 'The Watcher', 'Uatu el Vigilante', 'heroe', 'legendario', 95, 97, 99,
     'crown_glow', '¡He visto cada tiro posible!', 1350,
     {
       headStyle: 'watcher_head', chestEmblem: 'asgard_crest',
@@ -739,9 +739,9 @@ const GOALKEEPERS: MarvelCharacter[] = RAW_GOALKEEPERS.map(
       alias,
       alignment,
       rarity,
-      _speed,
-      _diving,
-      _reflexes,
+      speed,
+      diving,
+      reflexes,
       animStyle,
       greeting,
       _unlockCost,
@@ -758,16 +758,16 @@ const GOALKEEPERS: MarvelCharacter[] = RAW_GOALKEEPERS.map(
     role: 'Portero',
     isGoalkeeper: true,
     level: 1,
-    // Todos los porteros también empiezan en Nivel 1 con 20 en todo (mejorables hasta Nivel 10 MAX = 100)
+    // Los porteros NO tienen habilidad ni mejoras: tienen estadísticas propias fijas según su rareza!
     stats: {
-      strength: 20,
-      speed: 20,
-      shooting: 20,
+      strength: diving,
+      speed,
+      shooting: reflexes,
     },
     gkStats: {
-      speed: 20,
-      diving: 20,
-      reflexes: 20,
+      speed,
+      diving,
+      reflexes,
     },
     ability: null,
     animation: {
