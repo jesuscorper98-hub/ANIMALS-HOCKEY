@@ -114,6 +114,61 @@ class RetroSoundEngine {
       this.tone(f, 0.18, 'triangle', 0.09, f * 0.96, i * 0.15);
     });
   }
+
+  /** Tense bass thump + rising pulse while a pack with a new hero shakes */
+  playPackHeartbeat(intensity = 1) {
+    const base = 70 + intensity * 14;
+    this.tone(base, 0.14, 'triangle', 0.14, 42, 0);
+    this.tone(base * 1.25, 0.1, 'sine', 0.1, 48, 0.16);
+    this.tone(240 + intensity * 90, 0.22, 'sawtooth', 0.045, 420 + intensity * 130, 0.04);
+  }
+
+  /** Ascending crystal chime as rarity escalates (Común -> Poco Común -> Raro -> Épico -> Mítico -> Legendario) */
+  playRarityStep(stepIndex: number, isFinal = false) {
+    const notes = [330, 392, 493.88, 587.33, 739.99, 987.77];
+    const freq = notes[Math.min(notes.length - 1, Math.max(0, stepIndex))];
+    this.tone(freq, isFinal ? 0.34 : 0.16, 'triangle', isFinal ? 0.12 : 0.08, freq * 1.02, 0);
+    this.tone(freq * 1.5, isFinal ? 0.28 : 0.12, 'sine', isFinal ? 0.08 : 0.05, freq * 1.52, 0.03);
+    if (isFinal) {
+      this.tone(110, 0.3, 'sawtooth', 0.12, 55, 0);
+    }
+  }
+
+  /** Mysterious rising cosmic power charge while the dark silhouette hovers */
+  playSilhouetteCharge() {
+    this.tone(110, 0.65, 'sawtooth', 0.07, 440, 0);
+    this.tone(220, 0.75, 'triangle', 0.07, 880, 0.12);
+    this.tone(65, 0.2, 'triangle', 0.14, 45, 0);
+    this.tone(72, 0.2, 'triangle', 0.14, 45, 0.42);
+    this.tone(82, 0.22, 'triangle', 0.16, 48, 0.8);
+  }
+
+  /** Explosive thunder impact + soaring heroic fanfare when the new hero breaks out of shadow! */
+  playEpicHeroReveal(tierIndex = 2) {
+    const highTier = tierIndex >= 3; // Épico, Mítico, Legendario
+    // Impact shockwave bass drop
+    this.tone(160, 0.48, 'sawtooth', 0.16, 36, 0);
+    this.tone(95, 0.55, 'triangle', 0.15, 32, 0.02);
+    // Shimmering starburst hit
+    this.tone(highTier ? 1318 : 1046, 0.22, 'square', 0.07, highTier ? 1760 : 1318, 0.04);
+
+    // Soaring Avengers-style heroic brass/arcade chord progression
+    const melody = highTier
+      ? [261.63, 392.0, 523.25, 659.25, 783.99, 1046.5]
+      : [261.63, 329.63, 392.0, 523.25, 659.25];
+    melody.forEach((f, idx) => {
+      const delay = 0.14 + idx * 0.095;
+      const dur = idx === melody.length - 1 ? 0.65 : 0.16;
+      this.tone(f, dur, 'sawtooth', 0.075, f, delay);
+      this.tone(f * 0.5, dur, 'triangle', 0.08, f * 0.5, delay);
+    });
+    if (highTier) {
+      // Grand final triumph chord
+      this.tone(523.25, 0.75, 'square', 0.055, 523.25, 0.62);
+      this.tone(659.25, 0.75, 'square', 0.055, 659.25, 0.62);
+      this.tone(783.99, 0.8, 'triangle', 0.07, 783.99, 0.62);
+    }
+  }
 }
 
 export const soundEngine = new RetroSoundEngine();

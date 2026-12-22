@@ -77,6 +77,11 @@ const FIELD_RIGHT = GOAL_LINE_RIGHT;
 const FIELD_TOP = ICE_TOP + 22;
 const FIELD_BOTTOM = ICE_BOTTOM - 22;
 
+// Goalkeeper Penalty Area ("el área") — strictly enforced for both human & AI goalkeepers
+const GK_BOX_W = 220;
+const GK_BOX_HALF_H = 195;
+const GK_BOX_PAD = 14;
+
 // Wider horizontal logical camera view => shows more of the rink in mandatory landscape while keeping identical FOV across PC, Tablet & Mobile!
 const CAM_VIEW_W = 1240;
 const CAM_VIEW_H = 670;
@@ -119,6 +124,33 @@ interface SkaterEntity {
   receivedCrossUntil: number;
   lastMissedShotAt: number;
   warnings: number;
+}
+
+/** Hard boundary: goalkeepers can NEVER leave their own penalty area under any circumstances. */
+function clampGoalkeeperToArea(s: SkaterEntity, playerSide: 'left' | 'right'): void {
+  if (!s.data.isGoalkeeper) return;
+  const gkSide: 'left' | 'right' =
+    s.team === 'player' ? playerSide : playerSide === 'left' ? 'right' : 'left';
+  const minX = gkSide === 'left' ? FIELD_LEFT + GK_BOX_PAD : FIELD_RIGHT - GK_BOX_W + GK_BOX_PAD;
+  const maxX = gkSide === 'left' ? FIELD_LEFT + GK_BOX_W - GK_BOX_PAD : FIELD_RIGHT - GK_BOX_PAD;
+  const minY = WORLD_H / 2 - GK_BOX_HALF_H + GK_BOX_PAD;
+  const maxY = WORLD_H / 2 + GK_BOX_HALF_H - GK_BOX_PAD;
+
+  if (s.x < minX) {
+    s.x = minX;
+    if (s.vx < 0) s.vx = 0;
+  } else if (s.x > maxX) {
+    s.x = maxX;
+    if (s.vx > 0) s.vx = 0;
+  }
+
+  if (s.y < minY) {
+    s.y = minY;
+    if (s.vy < 0) s.vy = 0;
+  } else if (s.y > maxY) {
+    s.y = maxY;
+    if (s.vy > 0) s.vy = 0;
+  }
 }
 
 interface PuckEntity {
@@ -480,6 +512,11 @@ export function HockeyMatchScreen({
           s.y = pos.y;
           s.vx = 0;
           s.vy = 0;
+          if (s.data.isGoalkeeper) {
+            clampGoalkeeperToArea(s, side);
+            s.homeX = s.x;
+            s.homeY = s.y;
+          }
           s.facing = teamSide === 'left' ? 1 : -1;
           s.stunUntil = 0;
           s.tackleUntil = 0;
@@ -629,6 +666,14 @@ export function HockeyMatchScreen({
           warnings: 0,
         });
       });
+
+      for (const s of skaters) {
+        if (s.data.isGoalkeeper) {
+          clampGoalkeeperToArea(s, startSide);
+          s.homeX = s.x;
+          s.homeY = s.y;
+        }
+      }
     }
 
     // Pick forward-most OUTFIELD player initially (never start on the goalkeeper!)
@@ -838,9 +883,9 @@ export function HockeyMatchScreen({
           sim.puck.vz = 0;
           victim.stunUntil = 0;
 
-          // Push tackler team back slightly for the free hit
+          // Push tackler team back slightly for the free hit (never push a goalkeeper outside their area!)
           for (const s of sim.skaters) {
-            if (s.team === tackler.team) {
+            if (s.team === tackler.team && !s.data.isGoalkeeper) {
               const d = Math.hypot(s.x - victim.x, s.y - victim.y);
               if (d < 150) {
                 const ang = Math.atan2(s.y - victim.y, s.x - victim.x);
@@ -2484,11 +2529,15 @@ export function HockeyMatchScreen({
               continue;
             }
 
-            // Penalty box timeout (player sits out on sideline briefly)
+            // Penalty box timeout (outfield player sits out on sideline briefly; GK stays in area)
             if (now < s.penalizedUntil) {
               s.vx *= 0.85;
               s.vy *= 0.85;
-              s.y += (ICE_TOP + 22 - s.y) * dt * 4;
+              if (s.data.isGoalkeeper) {
+                clampGoalkeeperToArea(s, sim.playerSide);
+              } else {
+                s.y += (ICE_TOP + 22 - s.y) * dt * 4;
+              }
               continue;
             }
 
@@ -2923,10 +2972,12 @@ export function HockeyMatchScreen({
                         Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
                     )[0];
 
+                    const loosePuckRelX = (sim.puck.x - ownGoalX) * inwardDir;
                     const looseInBox =
                       !sim.puck.ownerId &&
-                      puckDistToGoal < 260 &&
-                      Math.abs(sim.puck.y - WORLD_H / 2) < 220;
+                      loosePuckRelX >= 0 &&
+                      loosePuckRelX <= GK_BOX_W - GK_BOX_PAD &&
+                      Math.abs(sim.puck.y - WORLD_H / 2) <= GK_BOX_HALF_H - GK_BOX_PAD;
 
                     const gkTimeToPuck = distToPuck / Math.max(150, maxSpeed * 1.25);
                     const oppTimeToPuck = nearestOpp
@@ -3466,6 +3517,11 @@ export function HockeyMatchScreen({
                 if (s.vx > 0) s.vx = -Math.abs(s.vx) * 0.25;
               }
             }
+
+            // HARD GOALKEEPER AREA LOCK: Neither human input, AI, sprint, tackle, nor knockback can exit the box!
+            if (s.data.isGoalkeeper) {
+              clampGoalkeeperToArea(s, sim.playerSide);
+            }
           }
 
           // 3. Skater-vs-Skater Physical Collisions, Strength Pushing & Referee Foul Detection!
@@ -3597,6 +3653,13 @@ export function HockeyMatchScreen({
                   }
                 }
               }
+            }
+          }
+
+          // Re-enforce Goalkeeper Area Lock after physical collisions so nobody can shove a GK outside the box!
+          for (const s of sim.skaters) {
+            if (s.data.isGoalkeeper) {
+              clampGoalkeeperToArea(s, sim.playerSide);
             }
           }
 
@@ -3995,11 +4058,11 @@ export function HockeyMatchScreen({
       ctx.fillRect(GOAL_LINE_LEFT, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
       ctx.fillRect(GOAL_LINE_RIGHT - 4, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
 
-      // Goalkeeper Penalty Boxes (clear visual zone where GK rushes & sweeps)
+      // Goalkeeper Penalty Boxes (clear visual zone where GK rushes & sweeps — matches GK_BOX_* physics!)
       ctx.strokeStyle = 'rgba(29, 78, 216, 0.55)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(FIELD_LEFT, WORLD_H / 2 - 195, 220, 390);
-      ctx.strokeRect(FIELD_RIGHT - 220, WORLD_H / 2 - 195, 220, 390);
+      ctx.strokeRect(FIELD_LEFT, WORLD_H / 2 - GK_BOX_HALF_H, GK_BOX_W, GK_BOX_HALF_H * 2);
+      ctx.strokeRect(FIELD_RIGHT - GK_BOX_W, WORLD_H / 2 - GK_BOX_HALF_H, GK_BOX_W, GK_BOX_HALF_H * 2);
 
       // Blue Zone Lines
       const blue1 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.34;
