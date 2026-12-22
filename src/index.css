@@ -249,3 +249,53 @@
 .animate-card-flip-in {
   animation: cardFlipReveal 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+@keyframes heroSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-70px) scale(0.72) rotate(-8deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translateX(8px) scale(1.06) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes beamShoot {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.08);
+    transform-origin: left center;
+  }
+  45% {
+    opacity: 1;
+    transform: scaleX(1.06);
+    transform-origin: left center;
+  }
+  100% {
+    opacity: 0.95;
+    transform: scaleX(1);
+    transform-origin: left center;
+  }
+}
+
+@keyframes comicFlash {
+  0% { opacity: 0.52; }
+  100% { opacity: 0; }
+}
+
+.animate-hero-slide-in {
+  animation: heroSlideIn 0.52s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-beam-shoot {
+  animation: beamShoot 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-comic-flash {
+  animation: comicFlash 0.5s ease-out forwards;
+}

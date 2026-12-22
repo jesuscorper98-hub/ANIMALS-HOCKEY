@@ -23,8 +23,11 @@ interface ModifierCardViewProps {
   onClick?: () => void;
 }
 
+const GAME_LOGO_SRC =
+  '/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg';
+
 function CardEmblem({ id, color, size }: { id: ModifierCardId; color: string; size: number }) {
-  const props = { size, color, strokeWidth: 2.2 };
+  const props = { size, color, strokeWidth: 2.3 };
   switch (id) {
     case 'penalti':
     case 'penalti_campo':
@@ -63,14 +66,14 @@ function CardEmblem({ id, color, size }: { id: ModifierCardId; color: string; si
 }
 
 /** Official pixel-art Avengers Hockey Logo badge */
-function MiniAvengersHockeyLogo({ size = 26 }: { size?: number }) {
+function MiniAvengersHockeyLogo({ size = 34 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="shrink-0 rounded-xs border border-white/90 bg-[#09111F] overflow-hidden shadow"
+      className="shrink-0 rounded-sm border-2 border-white bg-[#09111F] overflow-hidden shadow-[0_0_12px_rgba(56,189,248,0.55)]"
     >
       <img
-        src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
+        src={GAME_LOGO_SRC}
         alt="Avengers Hockey"
         draggable={false}
         className="w-full h-full object-cover"
@@ -91,15 +94,15 @@ export function ModifierCardView({
     return (
       <div
         className={`relative flex flex-col items-center justify-center rounded-sm border-2 border-white bg-gradient-to-br from-[#B91C1C] via-[#1E3A8A] to-[#0F172A] shadow-xl overflow-hidden select-none ${
-          compact ? 'p-2.5 min-h-[150px]' : 'p-4 min-h-[220px]'
+          compact ? 'p-3 min-h-[168px]' : 'p-5 min-h-[245px]'
         }`}
       >
         <div className="absolute inset-1 border border-white/35 rounded-xs pointer-events-none" />
-        <MiniAvengersHockeyLogo size={compact ? 40 : 54} />
-        <div className="font-pixel text-[9px] sm:text-[10px] text-white tracking-wider mt-2 text-center">
+        <MiniAvengersHockeyLogo size={compact ? 54 : 74} />
+        <div className="font-pixel text-[10px] sm:text-xs text-white tracking-wider mt-2.5 text-center">
           AVENGERS HOCKEY
         </div>
-        <div className="font-mono text-[8px] text-amber-300 mt-0.5 tracking-widest">
+        <div className="font-mono text-[9px] text-amber-300 mt-0.5 tracking-widest">
           CARTA SECRETA
         </div>
       </div>
@@ -115,36 +118,40 @@ export function ModifierCardView({
       style={{
         borderColor: card.accentColor,
         boxShadow: dramatic
-          ? `0 0 32px ${card.accentColor}99, inset 0 0 22px ${card.accentColor}40`
-          : `0 8px 22px rgba(0,0,0,0.55)`,
+          ? `0 0 38px ${card.accentColor}BB, inset 0 0 26px ${card.accentColor}45`
+          : `0 10px 26px rgba(0,0,0,0.6), inset 0 0 18px ${card.accentColor}22`,
       }}
-      className={`relative flex flex-col justify-between text-left rounded-sm border-2 bg-gradient-to-b from-[#171B36] via-[#0F162D] to-[#090F22] overflow-hidden select-none transition-transform ${
+      className={`relative flex flex-col justify-between text-left rounded-sm border-2 bg-gradient-to-b from-[#1A2044] via-[#101835] to-[#080E22] overflow-hidden select-none transition-transform ${
         selectable
-          ? 'hover:scale-[1.04] hover:-translate-y-1 hover:border-white active:scale-98 cursor-pointer'
-          : ''
+          ? 'w-full hover:scale-[1.03] hover:-translate-y-1 hover:border-white active:scale-98 cursor-pointer'
+          : 'w-full max-w-[270px]'
       } ${dramatic ? 'animate-card-flip-in' : ''} ${
-        compact ? 'p-2 min-h-[155px]' : 'p-3 sm:p-3.5 min-h-[225px]'
+        compact ? 'p-2.5 min-h-[176px]' : 'p-3.5 sm:p-4 min-h-[255px]'
       }`}
     >
       {/* Top Avengers Hockey Red-White-Blue Header Strip */}
-      <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-red-600 via-white to-blue-600" />
+      <div className="absolute top-0 inset-x-0 h-2 bg-gradient-to-r from-red-600 via-white to-blue-600" />
 
       {/* Foil shimmer overlay */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/8 to-transparent" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/10 to-transparent" />
 
-      {/* Header Row: Logo + Brand + Code */}
-      <div className="relative z-10 flex items-center justify-between gap-1 pt-1">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <MiniAvengersHockeyLogo size={compact ? 18 : 22} />
-          <div className="min-w-0 leading-none">
+      {/* Header Row: BIG Official Logo + Brand + Duration Pill */}
+      <div className="relative z-10 flex items-center justify-between gap-2 pt-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <MiniAvengersHockeyLogo size={compact ? 28 : 38} />
+          <div className="min-w-0 leading-tight">
             <div
               className={`font-pixel text-white truncate ${
-                compact ? 'text-[6px]' : 'text-[7px] sm:text-[8px]'
+                compact ? 'text-[7px]' : 'text-[9px] sm:text-[10px]'
               }`}
             >
               AVENGERS <span className="text-rose-400">HOCKEY</span>
             </div>
-            <div className="font-mono text-[7px] text-sky-300/90 mt-0.5">
+            <div
+              className={`font-mono font-bold text-sky-300 mt-0.5 ${
+                compact ? 'text-[8px]' : 'text-[9px] sm:text-[10px]'
+              }`}
+            >
               {card.code} · {card.category}
             </div>
           </div>
@@ -152,56 +159,61 @@ export function ModifierCardView({
 
         <span
           style={{
-            backgroundColor: `${card.accentColor}2A`,
+            backgroundColor: `${card.accentColor}38`,
             borderColor: card.accentColor,
             color: card.secondaryColor,
           }}
-          className="px-1.5 py-0.5 border rounded-xs font-mono font-bold text-[8px] shrink-0"
+          className={`border-2 rounded-xs font-pixel shrink-0 ${
+            compact ? 'px-1.5 py-0.5 text-[8px]' : 'px-2 py-1 text-[9px] sm:text-[10px]'
+          }`}
         >
           {card.durationSec > 0 ? `${card.durationSec}s` : 'YA'}
         </span>
       </div>
 
-      {/* Center Emblem Medallion */}
-      <div className="relative z-10 flex flex-col items-center justify-center my-2">
+      {/* Center Emblem Medallion + Quick-Read Tag */}
+      <div className="relative z-10 flex items-center justify-center gap-2.5 my-2">
         <div
           style={{
             borderColor: card.accentColor,
-            background: `radial-gradient(circle, ${card.accentColor}38 0%, rgba(10,16,36,0.92) 72%)`,
+            background: `radial-gradient(circle, ${card.accentColor}48 0%, rgba(10,16,36,0.94) 74%)`,
+            boxShadow: `0 0 18px ${card.accentColor}55`,
           }}
-          className={`flex items-center justify-center rounded-full border-2 shadow-inner ${
-            compact ? 'w-11 h-11' : 'w-14 h-14 sm:w-16 sm:h-16'
+          className={`flex items-center justify-center rounded-full border-2 shrink-0 ${
+            compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-[70px] sm:h-[70px]'
           }`}
         >
           <CardEmblem
             id={card.id}
             color={card.secondaryColor}
-            size={compact ? 22 : 30}
+            size={compact ? 24 : 34}
           />
         </div>
       </div>
 
-      {/* Card Title & Effect Description */}
-      <div className="relative z-10 space-y-1">
+      {/* Card Title & BIG High-Contrast Fast-Scan Description */}
+      <div className="relative z-10 space-y-1.5">
         <div
           style={{ color: card.secondaryColor }}
-          className={`font-pixel text-center leading-snug ${
-            compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'
+          className={`font-pixel text-center leading-snug drop-shadow ${
+            compact ? 'text-[10px]' : 'text-xs sm:text-sm'
           }`}
         >
           {card.name}
         </div>
-        <p
-          className={`text-slate-200/90 text-center leading-snug ${
-            compact ? 'text-[8px]' : 'text-[10px] sm:text-[11px]'
-          }`}
-        >
-          {card.description}
-        </p>
+        <div className="bg-[#070D1E]/85 border border-white/15 rounded-xs px-2 py-1.5">
+          <p
+            className={`text-white font-semibold text-center leading-snug ${
+              compact ? 'text-[10px]' : 'text-xs sm:text-[13px]'
+            }`}
+          >
+            {card.description}
+          </p>
+        </div>
       </div>
 
       {/* Bottom Red-White-Blue Trim */}
-      <div className="absolute bottom-0 inset-x-0 h-1 bg-gradient-to-r from-blue-600 via-white to-red-600" />
+      <div className="absolute bottom-0 inset-x-0 h-1.5 bg-gradient-to-r from-blue-600 via-white to-red-600" />
     </Wrapper>
   );
 }

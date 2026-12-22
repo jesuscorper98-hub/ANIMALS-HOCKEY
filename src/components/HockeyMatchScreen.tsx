@@ -41,6 +41,7 @@ import { drawAnimalHockeySprite, type SpriteAction } from '../game/pixelSpriteEn
 import { soundEngine } from '../game/soundEngine';
 import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 import { ModifierCardView } from './ModifierCardView';
+import { CardRevealShowcase } from './CardRevealShowcase';
 import { ThorDoubleGoalsOverlay } from './ThorDoubleGoalsOverlay';
 
 interface HockeyMatchScreenProps {
@@ -265,6 +266,7 @@ export function HockeyMatchScreen({
     openedAt: number;
   } | null>(null);
   const [thorBannerVisible, setThorBannerVisible] = useState<boolean>(false);
+  const [draftTimeLeftMs, setDraftTimeLeftMs] = useState<number>(5000);
 
   const playerCardRef = useRef<ModifierCardDef | null>(playerCard);
   const playerCardUsedRef = useRef<boolean>(playerCardUsed);
@@ -1784,6 +1786,10 @@ export function HockeyMatchScreen({
             if (team === 'player') {
               sim.controlledId = taker.id;
               sim.mouseAiming = false;
+            } else if (!isFieldRun) {
+              // Enemy classic penalty: YOU become the Goalkeeper to dive left/right and try to save it!
+              sim.controlledId = enemyGk.id;
+              sim.mouseAiming = false;
             }
 
             sim.penaltyMode = {
@@ -1791,8 +1797,8 @@ export function HockeyMatchScreen({
               team,
               takerId: taker.id,
               gkId: enemyGk.id,
-              expiresAt: now + (isFieldRun ? 7200 : 6200),
-              aiShootAt: now + (isFieldRun ? 2300 : 850),
+              expiresAt: now + (isFieldRun ? 7200 : 7500),
+              aiShootAt: now + (isFieldRun ? 2300 : 1650),
               shotFired: false,
             };
             spawnParticles(spotX, spotY, '#FACC15', 22, 200);
@@ -2016,18 +2022,65 @@ export function HockeyMatchScreen({
       }
       cardRevealTimerRef.current = window.setTimeout(() => {
         closeCardRevealAndApply();
-      }, 2250);
+      }, 2800);
     },
     [isTraining, closeCardRevealAndApply],
   );
 
-  const handleSelectDraftCard = (card: ModifierCardDef) => {
+  // Trigger human Goalkeeper dive during an enemy classic Penalty!
+  const triggerHumanGkPenaltyDive = useCallback(
+    (dirY: number) => {
+      const sim = simRef.current;
+      if (
+        !sim ||
+        !sim.penaltyMode ||
+        sim.penaltyMode.kind !== 'penalti' ||
+        sim.penaltyMode.team !== 'ai'
+      ) {
+        return;
+      }
+      const gk = sim.skaters.find((s) => s.id === sim.penaltyMode?.gkId);
+      if (!gk) return;
+      const now = performance.now();
+      if (now < gk.diveUntil) return;
+      const signY = dirY < 0 ? -1 : 1;
+      gk.diveUntil = now + 560;
+      gk.vx = 0;
+      gk.vy = signY * 620;
+      soundEngine.playTackle();
+      spawnParticles(gk.x, gk.y, '#38BDF8', 14, 170);
+    },
+    [spawnParticles],
+  );
+
+  const handleSelectDraftCard = useCallback((card: ModifierCardDef) => {
     soundEngine.playAbility();
     playerCardRef.current = card;
     setPlayerCard(card);
     setCardDraftOpen(false);
     soundEngine.playWhistle();
-  };
+  }, []);
+
+  // Strict 5-second countdown for the pre-match 1-of-3 Modifier Card draft!
+  useEffect(() => {
+    if (!cardDraftOpen || isTraining) return;
+    setDraftTimeLeftMs(5000);
+    const startAt = Date.now();
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, 5000 - (Date.now() - startAt));
+      setDraftTimeLeftMs(remaining);
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+        if (!playerCardRef.current && playerDraftOptions.length > 0) {
+          const autoPick =
+            playerDraftOptions[Math.floor(Math.random() * playerDraftOptions.length)] ??
+            playerDraftOptions[0];
+          handleSelectDraftCard(autoPick);
+        }
+      }
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [cardDraftOpen, isTraining, playerDraftOptions, handleSelectDraftCard]);
 
   const resetModifierCardsForRematch = () => {
     if (cardRevealTimerRef.current !== null) {
@@ -2053,6 +2106,7 @@ export function HockeyMatchScreen({
     aiCardRef.current = nextAi;
     setAiCardUsed(false);
     aiCardUsedRef.current = false;
+    setDraftTimeLeftMs(5000);
     setCardDraftOpen(true);
   };
 
@@ -2079,6 +2133,22 @@ export function HockeyMatchScreen({
       }
 
       sim.keys.add(code);
+
+      // During an enemy classic penalty, W/Up or S/Down immediately dives your Goalkeeper to that corner!
+      if (
+        sim.penaltyMode &&
+        sim.penaltyMode.kind === 'penalti' &&
+        sim.penaltyMode.team === 'ai'
+      ) {
+        if (code === 'KeyW' || code === 'ArrowUp') {
+          triggerHumanGkPenaltyDive(-1);
+          return;
+        }
+        if (code === 'KeyS' || code === 'ArrowDown') {
+          triggerHumanGkPenaltyDive(1);
+          return;
+        }
+      }
 
       if (code === 'ShiftLeft' || code === 'ShiftRight') {
         sim.sprintHeld = true;
@@ -2139,7 +2209,15 @@ export function HockeyMatchScreen({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [firePuck, triggerSlideTackle, triggerUniqueAbility, switchControlledPlayer, triggerModifierCard, cardDraftOpen]);
+  }, [
+    firePuck,
+    triggerSlideTackle,
+    triggerUniqueAbility,
+    switchControlledPlayer,
+    triggerModifierCard,
+    triggerHumanGkPenaltyDive,
+    cardDraftOpen,
+  ]);
 
   // Resume 2nd half after automatic 1:30 break (swaps rink sides & scoreboard!)
   const handleStartSecondHalf = () => {
@@ -2326,10 +2404,18 @@ export function HockeyMatchScreen({
           }
         }
 
-        // Auto-switch if controlled skater is PENALIZED (sent off) OR is Goalkeeper without puck!
+        // Auto-switch if controlled skater is PENALIZED (sent off) OR is Goalkeeper without puck
+        // (EXCEPT during an enemy classic penalty when YOU actively control the Goalkeeper!)
+        const isHumanPenaltyGk = Boolean(
+          sim.penaltyMode &&
+            sim.penaltyMode.kind === 'penalti' &&
+            sim.penaltyMode.team === 'ai' &&
+            sim.controlledId === sim.penaltyMode.gkId,
+        );
         const currentCtrl = sim.skaters.find((s) => s.id === sim.controlledId);
         if (
           currentCtrl &&
+          !isHumanPenaltyGk &&
           (now < currentCtrl.penalizedUntil ||
             (currentCtrl.data.isGoalkeeper && sim.puck.ownerId !== currentCtrl.id))
         ) {
@@ -2470,8 +2556,88 @@ export function HockeyMatchScreen({
             let moveY = 0;
             let wantSprint = false;
 
-            // AI Penalty / Shootout taker logic!
+            // 1) Classic Penalty for PLAYER: shooter stands planted at the penalty spot & only aims with Right Stick!
             if (
+              sim.penaltyMode &&
+              sim.penaltyMode.kind === 'penalti' &&
+              sim.penaltyMode.team === 'player' &&
+              sim.penaltyMode.takerId === s.id &&
+              !sim.penaltyMode.shotFired
+            ) {
+              moveX = 0;
+              moveY = 0;
+              s.vx = 0;
+              s.vy = 0;
+              s.facing = sim.playerSide === 'left' ? 1 : -1;
+            }
+            // 2) Classic Penalty for AI: PLAYER controls their Goalkeeper and dives left/right to save it!
+            else if (
+              sim.penaltyMode &&
+              sim.penaltyMode.kind === 'penalti' &&
+              sim.penaltyMode.team === 'ai' &&
+              sim.penaltyMode.gkId === s.id
+            ) {
+              const ownGoalX = sim.playerSide === 'left' ? GOAL_LINE_LEFT : GOAL_LINE_RIGHT;
+              const inwardDir = ownGoalX < WORLD_W / 2 ? 1 : -1;
+              // Keep GK anchored on goal line horizontally while diving vertically (up/down)
+              s.x = ownGoalX + inwardDir * 28;
+              s.vx = 0;
+              s.facing = inwardDir as 1 | -1;
+
+              // Left stick subtle positioning before diving
+              if (!isDiving && sim.leftJoy.active && Math.abs(sim.leftJoy.dy) > 0.35) {
+                triggerHumanGkPenaltyDive(sim.leftJoy.dy);
+              }
+
+              // Direct glove/pad collision save check when you guessed the right corner!
+              if (!sim.puck.ownerId && sim.puck.vx * inwardDir < -60) {
+                const segDx = sim.puck.vx * dt;
+                const segDy = sim.puck.vy * dt;
+                const segLenSq = segDx * segDx + segDy * segDy;
+                const segT =
+                  segLenSq > 0.001
+                    ? Math.max(
+                        0,
+                        Math.min(
+                          1,
+                          ((s.x - sim.puck.x) * segDx + (s.y - sim.puck.y) * segDy) / segLenSq,
+                        ),
+                      )
+                    : 0;
+                const cpX = sim.puck.x + segDx * segT;
+                const cpY = sim.puck.y + segDy * segT;
+                const dToShot = Math.min(
+                  Math.hypot(sim.puck.x - s.x, sim.puck.y - s.y),
+                  Math.hypot(cpX - s.x, cpY - s.y),
+                );
+                if (dToShot <= 76 && now >= s.pickupLockUntil) {
+                  // HEROIC HUMAN PENALTY SAVE!
+                  sim.puck.vx = inwardDir * 440;
+                  sim.puck.vy = (sim.puck.y - s.y) * 5.2;
+                  sim.puck.vz = 35;
+                  sim.puck.lastTouchTeam = 'player';
+                  sim.puck.lastTouchName = s.data.name;
+                  s.pickupLockUntil = now + 400;
+                  sim.penaltyMode = null;
+                  sim.setPieceBanner = {
+                    title: '¡PARADÓN DE PENALTI!',
+                    subtitle: `${s.data.name} adivinó el lado y detuvo el disparo`,
+                    team: 'player',
+                    expiresAt: now + 2200,
+                  };
+                  soundEngine.playWhistle();
+                  spawnParticles(s.x, s.y, '#34D399', 26, 230);
+                }
+              }
+
+              // Clamp GK inside goalmouth during dive
+              s.y = Math.max(
+                WORLD_H / 2 - GOAL_HALF_H + 14,
+                Math.min(WORLD_H / 2 + GOAL_HALF_H - 14, s.y),
+              );
+            }
+            // 3) AI Penalty / Shootout taker logic!
+            else if (
               sim.penaltyMode &&
               sim.penaltyMode.team === 'ai' &&
               sim.penaltyMode.takerId === s.id &&
@@ -2487,8 +2653,8 @@ export function HockeyMatchScreen({
                 sim.puck.ownerId === s.id &&
                 (now >= sim.penaltyMode.aiShootAt || Math.abs(targetGoalX - s.x) < 250)
               ) {
-                const aimY = WORLD_H / 2 + (Math.random() < 0.5 ? -58 : 58);
-                firePuck(s, targetGoalX - s.x, aimY - s.y, 0.94, Math.random() < 0.3);
+                const aimY = WORLD_H / 2 + (Math.random() < 0.5 ? -66 : 66);
+                firePuck(s, targetGoalX - s.x, aimY - s.y, 0.94, Math.random() < 0.25);
               }
             } else if (
               s.id === sim.controlledId &&
@@ -4312,6 +4478,7 @@ export function HockeyMatchScreen({
     firePuck,
     triggerSlideTackle,
     triggerUniqueAbility,
+    triggerHumanGkPenaltyDive,
     requestRefereeDecision,
     spawnParticles,
   ]);
@@ -4537,13 +4704,21 @@ export function HockeyMatchScreen({
       sim.leftJoy.magnitude = 0;
       setLeftJoyVis({ ...sim.leftJoy });
     } else if (sim.rightJoy.active && sim.rightJoy.pointerId === e.pointerId) {
-      // Release shot ONLY if joystick was NOT returned to center (cancel zone)!
+      // Release shot OR dive as Goalkeeper during an enemy penalty!
       if (sim.rightJoy.magnitude > JOY_CANCEL_DEADZONE) {
-        const ctrl = sim.skaters.find((s) => s.id === sim.controlledId);
-        const heldMs = performance.now() - sim.rightJoy.chargeStart;
-        const power = Math.min(1, Math.max(0.22, heldMs / 950));
-        if (ctrl && sim.puck.ownerId === ctrl.id) {
-          firePuck(ctrl, sim.rightJoy.dx, sim.rightJoy.dy, power, sim.lobToggle);
+        if (
+          sim.penaltyMode &&
+          sim.penaltyMode.kind === 'penalti' &&
+          sim.penaltyMode.team === 'ai'
+        ) {
+          triggerHumanGkPenaltyDive(sim.rightJoy.dy);
+        } else {
+          const ctrl = sim.skaters.find((s) => s.id === sim.controlledId);
+          const heldMs = performance.now() - sim.rightJoy.chargeStart;
+          const power = Math.min(1, Math.max(0.22, heldMs / 950));
+          if (ctrl && sim.puck.ownerId === ctrl.id) {
+            firePuck(ctrl, sim.rightJoy.dx, sim.rightJoy.dy, power, sim.lobToggle);
+          }
         }
       }
       sim.rightJoy.active = false;
@@ -4557,7 +4732,14 @@ export function HockeyMatchScreen({
       const heldMs = performance.now() - sim.mouseAimStart;
       const power = Math.min(1, heldMs / 950);
       sim.mouseAiming = false;
-      if (ctrl && sim.puck.ownerId === ctrl.id) {
+      if (
+        sim.penaltyMode &&
+        sim.penaltyMode.kind === 'penalti' &&
+        sim.penaltyMode.team === 'ai' &&
+        ctrl
+      ) {
+        triggerHumanGkPenaltyDive(sim.mouseWorldY - ctrl.y);
+      } else if (ctrl && sim.puck.ownerId === ctrl.id) {
         const dx = sim.mouseWorldX - ctrl.x;
         const dy = sim.mouseWorldY - ctrl.y;
         firePuck(ctrl, dx, dy, power, sim.lobToggle);
@@ -5030,6 +5212,30 @@ export function HockeyMatchScreen({
       {/* ==================== THOR LAST-30s NON-BLOCKING "GOLES x2" OVERLAY ==================== */}
       <ThorDoubleGoalsOverlay visible={thorBannerVisible} />
 
+      {/* ==================== INTERACTIVE PENALTY CONTROL PROMPT ==================== */}
+      {hudState.penaltyBanner && hudState.penaltyBanner.kind === 'penalti' && !hudState.goalBanner && (
+        <div className="pointer-events-none fixed bottom-20 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-lg">
+          <div
+            className={`px-4 py-2 border-2 rounded-sm shadow-2xl text-center ${
+              hudState.penaltyBanner.team === 'player'
+                ? 'bg-emerald-950/95 border-amber-400 text-white'
+                : 'bg-sky-950/95 border-cyan-300 text-white'
+            }`}
+          >
+            <div className="font-pixel text-[10px] sm:text-xs text-amber-300">
+              {hudState.penaltyBanner.team === 'player'
+                ? '🎯 PENALTI A FAVOR · ¡SIN MOVERTE!'
+                : '🧤 ¡ERES EL PORTERO · ADIVINA EL LADO!'}
+            </div>
+            <div className="font-mono text-[10px] sm:text-xs text-sky-100 mt-0.5">
+              {hudState.penaltyBanner.team === 'player'
+                ? 'Apunta a una esquina con el STICK DERECHO (o ratón) y suelta para tirar'
+                : 'Desliza el STICK DERECHO arriba/abajo (o ↑/↓ / clic) para tirarte a pararlo'}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ==================== GOAL CELEBRATION BANNER ==================== */}
       {hudState.goalBanner && (
         <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
@@ -5113,7 +5319,12 @@ export function HockeyMatchScreen({
             }}
             className="absolute w-28 text-center font-pixel text-[9px] text-white drop-shadow"
           >
-            {rightJoyVis.magnitude <= JOY_CANCEL_DEADZONE ? 'CANCELAR' : 'SUELTA PARA TIRAR'}
+            {rightJoyVis.magnitude <= JOY_CANCEL_DEADZONE
+              ? 'CANCELAR'
+              : hudState.penaltyBanner?.kind === 'penalti' &&
+                  hudState.penaltyBanner.team === 'ai'
+                ? 'SUELTA PARA TIRARTE'
+                : 'SUELTA PARA TIRAR'}
           </div>
         </div>
       )}
@@ -5434,24 +5645,43 @@ export function HockeyMatchScreen({
         </div>
       )}
 
-      {/* ==================== PRE-MATCH 1-OF-3 MODIFIER CARD DRAFT MODAL ==================== */}
+      {/* ==================== PRE-MATCH 1-OF-3 MODIFIER CARD DRAFT MODAL (5s COUNTDOWN!) ==================== */}
       {cardDraftOpen && !isTraining && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#040915]/90 backdrop-blur-xs overflow-y-auto">
-          <div className="w-full max-w-3xl bg-gradient-to-b from-[#0E1832] to-[#081022] border-2 border-red-500/80 rounded-sm p-3 sm:p-5 text-center shadow-[0_0_50px_rgba(37,99,235,0.45)]">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-red-600/90 border border-white/80 rounded-xs mb-1.5">
-              <Sparkles className="w-3 h-3 text-amber-300" />
-              <span className="font-pixel text-[8px] sm:text-[9px] text-white tracking-wider">
-                AVENGERS HOCKEY · CARTAS MODIFICADORAS
-              </span>
-            </div>
-            <h2 className="font-pixel text-sm sm:text-xl text-white">
-              ELIGE 1 CARTA PARA EL PARTIDO
-            </h2>
-            <p className="text-[11px] sm:text-xs text-sky-200/85 mt-1 mb-3">
-              Actívala cuando quieras pulsando <span className="font-bold text-amber-300">CARTA</span> (o tecla <span className="font-bold text-amber-300">R</span>). ¡La IA también ha elegido 1 carta secreta · Primero a {FIRST_TO_GOALS} goles gana!
-            </p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#040915]/92 backdrop-blur-xs overflow-y-auto">
+          <div className="w-full max-w-4xl bg-gradient-to-b from-[#111D3D] to-[#081022] border-2 border-red-500/85 rounded-sm p-3 sm:p-5 text-center shadow-[0_0_55px_rgba(37,99,235,0.5)]">
+            {/* Top header row with 5-second countdown badge */}
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-red-600/95 border border-white/90 rounded-xs">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <span className="font-pixel text-[8px] sm:text-[10px] text-white tracking-wider">
+                  AVENGERS HOCKEY · ELIGE 1 CARTA
+                </span>
+              </div>
 
-            <div className="flex flex-wrap items-stretch justify-center gap-2.5 sm:gap-4">
+              <div
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-xs border-2 font-pixel tabular-nums ${
+                  draftTimeLeftMs <= 2000
+                    ? 'bg-rose-600 border-white text-white animate-pulse'
+                    : 'bg-amber-400 border-white text-slate-950'
+                } ${compact ? 'text-xs' : 'text-sm sm:text-base'}`}
+              >
+                <span>⏱ {Math.max(1, Math.ceil(draftTimeLeftMs / 1000))}s</span>
+              </div>
+            </div>
+
+            {/* Smooth 5-second visual countdown bar */}
+            <div className="w-full h-2 bg-slate-900/90 border border-white/25 rounded-xs overflow-hidden mb-2.5">
+              <div
+                style={{ width: `${Math.max(0, Math.min(100, (draftTimeLeftMs / 5000) * 100))}%` }}
+                className={`h-full transition-all duration-75 ${
+                  draftTimeLeftMs <= 2000
+                    ? 'bg-gradient-to-r from-rose-500 to-amber-400'
+                    : 'bg-gradient-to-r from-emerald-400 via-sky-400 to-amber-400'
+                }`}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 sm:gap-4 items-stretch">
               {playerDraftOptions.map((card) => (
                 <ModifierCardView
                   key={card.id}
@@ -5462,37 +5692,21 @@ export function HockeyMatchScreen({
                 />
               ))}
             </div>
+
+            <p className="text-[10px] sm:text-xs text-sky-200/85 mt-2.5">
+              Pulsa <span className="font-bold text-amber-300">CARTA</span> (o tecla <span className="font-bold text-amber-300">R</span>) durante el partido · Primero a {FIRST_TO_GOALS} goles gana
+            </p>
           </div>
         </div>
       )}
 
-      {/* ==================== DRAMATIC PAUSE & REVEAL MODAL WHEN ANY CARD IS PLAYED ==================== */}
+      {/* ==================== EPIC SUPERHERO CARD REVEAL SHOWCASE (THOR, IRON MAN, HULK...) ==================== */}
       {cardReveal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-950/88 backdrop-blur-xs">
-          <div className="flex flex-col items-center text-center max-w-md w-full space-y-3">
-            <div
-              className={`px-4 py-1.5 border-2 rounded-xs font-pixel text-[10px] sm:text-xs tracking-wider shadow-xl ${
-                cardReveal.team === 'player'
-                  ? 'bg-emerald-500 border-white text-slate-950'
-                  : 'bg-rose-600 border-amber-300 text-white'
-              }`}
-            >
-              {cardReveal.team === 'player'
-                ? '¡ACTIVAS TU CARTA MODIFICADORA!'
-                : '¡LA IA REVELA SU CARTA SECRETA!'}
-            </div>
-
-            <ModifierCardView card={cardReveal.card} dramatic compact={compact} />
-
-            <button
-              type="button"
-              onClick={closeCardRevealAndApply}
-              className="px-5 py-2 font-pixel text-[10px] sm:text-xs bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-white rounded-sm shadow-lg cursor-pointer"
-            >
-              ¡ACTIVAR Y SEGUIR!
-            </button>
-          </div>
-        </div>
+        <CardRevealShowcase
+          card={cardReveal.card}
+          team={cardReveal.team}
+          onContinue={closeCardRevealAndApply}
+        />
       )}
 
       {/* ==================== PAUSE MODAL ==================== */}
