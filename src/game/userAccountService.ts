@@ -1,7 +1,12 @@
 import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
   runTransaction,
   serverTimestamp,
   updateDoc,
@@ -28,6 +33,8 @@ import type {
   PlayerProfile,
   Rarity,
 } from '../types/game';
+
+export const SUPER_ADMIN_EMAIL = 'jesuscorper98@gmail.com';
 
 export interface LoadedCloudAccount {
   profile: PlayerProfile;
@@ -188,6 +195,83 @@ export async function signOutFromGoogle(): Promise<void> {
   await signOut(auth);
 }
 
+function parseCloudAccountDoc(
+  uid: string,
+  data: Record<string, unknown>,
+  compact = false,
+): LoadedCloudAccount {
+  const rawUnlocked = Array.isArray(data.unlockedIds)
+    ? (data.unlockedIds as string[]).filter((id) => Boolean(ANIMAL_BY_ID[id]))
+    : [...STARTER_PACK_IDS];
+  const unlockedIds =
+    rawUnlocked.length >= 5 && rawUnlocked.some((id) => ANIMAL_BY_ID[id]?.isGoalkeeper)
+      ? rawUnlocked
+      : [...STARTER_PACK_IDS];
+
+  const avatarType: 'sprite' | 'custom' = data.avatarType === 'custom' ? 'custom' : 'sprite';
+  const rawAvatarValue =
+    typeof data.avatarValue === 'string' && data.avatarValue.length > 0
+      ? data.avatarValue
+      : unlockedIds[0] ?? 'spider-man';
+  const avatarValue =
+    avatarType === 'sprite' && !unlockedIds.includes(rawAvatarValue)
+      ? unlockedIds.includes('spider-man')
+        ? 'spider-man'
+        : unlockedIds[0] ?? 'spider-man'
+      : rawAvatarValue;
+
+  const profile: PlayerProfile = {
+    uid: typeof data.uid === 'string' ? data.uid : uid,
+    email: typeof data.email === 'string' ? data.email : '',
+    playerTag: typeof data.playerTag === 'string' ? data.playerTag : '#000000',
+    username: typeof data.username === 'string' ? data.username : 'vengador',
+    avatarType,
+    avatarValue,
+    titles: Array.isArray(data.titles)
+      ? (data.titles as string[])
+          .filter((t) => typeof t === 'string' && Boolean(PLAYER_TITLE_BY_ID[t]))
+          .slice(0, 3)
+      : [],
+  };
+
+  const state: PersistedGameState = {
+    unlockedIds,
+    lineup: sanitizeLineupSlots(data.lineup, unlockedIds),
+    coins: typeof data.coins === 'number' && data.coins >= 0 ? data.coins : 600,
+    difficulty:
+      typeof data.difficulty === 'string' &&
+      RARITY_ORDER.includes(data.difficulty as Rarity)
+        ? (data.difficulty as Rarity)
+        : 'comun',
+    characterLevels: sanitizeNumberMap(data.characterLevels, 1, 10),
+    avengerPoints: sanitizeNumberMap(data.avengerPoints, 0, 1_000_000),
+    dailyFreeClaimDate:
+      typeof data.dailyFreeClaimDate === 'string' && data.dailyFreeClaimDate.length > 0
+        ? data.dailyFreeClaimDate
+        : null,
+    purchasedDailyOffers: sanitizePurchasedDailyOffers(data.purchasedDailyOffers),
+    starterPackOpened: Boolean(data.starterPackOpened),
+    controlsLayout: sanitizeControlsLayout(
+      data.controlsLayout as Partial<ControlsLayout> | null | undefined,
+      compact,
+    ),
+  };
+
+  return { profile, state };
+}
+
+/** Checks whether the signed-in user is the Super-Admin or has an /admins/{uid} grant */
+export async function checkIsAdminUser(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (user.email?.toLowerCase() === SUPER_ADMIN_EMAIL) return true;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
 /** Fetches an existing user document from Firestore, or returns null for brand-new Google accounts */
 export async function loadCloudAccount(
   uid: string,
@@ -197,57 +281,34 @@ export async function loadCloudAccount(
   try {
     const snap = await getDoc(doc(db, 'users', uid));
     if (!snap.exists()) return null;
-    const data = snap.data();
-
-    const rawUnlocked = Array.isArray(data.unlockedIds)
-      ? (data.unlockedIds as string[]).filter((id) => Boolean(ANIMAL_BY_ID[id]))
-      : [...STARTER_PACK_IDS];
-    const unlockedIds =
-      rawUnlocked.length >= 5 && rawUnlocked.some((id) => ANIMAL_BY_ID[id]?.isGoalkeeper)
-        ? rawUnlocked
-        : [...STARTER_PACK_IDS];
-
-    const profile: PlayerProfile = {
-      uid: typeof data.uid === 'string' ? data.uid : uid,
-      email: typeof data.email === 'string' ? data.email : '',
-      playerTag: typeof data.playerTag === 'string' ? data.playerTag : '#000000',
-      username: typeof data.username === 'string' ? data.username : 'vengador',
-      avatarType: data.avatarType === 'custom' ? 'custom' : 'sprite',
-      avatarValue:
-        typeof data.avatarValue === 'string' && data.avatarValue.length > 0
-          ? data.avatarValue
-          : 'spider-man',
-      titles: Array.isArray(data.titles)
-        ? (data.titles as string[])
-            .filter((t) => typeof t === 'string' && Boolean(PLAYER_TITLE_BY_ID[t]))
-            .slice(0, 3)
-        : [],
-    };
-
-    const state: PersistedGameState = {
-      unlockedIds,
-      lineup: sanitizeLineupSlots(data.lineup, unlockedIds),
-      coins: typeof data.coins === 'number' && data.coins >= 0 ? data.coins : 600,
-      difficulty:
-        typeof data.difficulty === 'string' &&
-        RARITY_ORDER.includes(data.difficulty as Rarity)
-          ? (data.difficulty as Rarity)
-          : 'comun',
-      characterLevels: sanitizeNumberMap(data.characterLevels, 1, 10),
-      avengerPoints: sanitizeNumberMap(data.avengerPoints, 0, 1_000_000),
-      dailyFreeClaimDate:
-        typeof data.dailyFreeClaimDate === 'string' && data.dailyFreeClaimDate.length > 0
-          ? data.dailyFreeClaimDate
-          : null,
-      purchasedDailyOffers: sanitizePurchasedDailyOffers(data.purchasedDailyOffers),
-      starterPackOpened: Boolean(data.starterPackOpened),
-      controlsLayout: sanitizeControlsLayout(data.controlsLayout, compact),
-    };
-
-    return { profile, state };
+    return parseCloudAccountDoc(uid, snap.data() as Record<string, unknown>, compact);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+/** Real-time listener on the signed-in user's doc so Admin Panel or cross-device edits apply LIVE */
+export function subscribeCloudAccount(
+  uid: string,
+  compact: boolean,
+  onRemoteUpdate: (account: LoadedCloudAccount) => void,
+): () => void {
+  const path = `users/${uid}`;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+      const parsed = parseCloudAccountDoc(
+        uid,
+        snap.data() as Record<string, unknown>,
+        compact,
+      );
+      onRemoteUpdate(parsed);
+    },
+    (error) => {
+      console.error('Live account sync listener error:', path, error);
+    },
+  );
 }
 
 /** Checks Firestore in real time whether a lowercase username is already claimed */
@@ -309,17 +370,17 @@ export async function registerNewGoogleAccount(params: {
   const cleanTitles = titles
     .filter((id) => Boolean(PLAYER_TITLE_BY_ID[id]))
     .slice(0, 3);
-  const cleanAvatarValue =
-    avatarType === 'sprite'
-      ? ANIMAL_BY_ID[avatarValue]
-        ? avatarValue
-        : 'spider-man'
-      : avatarValue.slice(0, 44900);
-
   const sanitizedProgress = sanitizeStateForWrite(
     initialProgress ?? createFreshStarterState(Boolean(compact)),
     Boolean(compact),
   );
+  // Only allow selecting sprites from Avengers the player actually owns!
+  const cleanAvatarValue =
+    avatarType === 'sprite'
+      ? sanitizedProgress.unlockedIds.includes(avatarValue) && ANIMAL_BY_ID[avatarValue]
+        ? avatarValue
+        : sanitizedProgress.unlockedIds[0] ?? 'spider-man'
+      : avatarValue.slice(0, 44900);
 
   // Try up to 8 times in the rare event of a 6-digit #ID collision
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -422,8 +483,9 @@ export async function updateCloudProfile(params: {
   avatarType: 'sprite' | 'custom';
   avatarValue: string;
   titles: string[];
+  unlockedIds?: string[];
 }): Promise<PlayerProfile> {
-  const { uid, currentProfile, nextUsername, avatarType, avatarValue, titles } = params;
+  const { uid, currentProfile, nextUsername, avatarType, avatarValue, titles, unlockedIds } = params;
   const check = validateUsernameFormat(nextUsername);
   if (!check.valid) {
     throw new Error(check.error ?? 'Nombre de usuario inválido.');
@@ -432,11 +494,12 @@ export async function updateCloudProfile(params: {
   const cleanTitles = titles
     .filter((id) => Boolean(PLAYER_TITLE_BY_ID[id]))
     .slice(0, 3);
+  const allowedSprites = unlockedIds && unlockedIds.length > 0 ? unlockedIds : STARTER_PACK_IDS;
   const cleanAvatarValue =
     avatarType === 'sprite'
-      ? ANIMAL_BY_ID[avatarValue]
+      ? allowedSprites.includes(avatarValue) && ANIMAL_BY_ID[avatarValue]
         ? avatarValue
-        : 'spider-man'
+        : allowedSprites[0] ?? 'spider-man'
       : avatarValue.slice(0, 44900);
 
   const userRef = doc(db, 'users', uid);
@@ -502,6 +565,71 @@ export async function syncCloudProgress(
       ...sanitized,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/** SUPER-ADMIN: Lists registered player accounts from Firestore (bounded to 100 docs) */
+export async function adminListAllUsers(compact = false): Promise<LoadedCloudAccount[]> {
+  const path = 'users';
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(100)));
+    const accounts: LoadedCloudAccount[] = [];
+    snap.forEach((docSnap) => {
+      accounts.push(
+        parseCloudAccountDoc(docSnap.id, docSnap.data() as Record<string, unknown>, compact),
+      );
+    });
+    return accounts.sort((a, b) => a.profile.username.localeCompare(b.profile.username, 'es'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/** SUPER-ADMIN: Modifies coins, unlocked Avengers, levels, points, lineup, titles, avatar, etc. for ANY user */
+export async function adminUpdateUserAccount(params: {
+  targetUid: string;
+  nextProfile: PlayerProfile;
+  nextState: PersistedGameState;
+  compact?: boolean;
+}): Promise<LoadedCloudAccount> {
+  const { targetUid, nextProfile, nextState, compact = false } = params;
+  const path = `users/${targetUid}`;
+  const sanitized = sanitizeStateForWrite(nextState, compact);
+  const cleanTitles = nextProfile.titles
+    .filter((id) => Boolean(PLAYER_TITLE_BY_ID[id]))
+    .slice(0, 3);
+  const cleanAvatarType: 'sprite' | 'custom' =
+    nextProfile.avatarType === 'custom' ? 'custom' : 'sprite';
+  const cleanAvatarValue =
+    cleanAvatarType === 'sprite'
+      ? sanitized.unlockedIds.includes(nextProfile.avatarValue) && ANIMAL_BY_ID[nextProfile.avatarValue]
+        ? nextProfile.avatarValue
+        : sanitized.unlockedIds[0] ?? 'spider-man'
+      : nextProfile.avatarValue.slice(0, 44900);
+
+  try {
+    await updateDoc(doc(db, 'users', targetUid), {
+      ...sanitized,
+      avatarType: cleanAvatarType,
+      avatarValue: cleanAvatarValue,
+      titles: cleanTitles,
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      profile: {
+        ...nextProfile,
+        avatarType: cleanAvatarType,
+        avatarValue: cleanAvatarValue,
+        titles: cleanTitles,
+      },
+      state: {
+        ...sanitized,
+        dailyFreeClaimDate: sanitized.dailyFreeClaimDate || null,
+      },
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

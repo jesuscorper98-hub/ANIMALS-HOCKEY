@@ -20,6 +20,7 @@ import {
   Pencil,
   User as UserIcon,
   Loader2,
+  Crown,
 } from 'lucide-react';
 import {
   ANIMALS,
@@ -66,12 +67,14 @@ import {
 } from './game/controlsLayout';
 import { auth } from './firebase';
 import {
+  checkIsAdminUser,
   createFreshStarterState,
   loadCloudAccount,
   registerNewGoogleAccount,
   sanitizeLineupSlots,
   signInWithGooglePopup,
   signOutFromGoogle,
+  subscribeCloudAccount,
   syncCloudProgress,
   updateCloudProfile,
 } from './game/userAccountService';
@@ -87,6 +90,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { ProfileModal } from './components/ProfileModal';
 import { PackOpeningModal } from './components/PackOpeningModal';
 import { PlayerAvatarBadge } from './components/PlayerAvatarBadge';
+import { AdminPanelModal } from './components/AdminPanelModal';
 import {
   LandscapeLockOverlay,
   tryLockLandscape,
@@ -234,6 +238,8 @@ export default function App() {
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [showStarterPackModal, setShowStarterPackModal] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminPanelOpen, setAdminPanelOpen] = useState(false);
 
   const [screen, setScreen] = useState<AppScreen>('MENU');
   const [unlockedIds, setUnlockedIds] = useState<string[]>(initialGuest.state.unlockedIds);
@@ -339,6 +345,8 @@ export default function App() {
       if (!fbUser) {
         setFirebaseUser(null);
         setProfile(null);
+        setIsAdmin(false);
+        setAdminPanelOpen(false);
         setShowOnboardingModal(false);
         setShowEditProfileModal(false);
         if (authModeRef.current !== 'guest') {
@@ -350,8 +358,13 @@ export default function App() {
       setFirebaseUser(fbUser);
       setAuthError(null);
       try {
-        const existingAccount = await loadCloudAccount(fbUser.uid, initialCompact);
+        const [existingAccount, adminFlag] = await Promise.all([
+          loadCloudAccount(fbUser.uid, initialCompact),
+          checkIsAdminUser(fbUser),
+        ]);
         if (!active) return;
+
+        setIsAdmin(adminFlag);
 
         if (existingAccount) {
           linkingFromGuestRef.current = false;
@@ -385,6 +398,26 @@ export default function App() {
       unsubscribe();
     };
   }, [applyPersistedState, initialCompact]);
+
+  // Real-time Firestore listener: Admin Panel edits or cross-device changes apply LIVE!
+  useEffect(() => {
+    if (authMode !== 'google' || !firebaseUser?.uid) return;
+    const unsubscribe = subscribeCloudAccount(
+      firebaseUser.uid,
+      initialCompact,
+      (remote) => {
+        setProfile(remote.profile);
+        const remoteFp = buildStateFingerprint(remote.state);
+        if (remoteFp !== lastSyncedFingerprintRef.current) {
+          applyPersistedState(remote.state);
+          if (!remote.state.starterPackOpened) {
+            setShowStarterPackModal(true);
+          }
+        }
+      },
+    );
+    return unsubscribe;
+  }, [authMode, firebaseUser?.uid, initialCompact, applyPersistedState]);
 
   // Persist Guest progress locally in localStorage whenever playing as Guest
   useEffect(() => {
@@ -496,6 +529,7 @@ export default function App() {
       avatarType: formData.avatarType,
       avatarValue: formData.avatarValue,
       titles: formData.titles,
+      unlockedIds,
     });
     setProfile(updated);
     setShowEditProfileModal(false);
@@ -508,6 +542,8 @@ export default function App() {
     } finally {
       setProfile(null);
       setFirebaseUser(null);
+      setIsAdmin(false);
+      setAdminPanelOpen(false);
       setSettingsOpen(false);
       setShowEditProfileModal(false);
       setShowStarterPackModal(false);
@@ -845,6 +881,21 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center gap-1">
+            {isAdmin && (
+              <button
+                onClick={() => {
+                  soundEngine.playClick();
+                  setAdminPanelOpen(true);
+                }}
+                title="Panel de Administrador (Firebase)"
+                aria-label="Panel de Administrador"
+                className={`flex items-center justify-center bg-gradient-to-br from-amber-400 to-yellow-500 hover:brightness-110 text-slate-950 border-2 border-white rounded-sm shadow-lg cursor-pointer ${
+                  compact ? 'w-7 h-7' : 'w-9 h-9'
+                }`}
+              >
+                <Crown className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+              </button>
+            )}
             <button
               onClick={() => {
                 soundEngine.playClick();
@@ -1308,6 +1359,31 @@ export default function App() {
               </button>
             </div>
 
+            {/* SUPER-ADMIN PANEL ACCESS (ONLY VISIBLE TO ADMIN) */}
+            {isAdmin && (
+              <div className="bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-emerald-500/20 border-2 border-amber-400 rounded-sm p-3 space-y-2">
+                <div className="flex items-center gap-1.5 font-pixel text-[10px] text-amber-300">
+                  <Crown className="w-4 h-4" />
+                  <span>PANEL DE ADMINISTRADOR (FIREBASE)</span>
+                </div>
+                <p className="text-[11px] text-slate-200/90 leading-snug">
+                  Modifica en tiempo real monedas, Vengadores desbloqueados, niveles, puntos y perfil de cualquier jugador registrado.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setSettingsOpen(false);
+                    setAdminPanelOpen(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 py-2 px-4 font-pixel text-[10px] bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-white shadow-lg cursor-pointer"
+                >
+                  <Crown className="w-4 h-4" />
+                  <span>ABRIR PANEL DE ADMIN</span>
+                </button>
+              </div>
+            )}
+
             {/* ACCOUNT / PROFILE CARD */}
             {authMode === 'google' && profile ? (
               <div className="bg-[#0B1126] border-2 border-emerald-400/55 rounded-sm p-3 space-y-2.5">
@@ -1523,6 +1599,23 @@ export default function App() {
           starterPlayers={starterPlayers}
           leveledById={leveledById}
           onComplete={handleStarterPackComplete}
+        />
+      )}
+
+      {/* ==================== SUPER-ADMIN FIREBASE CONTROL PANEL ==================== */}
+      {adminPanelOpen && isAdmin && firebaseUser && (
+        <AdminPanelModal
+          currentAdminUid={firebaseUser.uid}
+          onClose={() => setAdminPanelOpen(false)}
+          onSavedAccount={(updated) => {
+            if (updated.profile.uid === firebaseUser.uid) {
+              setProfile(updated.profile);
+              applyPersistedState(updated.state);
+              if (!updated.state.starterPackOpened) {
+                setShowStarterPackModal(true);
+              }
+            }
+          }}
         />
       )}
     </div>

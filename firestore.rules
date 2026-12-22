@@ -20,6 +20,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'jesuscorper98@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -95,7 +102,7 @@ service cloud.firestore {
           'purchasedDailyOffers', 'controlsLayout', 'createdAt', 'updatedAt'
         ])
         && data.uid == uid
-        && data.uid == request.auth.uid
+        && (data.uid == request.auth.uid || isAdmin())
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && isValidPlayerTag(data.playerTag)
         && isValidUsernameId(data.username)
@@ -120,7 +127,8 @@ service cloud.firestore {
       return data is map
         && data.keys().hasAll(['uid', 'username', 'playerTag', 'createdAt'])
         && data.keys().hasOnly(['uid', 'username', 'playerTag', 'createdAt'])
-        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && (data.uid == request.auth.uid || isAdmin())
         && data.username == uname
         && isValidPlayerTag(data.playerTag)
         && data.createdAt == request.time;
@@ -135,12 +143,21 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidAdminDoc(data, uid) {
+      return data is map
+        && data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid == uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.createdAt == request.time;
+    }
+
     // ==================== COLLECTION RULES ====================
 
-    // 1. Private User Accounts & Cross-Device Progress (PII isolated to owner only)
+    // 1. Private User Accounts & Cross-Device Progress (Owner + Super-Admin Panel)
     match /users/{uid} {
-      allow get: if isValidId(uid) && isOwner(uid);
-      allow list: if false;
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isVerified()
         && isValidId(uid)
         && isOwner(uid)
@@ -152,7 +169,6 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/playerTags/$(incoming().playerTag[1:7]));
       allow update: if isVerified()
         && isValidId(uid)
-        && isOwner(uid)
         && isValidUserDoc(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().email == existing().email
@@ -160,9 +176,25 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action A: Edit profile (username, avatar, titles) with atomic username verification
+          // Tier 1: Verified Super-Admin can manage any player's full game state & profile
           (
-            incoming().diff(existing()).affectedKeys().hasOnly([
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'avatarType', 'avatarValue', 'titles',
+              'starterPackOpened', 'coins', 'difficulty', 'unlockedIds', 'lineup',
+              'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
+              'purchasedDailyOffers', 'controlsLayout', 'updatedAt'
+            ])
+            && (
+              incoming().username == existing().username
+              || existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
+            )
+          )
+          ||
+          // Tier 2A: Owner edits their own profile (username, avatar, titles)
+          (
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
               'username', 'avatarType', 'avatarValue', 'titles', 'updatedAt'
             ])
             && (
@@ -171,12 +203,15 @@ service cloud.firestore {
             )
           )
           ||
-          // Action B: Sync game progress & custom controls
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'starterPackOpened', 'coins', 'difficulty', 'unlockedIds', 'lineup',
-            'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
-            'purchasedDailyOffers', 'controlsLayout', 'updatedAt'
-          ])
+          // Tier 2B: Owner syncs their own game progress & custom controls
+          (
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'starterPackOpened', 'coins', 'difficulty', 'unlockedIds', 'lineup',
+              'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
+              'purchasedDailyOffers', 'controlsLayout', 'updatedAt'
+            ])
+          )
         );
       allow delete: if false;
     }
@@ -192,7 +227,7 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isVerified()
         && isValidUsernameId(username)
-        && existing().uid == request.auth.uid;
+        && (existing().uid == request.auth.uid || isAdmin());
     }
 
     // 3. Global Unique #123456 Player Tag Registry (Permanent, no PII)
@@ -205,6 +240,15 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/playerTags/$(tagId));
       allow update: if false;
       allow delete: if false;
+    }
+
+    // 4. Admin Grants Registry (Only readable/writable by existing verified Admins)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminDoc(incoming(), uid);
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid);
     }
   }
 }

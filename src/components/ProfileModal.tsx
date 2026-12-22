@@ -9,8 +9,9 @@ import {
   Copy,
   UserCheck,
   Tag,
+  Lock,
 } from 'lucide-react';
-import { ANIMALS } from '../data/animals';
+import { ANIMALS, RARITY_ORDER } from '../data/animals';
 import {
   PLAYER_TITLES,
   compressAvatarImage,
@@ -62,13 +63,29 @@ export function ProfileModal({
     return cleaned.length >= 3 ? cleaned : `vengador_${Math.floor(10 + Math.random() * 89)}`;
   }, [initialProfile?.username, email]);
 
+  const unlockedSet = useMemo(() => new Set(unlockedIds), [unlockedIds]);
+
+  const fallbackUnlockedSprite = useMemo(
+    () =>
+      unlockedIds.includes('spider-man')
+        ? 'spider-man'
+        : unlockedIds.find((id) => ANIMALS.some((a) => a.id === id)) ?? 'spider-man',
+    [unlockedIds],
+  );
+
   const [username, setUsername] = useState(defaultSuggestedName);
   const [avatarType, setAvatarType] = useState<'sprite' | 'custom'>(
     initialProfile?.avatarType ?? 'sprite',
   );
-  const [avatarValue, setAvatarValue] = useState<string>(
-    initialProfile?.avatarValue ?? 'spider-man',
-  );
+  const [avatarValue, setAvatarValue] = useState<string>(() => {
+    if (initialProfile?.avatarType === 'custom' && initialProfile.avatarValue) {
+      return initialProfile.avatarValue;
+    }
+    if (initialProfile?.avatarValue && unlockedIds.includes(initialProfile.avatarValue)) {
+      return initialProfile.avatarValue;
+    }
+    return fallbackUnlockedSprite;
+  });
   const [titles, setTitles] = useState<string[]>(initialProfile?.titles ?? []);
 
   const [checkingName, setCheckingName] = useState(false);
@@ -80,16 +97,18 @@ export function ProfileModal({
   const [copiedTag, setCopiedTag] = useState(false);
   const [titleCategory, setTitleCategory] = useState<string>('Todos');
 
-  // Show unlocked Avengers first, then remaining Avengers so player can pick any iconic sprite
-  const spriteChoices = useMemo(() => {
-    const unlockedSet = new Set(unlockedIds);
-    return [...ANIMALS].sort((a, b) => {
-      const au = unlockedSet.has(a.id) ? 0 : 1;
-      const bu = unlockedSet.has(b.id) ? 0 : 1;
-      if (au !== bu) return au - bu;
+  // Split Avengers into UNLOCKED (selectable as profile picture) and LOCKED (unlock in packs first!)
+  const { unlockedSprites, lockedSprites } = useMemo(() => {
+    const sortByRarityAndName = (a: (typeof ANIMALS)[number], b: (typeof ANIMALS)[number]) => {
+      const ra = RARITY_ORDER.indexOf(a.rarity);
+      const rb = RARITY_ORDER.indexOf(b.rarity);
+      if (ra !== rb) return rb - ra; // Rarest unlocked on top!
       return a.name.localeCompare(b.name, 'es');
-    });
-  }, [unlockedIds]);
+    };
+    const unlocked = ANIMALS.filter((a) => unlockedSet.has(a.id)).sort(sortByRarityAndName);
+    const locked = ANIMALS.filter((a) => !unlockedSet.has(a.id)).sort(sortByRarityAndName);
+    return { unlockedSprites: unlocked, lockedSprites: locked };
+  }, [unlockedSet]);
 
   // Real-time debounced Firestore uniqueness check for lowercase username!
   useEffect(() => {
@@ -189,10 +208,14 @@ export function ProfileModal({
     setSubmitError(null);
     setSubmitting(true);
     try {
+      const safeAvatarValue =
+        avatarType === 'sprite' && !unlockedSet.has(avatarValue)
+          ? fallbackUnlockedSprite
+          : avatarValue;
       await onSubmit({
         username,
         avatarType,
-        avatarValue,
+        avatarValue: safeAvatarValue,
         titles,
       });
       soundEngine.playAbility();
@@ -336,8 +359,8 @@ export function ProfileModal({
                     onClick={() => {
                       soundEngine.playClick();
                       setAvatarType('sprite');
-                      if (!ANIMALS.some((a) => a.id === avatarValue)) {
-                        setAvatarValue('spider-man');
+                      if (!unlockedSet.has(avatarValue)) {
+                        setAvatarValue(fallbackUnlockedSprite);
                       }
                     }}
                     className={`px-2 py-1 font-pixel text-[8px] rounded-sm border cursor-pointer ${
@@ -346,7 +369,7 @@ export function ProfileModal({
                         : 'bg-[#161E3B] text-slate-300 border-slate-600/50'
                     }`}
                   >
-                    SPRITE
+                    TUS VENGADORES ({unlockedSprites.length})
                   </button>
                   <button
                     type="button"
@@ -401,32 +424,63 @@ export function ProfileModal({
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5 max-h-36 sm:max-h-44 overflow-y-auto pr-1">
-                  {spriteChoices.map((char) => {
-                    const selected = avatarType === 'sprite' && avatarValue === char.id;
-                    return (
-                      <button
-                        key={char.id}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playClick();
-                          setAvatarType('sprite');
-                          setAvatarValue(char.id);
-                        }}
-                        title={char.name}
-                        className={`flex flex-col items-center p-1 rounded-sm border-2 transition-transform cursor-pointer ${
-                          selected
-                            ? 'bg-sky-500/30 border-amber-300 scale-105'
-                            : 'bg-[#131A34] border-slate-700/60 hover:border-sky-400/60'
-                        }`}
-                      >
-                        <PixelAnimalCanvas player={char} size={36} animate={selected} />
-                        <span className="text-[7px] text-slate-200 truncate w-full text-center mt-0.5">
-                          {char.name}
-                        </span>
-                      </button>
-                    );
-                  })}
+                <div className="max-h-40 sm:max-h-48 overflow-y-auto pr-1 space-y-2">
+                  <div>
+                    <div className="font-mono text-[9px] text-emerald-300 mb-1">
+                      DESBLOQUEADOS ({unlockedSprites.length}/{ANIMALS.length}) · Toca para equipar
+                    </div>
+                    <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
+                      {unlockedSprites.map((char) => {
+                        const selected = avatarType === 'sprite' && avatarValue === char.id;
+                        return (
+                          <button
+                            key={char.id}
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              setAvatarType('sprite');
+                              setAvatarValue(char.id);
+                            }}
+                            title={char.name}
+                            className={`flex flex-col items-center p-1 rounded-sm border-2 transition-transform cursor-pointer ${
+                              selected
+                                ? 'bg-sky-500/30 border-amber-300 scale-105'
+                                : 'bg-[#131A34] border-emerald-400/35 hover:border-sky-400/80'
+                            }`}
+                          >
+                            <PixelAnimalCanvas player={char} size={36} animate={selected} />
+                            <span className="text-[7px] text-slate-100 truncate w-full text-center mt-0.5">
+                              {char.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {lockedSprites.length > 0 && (
+                    <div className="pt-1.5 border-t border-slate-700/60">
+                      <div className="flex items-center gap-1 font-mono text-[9px] text-slate-400 mb-1">
+                        <Lock className="w-2.5 h-2.5" />
+                        <span>BLOQUEADOS ({lockedSprites.length}) · Desbloquéalos en sobres</span>
+                      </div>
+                      <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
+                        {lockedSprites.map((char) => (
+                          <div
+                            key={char.id}
+                            title={`Desbloquea a ${char.name} para usar su foto de perfil`}
+                            className="relative flex flex-col items-center p-1 rounded-sm border border-slate-800 bg-[#0B0F1F]/80 opacity-45 grayscale cursor-not-allowed select-none"
+                          >
+                            <PixelAnimalCanvas player={char} size={34} animate={false} />
+                            <Lock className="w-3 h-3 text-slate-300 absolute top-1 right-1 drop-shadow" />
+                            <span className="text-[7px] text-slate-400 truncate w-full text-center mt-0.5">
+                              {char.name}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

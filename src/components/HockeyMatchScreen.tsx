@@ -14,8 +14,16 @@ import {
   Check,
   Minus,
   Plus,
+  Sparkles,
 } from 'lucide-react';
 import { RARITY_META } from '../data/animals';
+import {
+  dealModifierDraft,
+  MODIFIER_CARD_BY_ID,
+  pickAiModifierFromDraft,
+  type ModifierCardDef,
+  type ModifierCardId,
+} from '../data/modifierCards';
 import type {
   AnimalPlayer,
   ControlButtonId,
@@ -32,6 +40,8 @@ import {
 import { drawAnimalHockeySprite, type SpriteAction } from '../game/pixelSpriteEngine';
 import { soundEngine } from '../game/soundEngine';
 import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
+import { ModifierCardView } from './ModifierCardView';
+import { ThorDoubleGoalsOverlay } from './ThorDoubleGoalsOverlay';
 
 interface HockeyMatchScreenProps {
   mode?: 'match' | 'training';
@@ -72,6 +82,7 @@ const CAM_VIEW_H = 670;
 
 const MATCH_TOTAL_SEC = 180; // 3:00 total
 const HALFTIME_SEC = 90; // 1:30 automatic break
+const FIRST_TO_GOALS = 3; // Match ends automatically when either team reaches 3+ goals!
 
 interface SkaterEntity {
   id: string;
@@ -237,6 +248,55 @@ export function HockeyMatchScreen({
     }
   }, [controlsLayout, editingControls]);
 
+  // Modifier Cards (1-of-3 pre-match draft + in-match CARTA pause/reveal + AI secret card)
+  const [playerDraftOptions, setPlayerDraftOptions] = useState<ModifierCardDef[]>(() =>
+    isTraining ? [] : dealModifierDraft(3),
+  );
+  const [cardDraftOpen, setCardDraftOpen] = useState<boolean>(() => !isTraining);
+  const [playerCard, setPlayerCard] = useState<ModifierCardDef | null>(null);
+  const [playerCardUsed, setPlayerCardUsed] = useState<boolean>(false);
+  const [aiCard, setAiCard] = useState<ModifierCardDef | null>(() =>
+    isTraining ? null : pickAiModifierFromDraft(dealModifierDraft(3)),
+  );
+  const [aiCardUsed, setAiCardUsed] = useState<boolean>(false);
+  const [cardReveal, setCardReveal] = useState<{
+    card: ModifierCardDef;
+    team: 'player' | 'ai';
+    openedAt: number;
+  } | null>(null);
+  const [thorBannerVisible, setThorBannerVisible] = useState<boolean>(false);
+
+  const playerCardRef = useRef<ModifierCardDef | null>(playerCard);
+  const playerCardUsedRef = useRef<boolean>(playerCardUsed);
+  const aiCardRef = useRef<ModifierCardDef | null>(aiCard);
+  const aiCardUsedRef = useRef<boolean>(aiCardUsed);
+  const cardRevealRef = useRef<typeof cardReveal>(cardReveal);
+  const cardRevealTimerRef = useRef<number | null>(null);
+  const thorTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    playerCardRef.current = playerCard;
+  }, [playerCard]);
+  useEffect(() => {
+    playerCardUsedRef.current = playerCardUsed;
+  }, [playerCardUsed]);
+  useEffect(() => {
+    aiCardRef.current = aiCard;
+  }, [aiCard]);
+  useEffect(() => {
+    aiCardUsedRef.current = aiCardUsed;
+  }, [aiCardUsed]);
+  useEffect(() => {
+    cardRevealRef.current = cardReveal;
+  }, [cardReveal]);
+
+  useEffect(() => {
+    return () => {
+      if (cardRevealTimerRef.current !== null) window.clearTimeout(cardRevealTimerRef.current);
+      if (thorTimerRef.current !== null) window.clearTimeout(thorTimerRef.current);
+    };
+  }, []);
+
   const activeLayout = editingControls ? draftLayout : controlsLayout;
   const [hudState, setHudState] = useState({
     clockSec: MATCH_TOTAL_SEC,
@@ -252,7 +312,11 @@ export function HockeyMatchScreen({
     controlledStamina: 100,
     hasPuck: false,
     lobMode: false,
-    goalBanner: null as { scorer: string; team: 'player' | 'ai' } | null,
+    doubleGoalsActive: false,
+    clockFrozen: false,
+    penaltyBanner: null as { kind: 'penalti' | 'penalti_campo'; team: 'player' | 'ai'; secLeft: number } | null,
+    activeModifiers: [] as Array<{ cardId: ModifierCardId; team: 'player' | 'ai'; secLeft: number }>,
+    goalBanner: null as { scorer: string; team: 'player' | 'ai'; pointsAwarded?: number } | null,
     setPieceBanner: null as { title: string; subtitle: string; team: 'player' | 'ai' } | null,
     refereeBanner: null as RefereeBanner | null,
   });
@@ -297,11 +361,24 @@ export function HockeyMatchScreen({
     playerGoals: number;
     aiGoals: number;
     goalFreezeUntil: number;
-    goalBanner: { scorer: string; team: 'player' | 'ai' } | null;
+    goalBanner: { scorer: string; team: 'player' | 'ai'; pointsAwarded?: number } | null;
     setPieceFreezeUntil: number;
     setPieceBanner: { title: string; subtitle: string; team: 'player' | 'ai'; expiresAt: number } | null;
     refereeBanner: RefereeBanner | null;
     refereeBusy: boolean;
+    doubleGoalsAnnounced: boolean;
+    activeModifiers: Array<{ cardId: ModifierCardId; team: 'player' | 'ai'; expiresAt: number }>;
+    clockFrozenUntil: number;
+    penaltyMode: null | {
+      kind: 'penalti' | 'penalti_campo';
+      team: 'player' | 'ai';
+      takerId: string;
+      gkId: string;
+      expiresAt: number;
+      aiShootAt: number;
+      shotFired: boolean;
+    };
+    aiCardNextCheckAt: number;
     camX: number;
     camY: number;
     // Input state
@@ -329,13 +406,14 @@ export function HockeyMatchScreen({
     halftimeOpen: boolean;
   } | null>(null);
 
-  // Sync React pause/halftime/portrait-lock/control-editor into simRef
+  // Sync React pause/halftime/portrait-lock/control-editor/card-draft/card-reveal into simRef
   useEffect(() => {
     if (simRef.current) {
-      simRef.current.paused = paused || forcePaused || editingControls;
+      simRef.current.paused =
+        paused || forcePaused || editingControls || cardDraftOpen || Boolean(cardReveal);
       simRef.current.halftimeOpen = halftimeOpen;
     }
-  }, [paused, forcePaused, halftimeOpen, editingControls]);
+  }, [paused, forcePaused, halftimeOpen, editingControls, cardDraftOpen, cardReveal]);
 
   // Build home positions for a side ('left' or 'right') using player's tactical Lineup coordinates!
   const computeHomePositions = useCallback(
@@ -608,6 +686,11 @@ export function HockeyMatchScreen({
       setPieceBanner: null,
       refereeBanner: null,
       refereeBusy: false,
+      doubleGoalsAnnounced: false,
+      activeModifiers: [],
+      clockFrozenUntil: 0,
+      penaltyMode: null,
+      aiCardNextCheckAt: performance.now() + 9000,
       camX: WORLD_W / 2,
       camY: WORLD_H / 2,
       keys: new Set(),
@@ -629,7 +712,7 @@ export function HockeyMatchScreen({
       totalPossessionTicks: 0,
       goalScorers: [],
       finished: false,
-      paused: false,
+      paused: !isTraining,
       halftimeOpen: false,
     };
   }, [playerTeam, aiTeam, computeHomePositions, isTraining]);
@@ -843,6 +926,16 @@ export function HockeyMatchScreen({
         speed *= shooter.data.ability.powerMult;
       }
 
+      // Modifier Card shot boosts (Cañón Gamma & Disco Fantasma)
+      const hasGammaShot = sim.activeModifiers.some(
+        (m) => m.cardId === 'canon_gamma' && m.team === shooter.team && now < m.expiresAt,
+      );
+      const hasGhostPuck = sim.activeModifiers.some(
+        (m) => m.cardId === 'disco_fantasma' && m.team === shooter.team && now < m.expiresAt,
+      );
+      if (hasGammaShot) speed *= 1.45;
+      else if (hasGhostPuck) speed *= 1.3;
+
       const wasCutbackFinish = now < shooter.receivedCrossUntil;
       shooter.receivedCrossUntil = 0;
 
@@ -859,19 +952,27 @@ export function HockeyMatchScreen({
       sim.puck.lastTouchName = shooter.data.name;
       sim.puck.shotOriginX = shooter.x;
       sim.puck.shotOriginY = shooter.y;
-      sim.puck.shotPower = isAbilityShot ? Math.min(1.25, clampedPower + 0.25) : clampedPower;
+      sim.puck.shotPower =
+        isAbilityShot || hasGammaShot || hasGhostPuck
+          ? Math.min(1.3, clampedPower + 0.25)
+          : clampedPower;
       sim.puck.shotAt = now;
-      sim.puck.shotWasCutback = wasCutbackFinish;
+      sim.puck.shotWasCutback = wasCutbackFinish || Boolean(sim.penaltyMode);
       sim.puck.passFromTeam = shooter.team;
       sim.puck.passFromX = shooter.x;
       sim.puck.passFromY = shooter.y;
       sim.puck.passFromTime = now;
 
+      if (sim.penaltyMode && sim.penaltyMode.takerId === shooter.id) {
+        sim.penaltyMode.shotFired = true;
+        sim.penaltyMode.expiresAt = Math.min(sim.penaltyMode.expiresAt, now + 1350);
+      }
+
       if (wasCutbackFinish && clampedPower > 0.32) {
         spawnParticles(shooter.x, shooter.y, '#FACC15', 14, 170);
       }
 
-      shooter.pickupLockUntil = now + 300;
+      shooter.pickupLockUntil = now + (hasGhostPuck ? 160 : 300);
       shooter.shootAnimUntil = now + 260;
 
       if (shooter.team === 'player') {
@@ -912,9 +1013,15 @@ export function HockeyMatchScreen({
       spawnParticles(
         sim.puck.x,
         sim.puck.y,
-        isAbilityShot && shooter.data.ability ? shooter.data.ability.color : '#E0F2FE',
-        isAbilityShot ? 16 : 8,
-        170,
+        hasGammaShot
+          ? '#22C55E'
+          : hasGhostPuck
+            ? '#818CF8'
+            : isAbilityShot && shooter.data.ability
+              ? shooter.data.ability.color
+              : '#E0F2FE',
+        isAbilityShot || hasGammaShot || hasGhostPuck ? 18 : 8,
+        180,
       );
     },
     [spawnParticles],
@@ -939,16 +1046,24 @@ export function HockeyMatchScreen({
       skater.tackleDirX = dx / len;
       skater.tackleDirY = dy / len;
       skater.tackleUntil = now + 380;
-      skater.tackleCooldownUntil = now + 1350;
+      const hasTotalPress = sim.activeModifiers.some(
+        (m) => m.cardId === 'presion_total' && m.team === skater.team && now < m.expiresAt,
+      );
+      const hasGiant = sim.activeModifiers.some(
+        (m) => m.cardId === 'modo_gigante' && m.team === skater.team && now < m.expiresAt,
+      );
+      skater.tackleCooldownUntil = now + (hasTotalPress ? 420 : 1350);
       skater.tackleHitDone = false;
       skater.facing = skater.tackleDirX >= 0 ? 1 : -1;
 
-      const lungeSpeed = 450 + skater.data.stats.speed * 2.5 + skater.data.stats.strength * 1.4;
+      const lungeSpeed =
+        (450 + skater.data.stats.speed * 2.5 + skater.data.stats.strength * 1.4) *
+        (hasGiant ? 1.25 : 1);
       skater.vx = skater.tackleDirX * lungeSpeed;
       skater.vy = skater.tackleDirY * lungeSpeed;
 
       soundEngine.playTackle();
-      spawnParticles(skater.x, skater.y + 14, '#BAE6FD', 10, 120);
+      spawnParticles(skater.x, skater.y + 14, hasGiant ? '#F59E0B' : '#BAE6FD', 10, 120);
     },
     [spawnParticles],
   );
@@ -1577,7 +1692,371 @@ export function HockeyMatchScreen({
     [spawnParticles],
   );
 
-  // Keyboard Listeners (PC: WASD + Arrows + Shift + Space + Q/E + Tab/C + J/K/X + Esc)
+  // ==================== 20 AVENGERS HOCKEY MODIFIER CARDS ENGINE ====================
+  const applyModifierEffect = useCallback(
+    (team: 'player' | 'ai', card: ModifierCardDef) => {
+      const sim = simRef.current;
+      if (!sim) return;
+      const now = performance.now();
+      const enemyTeam: 'player' | 'ai' = team === 'player' ? 'ai' : 'player';
+      const teamSide =
+        team === 'player' ? sim.playerSide : sim.playerSide === 'left' ? 'right' : 'left';
+      const ownGoalX = teamSide === 'left' ? GOAL_LINE_LEFT : GOAL_LINE_RIGHT;
+      const oppGoalX = teamSide === 'left' ? GOAL_LINE_RIGHT : GOAL_LINE_LEFT;
+      const attackDir = teamSide === 'left' ? 1 : -1;
+
+      // Register timed modifier (for HUD countdown + active gameplay buffs/debuffs)
+      if (card.durationSec > 0 && card.id !== 'penalti_campo') {
+        sim.activeModifiers = sim.activeModifiers.filter(
+          (m) => !(m.cardId === card.id && m.team === team),
+        );
+        sim.activeModifiers.push({
+          cardId: card.id,
+          team,
+          expiresAt: now + card.durationSec * 1000,
+        });
+      }
+
+      const teamOutfield = sim.skaters.filter(
+        (s) => s.team === team && !s.data.isGoalkeeper && now >= s.penalizedUntil,
+      );
+      const enemyOutfield = sim.skaters.filter(
+        (s) => s.team === enemyTeam && !s.data.isGoalkeeper && now >= s.penalizedUntil,
+      );
+      const enemyGk = sim.skaters.find((s) => s.team === enemyTeam && s.data.isGoalkeeper);
+
+      switch (card.id) {
+        case 'penalti':
+        case 'penalti_campo': {
+          const isFieldRun = card.id === 'penalti_campo';
+          const taker =
+            (team === 'player'
+              ? teamOutfield.find((s) => s.id === sim.controlledId)
+              : null) ??
+            [...teamOutfield].sort((a, b) => b.data.stats.shooting - a.data.stats.shooting)[0] ??
+            sim.skaters.find((s) => s.team === team && !s.data.isGoalkeeper);
+
+          if (taker && enemyGk) {
+            const spotX = isFieldRun ? WORLD_W / 2 : oppGoalX - attackDir * 290;
+            const spotY = WORLD_H / 2;
+
+            // Park all other skaters cleanly behind own line during 1v1 penalty/shootout
+            for (const s of sim.skaters) {
+              if (s.id === taker.id || s.id === enemyGk.id) continue;
+              s.vx = 0;
+              s.vy = 0;
+              if (!s.data.isGoalkeeper) {
+                const holdX = isFieldRun
+                  ? ownGoalX + attackDir * 260
+                  : ownGoalX + attackDir * 440;
+                s.x = holdX + (s.slotIdx - 2) * 32 * attackDir;
+                s.y = ICE_TOP + 130 + s.slotIdx * 135;
+              }
+            }
+
+            taker.x = spotX;
+            taker.y = spotY;
+            taker.vx = 0;
+            taker.vy = 0;
+            taker.stunUntil = 0;
+            taker.frozenUntil = 0;
+            taker.webbedUntil = 0;
+            taker.facing = attackDir;
+
+            enemyGk.x = oppGoalX - attackDir * 28;
+            enemyGk.y = WORLD_H / 2;
+            enemyGk.vx = 0;
+            enemyGk.vy = 0;
+            enemyGk.stunUntil = 0;
+            enemyGk.facing = (attackDir === 1 ? -1 : 1) as 1 | -1;
+
+            sim.puck.ownerId = taker.id;
+            sim.puck.x = taker.x + attackDir * 22;
+            sim.puck.y = taker.y + 6;
+            sim.puck.z = 0;
+            sim.puck.vx = 0;
+            sim.puck.vy = 0;
+            sim.puck.vz = 0;
+            sim.puck.trail = [];
+            sim.puck.lastTouchTeam = team;
+            sim.puck.lastTouchName = taker.data.name;
+
+            if (team === 'player') {
+              sim.controlledId = taker.id;
+              sim.mouseAiming = false;
+            }
+
+            sim.penaltyMode = {
+              kind: card.id,
+              team,
+              takerId: taker.id,
+              gkId: enemyGk.id,
+              expiresAt: now + (isFieldRun ? 7200 : 6200),
+              aiShootAt: now + (isFieldRun ? 2300 : 850),
+              shotFired: false,
+            };
+            spawnParticles(spotX, spotY, '#FACC15', 22, 200);
+          }
+          break;
+        }
+        case 'expulsion_rival': {
+          const target = [...enemyOutfield].sort(
+            (a, b) => b.data.stats.shooting - a.data.stats.shooting,
+          )[0];
+          if (target) {
+            target.penalizedUntil = now + 15000;
+            if (sim.puck.ownerId === target.id) sim.puck.ownerId = null;
+            spawnParticles(target.x, target.y, '#EF4444', 24, 210);
+          }
+          break;
+        }
+        case 'recarga_rapida': {
+          for (const s of teamOutfield) {
+            s.abilityCharge = Math.min(100, s.abilityCharge + 40);
+            spawnParticles(s.x, s.y, '#38BDF8', 10, 140);
+          }
+          break;
+        }
+        case 'sprint_infinito': {
+          for (const s of teamOutfield) {
+            s.stamina = 100;
+            spawnParticles(s.x, s.y, '#10B981', 10, 140);
+          }
+          break;
+        }
+        case 'muro_vibranium': {
+          const ownGk = sim.skaters.find((s) => s.team === team && s.data.isGoalkeeper);
+          if (ownGk) {
+            spawnParticles(ownGk.x, ownGk.y, '#A855F7', 22, 180);
+          }
+          break;
+        }
+        case 'hielo_cero': {
+          for (const rival of enemyOutfield) {
+            rival.frozenUntil = now + 6000;
+            rival.vx *= 0.25;
+            rival.vy *= 0.25;
+            spawnParticles(rival.x, rival.y, '#67E8F9', 16, 160);
+          }
+          sim.activeVfx.push({
+            kind: 'ring',
+            x: WORLD_W / 2,
+            y: WORLD_H / 2,
+            color: '#06B6D4',
+            radius: 420,
+            createdAt: now,
+            expiresAt: now + 700,
+          });
+          break;
+        }
+        case 'canon_gamma':
+        case 'disco_fantasma':
+        case 'gol_doble_carta':
+        case 'velocidad_luz': {
+          for (const s of teamOutfield) {
+            spawnParticles(s.x, s.y, card.accentColor, 12, 150);
+          }
+          break;
+        }
+        case 'robo_habilidad': {
+          for (const rival of enemyOutfield) {
+            rival.abilityCharge = 0;
+            spawnParticles(rival.x, rival.y, '#EC4899', 12, 140);
+          }
+          for (const s of teamOutfield) {
+            s.abilityCharge = Math.min(100, s.abilityCharge + 60);
+            spawnParticles(s.x, s.y, '#F472B6', 12, 140);
+          }
+          break;
+        }
+        case 'modo_gigante': {
+          for (const s of teamOutfield) {
+            s.shieldUntil = Math.max(s.shieldUntil, now + 15000);
+            spawnParticles(s.x, s.y, '#F59E0B', 14, 160);
+          }
+          break;
+        }
+        case 'terremoto_hielo': {
+          for (const rival of enemyOutfield) {
+            rival.stunUntil = now + 2200;
+            rival.vx = -attackDir * 220;
+            rival.vy = (Math.random() - 0.5) * 180;
+            if (sim.puck.ownerId === rival.id) {
+              sim.puck.ownerId = null;
+              sim.puck.vx = attackDir * 240;
+              sim.puck.vy = (Math.random() - 0.5) * 120;
+            }
+            spawnParticles(rival.x, rival.y, '#EA580C', 16, 190);
+          }
+          sim.activeVfx.push({
+            kind: 'ring',
+            x: sim.puck.x,
+            y: sim.puck.y,
+            color: '#EA580C',
+            radius: 340,
+            createdAt: now,
+            expiresAt: now + 680,
+          });
+          break;
+        }
+        case 'portero_aturdido': {
+          if (enemyGk) {
+            enemyGk.stunUntil = now + 900;
+            spawnParticles(enemyGk.x, enemyGk.y, '#F43F5E', 22, 190);
+          }
+          break;
+        }
+        case 'escudo_total': {
+          for (const s of teamOutfield) {
+            s.shieldUntil = Math.max(s.shieldUntil, now + 14000);
+            s.paralyzeShieldUntil = Math.max(s.paralyzeShieldUntil, now + 14000);
+            spawnParticles(s.x, s.y, '#2563EB', 14, 160);
+          }
+          break;
+        }
+        case 'telarana_trampa': {
+          const nearestRivals = [...enemyOutfield]
+            .sort(
+              (a, b) =>
+                Math.hypot(a.x - sim.puck.x, a.y - sim.puck.y) -
+                Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
+            )
+            .slice(0, 2);
+          for (const rival of nearestRivals) {
+            rival.webbedUntil = now + 5000;
+            spawnParticles(rival.x, rival.y, '#E2E8F0', 16, 150);
+          }
+          if (!sim.puck.ownerId && teamOutfield[0]) {
+            const closestAlly = [...teamOutfield].sort(
+              (a, b) =>
+                Math.hypot(a.x - sim.puck.x, a.y - sim.puck.y) -
+                Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
+            )[0];
+            if (closestAlly) {
+              const ang = Math.atan2(closestAlly.y - sim.puck.y, closestAlly.x - sim.puck.x);
+              sim.puck.vx = Math.cos(ang) * 420;
+              sim.puck.vy = Math.sin(ang) * 420;
+            }
+          }
+          break;
+        }
+        case 'tiro_habilidad_ya': {
+          for (const s of teamOutfield) {
+            s.abilityCharge = 100;
+            spawnParticles(s.x, s.y, '#EAB308', 14, 160);
+          }
+          break;
+        }
+        case 'reloj_congelado': {
+          sim.clockFrozenUntil = now + 15000;
+          spawnParticles(WORLD_W / 2, WORLD_H / 2, '#0EA5E9', 26, 210);
+          break;
+        }
+        case 'presion_total': {
+          for (const s of teamOutfield) {
+            s.tackleCooldownUntil = 0;
+            spawnParticles(s.x, s.y, '#E11D48', 12, 150);
+          }
+          break;
+        }
+      }
+
+      sim.setPieceBanner = {
+        title: `CARTA: ${card.name}`,
+        subtitle: `${team === 'player' ? 'ACTIVADA POR TÚ' : 'ACTIVADA POR LA IA'} · ${card.shortEffect}`,
+        team,
+        expiresAt: now + 2400,
+      };
+    },
+    [spawnParticles],
+  );
+
+  const closeCardRevealAndApply = useCallback(() => {
+    const current = cardRevealRef.current;
+    if (!current) return;
+    if (cardRevealTimerRef.current !== null) {
+      window.clearTimeout(cardRevealTimerRef.current);
+      cardRevealTimerRef.current = null;
+    }
+    cardRevealRef.current = null;
+    setCardReveal(null);
+    applyModifierEffect(current.team, current.card);
+    soundEngine.playWhistle();
+  }, [applyModifierEffect]);
+
+  const triggerModifierCard = useCallback(
+    (team: 'player' | 'ai') => {
+      if (isTraining) return;
+      const sim = simRef.current;
+      if (!sim || sim.finished || sim.halftimeOpen || cardRevealRef.current) return;
+
+      const card = team === 'player' ? playerCardRef.current : aiCardRef.current;
+      const alreadyUsed = team === 'player' ? playerCardUsedRef.current : aiCardUsedRef.current;
+      if (!card || alreadyUsed) return;
+
+      if (team === 'player') {
+        playerCardUsedRef.current = true;
+        setPlayerCardUsed(true);
+      } else {
+        aiCardUsedRef.current = true;
+        setAiCardUsed(true);
+      }
+
+      // Immediately pause the match for BOTH teams and reveal the card dramatically!
+      sim.paused = true;
+      sim.mouseAiming = false;
+      const revealObj = { card, team, openedAt: Date.now() };
+      cardRevealRef.current = revealObj;
+      setCardReveal(revealObj);
+      soundEngine.playAbility();
+      soundEngine.playGoalHorn();
+
+      if (cardRevealTimerRef.current !== null) {
+        window.clearTimeout(cardRevealTimerRef.current);
+      }
+      cardRevealTimerRef.current = window.setTimeout(() => {
+        closeCardRevealAndApply();
+      }, 2250);
+    },
+    [isTraining, closeCardRevealAndApply],
+  );
+
+  const handleSelectDraftCard = (card: ModifierCardDef) => {
+    soundEngine.playAbility();
+    playerCardRef.current = card;
+    setPlayerCard(card);
+    setCardDraftOpen(false);
+    soundEngine.playWhistle();
+  };
+
+  const resetModifierCardsForRematch = () => {
+    if (cardRevealTimerRef.current !== null) {
+      window.clearTimeout(cardRevealTimerRef.current);
+      cardRevealTimerRef.current = null;
+    }
+    if (thorTimerRef.current !== null) {
+      window.clearTimeout(thorTimerRef.current);
+      thorTimerRef.current = null;
+    }
+    setThorBannerVisible(false);
+    setCardReveal(null);
+    cardRevealRef.current = null;
+    if (isTraining) return;
+    const pOpts = dealModifierDraft(3);
+    const nextAi = pickAiModifierFromDraft(dealModifierDraft(3));
+    setPlayerDraftOptions(pOpts);
+    setPlayerCard(null);
+    playerCardRef.current = null;
+    setPlayerCardUsed(false);
+    playerCardUsedRef.current = false;
+    setAiCard(nextAi);
+    aiCardRef.current = nextAi;
+    setAiCardUsed(false);
+    aiCardUsedRef.current = false;
+    setCardDraftOpen(true);
+  };
+
+  // Keyboard Listeners (PC: WASD + Arrows + Shift + Space + Q/E + R + Tab/C + J/K/X + Esc)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const sim = simRef.current;
@@ -1585,7 +2064,7 @@ export function HockeyMatchScreen({
       const code = e.code;
 
       if (code === 'Escape' || code === 'KeyP') {
-        if (!sim.halftimeOpen && !sim.finished) {
+        if (!sim.halftimeOpen && !sim.finished && !cardDraftOpen && !cardRevealRef.current) {
           setPaused((prev) => !prev);
         }
         return;
@@ -1609,6 +2088,8 @@ export function HockeyMatchScreen({
       } else if (code === 'KeyQ' || code === 'KeyE') {
         const ctrl = sim.skaters.find((s) => s.id === sim.controlledId);
         if (ctrl) triggerUniqueAbility(ctrl);
+      } else if (code === 'KeyR') {
+        triggerModifierCard('player');
       } else if (code === 'Tab' || code === 'KeyC') {
         switchControlledPlayer();
       } else if (code === 'KeyJ' || code === 'Enter') {
@@ -1658,7 +2139,7 @@ export function HockeyMatchScreen({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [firePuck, triggerSlideTackle, triggerUniqueAbility, switchControlledPlayer]);
+  }, [firePuck, triggerSlideTackle, triggerUniqueAbility, switchControlledPlayer, triggerModifierCard, cardDraftOpen]);
 
   // Resume 2nd half after automatic 1:30 break (swaps rink sides & scoreboard!)
   const handleStartSecondHalf = () => {
@@ -1708,8 +2189,47 @@ export function HockeyMatchScreen({
       const inGoalFreeze = now < sim.goalFreezeUntil;
       const inSetPieceFreeze = now < sim.setPieceFreezeUntil;
 
+      const finishMatchNow = (curSim: NonNullable<typeof simRef.current>) => {
+        if (curSim.finished) return;
+        curSim.finished = true;
+        soundEngine.playWhistle();
+        const meta = RARITY_META[difficulty];
+        const won = curSim.playerGoals > curSim.aiGoals;
+        const draw = curSim.playerGoals === curSim.aiGoals;
+        const coinsEarned = won
+          ? meta.rewardWin + curSim.playerGoals * 15
+          : draw
+            ? Math.round((meta.rewardWin + meta.rewardLoss) / 2)
+            : meta.rewardLoss + curSim.playerGoals * 10;
+        const poss =
+          curSim.totalPossessionTicks > 0
+            ? Math.round((curSim.playerPossessionTicks / curSim.totalPossessionTicks) * 100)
+            : 50;
+
+        onFinishMatch({
+          playerGoals: curSim.playerGoals,
+          aiGoals: curSim.aiGoals,
+          difficulty,
+          playerTeam,
+          aiTeam,
+          shotsTaken: curSim.shotsTaken,
+          cleanTackles: curSim.cleanTackles,
+          foulsCommitted: curSim.foulsCommitted,
+          abilitiesUsed: curSim.abilitiesUsed,
+          possessionPct: poss,
+          goalScorers: curSim.goalScorers,
+          coinsEarned,
+        });
+      };
+
       if (activePlay) {
-        // 1. Match Clock & Automatic Halftime at 1:30 (skipped in free solo Training Mode!)
+        // Expire finished timed modifier cards & penalty mode
+        sim.activeModifiers = sim.activeModifiers.filter((m) => now < m.expiresAt);
+        if (sim.penaltyMode && now >= sim.penaltyMode.expiresAt) {
+          sim.penaltyMode = null;
+        }
+
+        // 1. Match Clock, Last-30s Thor GOLES x2 Announcement, AI Card Usage & Automatic Halftime
         if (!inGoalFreeze && !inSetPieceFreeze) {
           if (isTraining) {
             // Fast ability recharge in training so player can test every button freely!
@@ -1718,49 +2238,67 @@ export function HockeyMatchScreen({
               solo.abilityCharge = Math.min(100, solo.abilityCharge + dt * 32);
             }
           } else {
-            sim.clockSec -= dt;
+            // Tick clock unless RELOJ CONGELADO card is active
+            if (now >= sim.clockFrozenUntil) {
+              sim.clockSec -= dt;
+            }
+
+            // LAST 30 SECONDS OF 2ND HALF -> NON-BLOCKING THOR LIGHTNING "GOLES x2"!
+            if (sim.half === 2 && sim.clockSec <= 30 && !sim.doubleGoalsAnnounced) {
+              sim.doubleGoalsAnnounced = true;
+              soundEngine.playAbility();
+              setThorBannerVisible(true);
+              if (thorTimerRef.current !== null) window.clearTimeout(thorTimerRef.current);
+              thorTimerRef.current = window.setTimeout(() => {
+                setThorBannerVisible(false);
+              }, 2600);
+            }
+
+            // AI autonomous Modifier Card activation (pauses match & reveals AI's secret card!)
+            if (
+              !aiCardUsedRef.current &&
+              aiCardRef.current &&
+              !sim.penaltyMode &&
+              sim.clockSec < 156 &&
+              now >= sim.aiCardNextCheckAt
+            ) {
+              sim.aiCardNextCheckAt = now + 2600;
+              const aiTrailing = sim.aiGoals < sim.playerGoals;
+              const urgentLate = sim.half === 2 && sim.clockSec < 48;
+              const triggerChance = urgentLate
+                ? 0.55
+                : aiTrailing
+                  ? 0.34
+                  : sim.half === 2
+                    ? 0.25
+                    : 0.14;
+              if (Math.random() < triggerChance) {
+                triggerModifierCard('ai');
+                rafId = requestAnimationFrame(step);
+                return;
+              }
+            }
+
             if (!sim.halftimeTriggered && sim.clockSec <= HALFTIME_SEC) {
               sim.clockSec = HALFTIME_SEC;
               sim.halftimeTriggered = true;
               sim.halftimeOpen = true;
+              sim.penaltyMode = null;
               soundEngine.playWhistle();
               setHalftimeOpen(true);
             } else if (sim.clockSec <= 0) {
               sim.clockSec = 0;
-              sim.finished = true;
-              soundEngine.playWhistle();
-              const meta = RARITY_META[difficulty];
-              const won = sim.playerGoals > sim.aiGoals;
-              const draw = sim.playerGoals === sim.aiGoals;
-              const coinsEarned = won
-                ? meta.rewardWin + sim.playerGoals * 15
-                : draw
-                  ? Math.round((meta.rewardWin + meta.rewardLoss) / 2)
-                  : meta.rewardLoss + sim.playerGoals * 10;
-              const poss =
-                sim.totalPossessionTicks > 0
-                  ? Math.round((sim.playerPossessionTicks / sim.totalPossessionTicks) * 100)
-                  : 50;
-
-              onFinishMatch({
-                playerGoals: sim.playerGoals,
-                aiGoals: sim.aiGoals,
-                difficulty,
-                playerTeam,
-                aiTeam,
-                shotsTaken: sim.shotsTaken,
-                cleanTackles: sim.cleanTackles,
-                foulsCommitted: sim.foulsCommitted,
-                abilitiesUsed: sim.abilitiesUsed,
-                possessionPct: poss,
-                goalScorers: sim.goalScorers,
-                coinsEarned,
-              });
+              finishMatchNow(sim);
               return;
             }
           }
         } else if (inGoalFreeze && sim.goalBanner && now >= sim.goalFreezeUntil - 40) {
           sim.goalBanner = null;
+          // Automatic match finish as soon as any team reaches 3 goals!
+          if (!isTraining && (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS)) {
+            finishMatchNow(sim);
+            return;
+          }
           resetFaceoff(sim.playerSide);
         }
 
@@ -1819,11 +2357,45 @@ export function HockeyMatchScreen({
           const aiGoalX = sim.playerSide === 'left' ? GOAL_LINE_RIGHT : GOAL_LINE_LEFT;
 
           for (const s of sim.skaters) {
+            // Modifier Card team flags for this skater
+            const hasFastCharge = sim.activeModifiers.some(
+              (m) => m.cardId === 'recarga_rapida' && m.team === s.team && now < m.expiresAt,
+            );
+            const hasInfSprint = sim.activeModifiers.some(
+              (m) => m.cardId === 'sprint_infinito' && m.team === s.team && now < m.expiresAt,
+            );
+            const hasLightSpeed = sim.activeModifiers.some(
+              (m) => m.cardId === 'velocidad_luz' && m.team === s.team && now < m.expiresAt,
+            );
+            const hasGiantMode = sim.activeModifiers.some(
+              (m) => m.cardId === 'modo_gigante' && m.team === s.team && now < m.expiresAt,
+            );
+            const hasTotalPress = sim.activeModifiers.some(
+              (m) => m.cardId === 'presion_total' && m.team === s.team && now < m.expiresAt,
+            );
+            const enemyTeamOfS: 'player' | 'ai' = s.team === 'player' ? 'ai' : 'player';
+            const gkDazedByRival =
+              s.data.isGoalkeeper &&
+              sim.activeModifiers.some(
+                (m) => m.cardId === 'portero_aturdido' && m.team === enemyTeamOfS && now < m.expiresAt,
+              );
+
             // Passive ability trickle (outfield players only; goalkeepers have no active ability)
             if (!s.data.isGoalkeeper && s.data.ability) {
-              s.abilityCharge = Math.min(100, s.abilityCharge + dt * 2.1);
+              s.abilityCharge = Math.min(100, s.abilityCharge + dt * (hasFastCharge ? 6.8 : 2.1));
             } else {
               s.abilityCharge = 0;
+            }
+
+            // During active PENALTI / PENALTI EN CARRERA, non-participating skaters wait cleanly
+            if (
+              sim.penaltyMode &&
+              s.id !== sim.penaltyMode.takerId &&
+              s.id !== sim.penaltyMode.gkId
+            ) {
+              s.vx *= 0.78;
+              s.vy *= 0.78;
+              continue;
             }
 
             // Penalty box timeout (player sits out on sideline briefly)
@@ -1882,12 +2454,15 @@ export function HockeyMatchScreen({
 
             // Stat-driven speed calculation (Goalkeepers have elite lateral crease speed even at Lv.1!)
             const baseSpeedStat = s.data.isGoalkeeper
-              ? (s.data.gkStats?.speed ?? s.data.stats.speed)
+              ? Math.max(25, (s.data.gkStats?.speed ?? s.data.stats.speed) - (gkDazedByRival ? 35 : 0))
               : s.data.stats.speed;
             let maxSpeed = s.data.isGoalkeeper
               ? 248 + baseSpeedStat * 1.95
               : 168 + baseSpeedStat * 2.15;
             if (isSpeedAbility) maxSpeed *= 1.34;
+            if (hasLightSpeed) maxSpeed *= 1.32;
+            if (hasGiantMode) maxSpeed *= 1.14;
+            if (hasTotalPress) maxSpeed *= 1.2;
             if (isFrozen) maxSpeed *= 0.38;
             if (isWebbed) maxSpeed *= 0.34;
 
@@ -1895,7 +2470,27 @@ export function HockeyMatchScreen({
             let moveY = 0;
             let wantSprint = false;
 
+            // AI Penalty / Shootout taker logic!
             if (
+              sim.penaltyMode &&
+              sim.penaltyMode.team === 'ai' &&
+              sim.penaltyMode.takerId === s.id &&
+              !sim.penaltyMode.shotFired
+            ) {
+              const targetGoalX = sim.playerSide === 'left' ? GOAL_LINE_LEFT : GOAL_LINE_RIGHT;
+              if (sim.penaltyMode.kind === 'penalti_campo') {
+                moveX = targetGoalX - s.x;
+                moveY = WORLD_H / 2 + Math.sin(now / 260) * 95 - s.y;
+                wantSprint = true;
+              }
+              if (
+                sim.puck.ownerId === s.id &&
+                (now >= sim.penaltyMode.aiShootAt || Math.abs(targetGoalX - s.x) < 250)
+              ) {
+                const aimY = WORLD_H / 2 + (Math.random() < 0.5 ? -58 : 58);
+                firePuck(s, targetGoalX - s.x, aimY - s.y, 0.94, Math.random() < 0.3);
+              }
+            } else if (
               s.id === sim.controlledId &&
               (!s.data.isGoalkeeper || sim.puck.ownerId === s.id) &&
               !isStunned &&
@@ -1936,7 +2531,16 @@ export function HockeyMatchScreen({
 
               if (s.data.isGoalkeeper) {
                 // ==================== ELITE SMART GOALKEEPER AI (VELOCIDAD / PARADA / REFLEJOS) ====================
-                const gkStats = s.data.gkStats ?? { speed: 60, diving: 60, reflexes: 60 };
+                const rawGk = s.data.gkStats ?? { speed: 60, diving: 60, reflexes: 60 };
+                const hasVibraniumWall = sim.activeModifiers.some(
+                  (m) => m.cardId === 'muro_vibranium' && m.team === s.team && now < m.expiresAt,
+                );
+                const gkModDelta = (hasVibraniumWall ? 35 : 0) - (gkDazedByRival ? 35 : 0);
+                const gkStats = {
+                  speed: Math.max(25, Math.min(110, rawGk.speed + gkModDelta)),
+                  diving: Math.max(25, Math.min(115, rawGk.diving + gkModDelta)),
+                  reflexes: Math.max(25, Math.min(115, rawGk.reflexes + gkModDelta)),
+                };
                 const puckSpd = Math.hypot(sim.puck.vx, sim.puck.vy);
                 const distToPuck = Math.hypot(sim.puck.x - s.x, sim.puck.y - s.y);
                 const puckDistToGoal = Math.hypot(
@@ -2609,8 +3213,13 @@ export function HockeyMatchScreen({
               }
             }
 
-            // Apply sprint stamina
-            if (wantSprint && s.stamina > 8 && Math.hypot(moveX, moveY) > 0.1) {
+            // Apply sprint stamina (SPRINT INFINITO card keeps stamina locked at 100%!)
+            if (hasInfSprint) {
+              s.stamina = 100;
+              if (Math.hypot(moveX, moveY) > 0.1) {
+                maxSpeed *= 1.34;
+              }
+            } else if (wantSprint && s.stamina > 8 && Math.hypot(moveX, moveY) > 0.1) {
               maxSpeed *= 1.34;
               s.stamina = Math.max(0, s.stamina - dt * 34);
             } else {
@@ -2900,8 +3509,19 @@ export function HockeyMatchScreen({
                   ? 'ai'
                   : 'player';
 
-              if (scoringTeam === 'player') sim.playerGoals += 1;
-              else sim.aiGoals += 1;
+              const isLast30Double = !isTraining && sim.half === 2 && sim.clockSec <= 30;
+              const hasDoubleCard =
+                !isTraining &&
+                sim.activeModifiers.some(
+                  (m) => m.cardId === 'gol_doble_carta' && m.team === scoringTeam && now < m.expiresAt,
+                );
+              const pointsAwarded =
+                isLast30Double && hasDoubleCard ? 3 : isLast30Double || hasDoubleCard ? 2 : 1;
+
+              if (scoringTeam === 'player') sim.playerGoals += pointsAwarded;
+              else sim.aiGoals += pointsAwarded;
+
+              sim.penaltyMode = null;
 
               // Charge unique abilities for the scoring team!
               for (const sk of sim.skaters) {
@@ -2918,12 +3538,15 @@ export function HockeyMatchScreen({
                     : aiTeam[0].name;
 
               sim.goalScorers.push({
-                playerName: scorerName,
+                playerName: pointsAwarded > 1 ? `${scorerName} (x${pointsAwarded})` : scorerName,
                 team: scoringTeam,
                 clock: formatClock(sim.clockSec),
               });
-              sim.goalBanner = { scorer: scorerName, team: scoringTeam };
-              sim.goalFreezeUntil = now + 2200;
+              sim.goalBanner = { scorer: scorerName, team: scoringTeam, pointsAwarded };
+              const reachedGoalLimit =
+                !isTraining &&
+                (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS);
+              sim.goalFreezeUntil = now + (reachedGoalLimit ? 1550 : 2200);
               puck.vx *= 0.15;
               puck.vy *= 0.15;
               soundEngine.playGoalHorn();
@@ -3644,6 +4267,22 @@ export function HockeyMatchScreen({
           controlledStamina: Math.floor(controlled.stamina),
           hasPuck: sim.puck.ownerId === controlled.id,
           lobMode: sim.lobToggle,
+          doubleGoalsActive: !isTraining && sim.half === 2 && sim.clockSec <= 30,
+          clockFrozen: now < sim.clockFrozenUntil,
+          penaltyBanner: sim.penaltyMode
+            ? {
+                kind: sim.penaltyMode.kind,
+                team: sim.penaltyMode.team,
+                secLeft: Math.max(0, Math.ceil((sim.penaltyMode.expiresAt - now) / 1000)),
+              }
+            : null,
+          activeModifiers: sim.activeModifiers
+            .filter((m) => now < m.expiresAt)
+            .map((m) => ({
+              cardId: m.cardId,
+              team: m.team,
+              secLeft: Math.max(1, Math.ceil((m.expiresAt - now) / 1000)),
+            })),
           goalBanner: sim.goalBanner,
           setPieceBanner: sim.setPieceBanner
             ? {
@@ -3669,6 +4308,7 @@ export function HockeyMatchScreen({
     onFinishMatch,
     resetFaceoff,
     triggerSetPiece,
+    triggerModifierCard,
     firePuck,
     triggerSlideTackle,
     triggerUniqueAbility,
@@ -3955,8 +4595,8 @@ export function HockeyMatchScreen({
             compact ? 'px-2 pt-1.5' : 'px-3 pt-2.5 sm:px-5 sm:pt-3'
           }`}
         >
-          {/* Left Control Hint / Mode Toggle */}
-          <div className="pointer-events-auto flex items-center gap-1.5">
+          {/* Left Control Hint / Mode Toggle + CARTA Button */}
+          <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
             <button
               onClick={() => setIsTouchMode((v) => !v)}
               title="Cambiar vista controles Táctil / PC"
@@ -3967,6 +4607,49 @@ export function HockeyMatchScreen({
               <Gamepad2 className="w-3.5 h-3.5 text-amber-400" />
               <span className="hidden sm:inline">{isTouchMode ? 'MÓVIL' : 'PC'}</span>
             </button>
+
+            {!isTraining && playerCard && (
+              <button
+                type="button"
+                disabled={playerCardUsed || cardDraftOpen || Boolean(cardReveal)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  triggerModifierCard('player');
+                }}
+                title={
+                  playerCardUsed
+                    ? 'Carta ya usada en este partido'
+                    : `${playerCard.name}: ${playerCard.description} (Tecla R)`
+                }
+                className={`flex items-center gap-1.5 rounded-sm border-2 transition-all ${
+                  compact ? 'px-2 py-1' : 'px-2.5 py-1.5 sm:px-3'
+                } ${
+                  playerCardUsed
+                    ? 'bg-slate-900/80 border-slate-600/60 text-slate-400 cursor-not-allowed opacity-70'
+                    : 'bg-gradient-to-r from-[#DC2626] via-[#1D4ED8] to-[#0F172A] hover:brightness-115 border-white text-white shadow-[0_0_16px_rgba(56,189,248,0.55)] cursor-pointer animate-pulse'
+                }`}
+              >
+                <Sparkles
+                  className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} ${
+                    playerCardUsed ? 'text-slate-500' : 'text-amber-300'
+                  } shrink-0`}
+                />
+                <div className="text-left leading-none">
+                  <div className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                    {playerCardUsed ? 'CARTA USADA' : 'CARTA'}
+                  </div>
+                  {!playerCardUsed && (
+                    <div
+                      className={`font-mono font-bold text-amber-200 truncate mt-0.5 ${
+                        compact ? 'text-[7px] max-w-[72px]' : 'text-[9px] max-w-[115px]'
+                      }`}
+                    >
+                      {playerCard.name}
+                    </div>
+                  )}
+                </div>
+              </button>
+            )}
 
             {isTraining && (
               <button
@@ -4005,69 +4688,116 @@ export function HockeyMatchScreen({
               </span>
             </div>
           ) : (
-            <div className="flex items-center bg-[#101326]/95 border-2 border-amber-400/60 rounded-sm shadow-xl overflow-hidden">
-              <div
-                className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
-                  hudState.playerSide === 'left' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
-                }`}
-              >
-                <span
-                  className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
-                    hudState.playerSide === 'left' ? 'text-emerald-300' : 'text-rose-300'
-                  }`}
-                >
-                  {leftTeamLabel}
-                </span>
-                <span
-                  className={`font-pixel text-white tabular-nums ${
-                    compact ? 'text-sm' : 'text-lg sm:text-2xl'
-                  }`}
-                >
-                  {leftTeamScore}
-                </span>
-              </div>
-
-              <div
-                className={`text-center border-x border-amber-400/30 ${
-                  compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1'
-                }`}
-              >
+            <div className="flex flex-col items-center gap-1">
+              <div className="flex items-center bg-[#101326]/95 border-2 border-amber-400/60 rounded-sm shadow-xl overflow-hidden">
                 <div
-                  className={`font-mono font-bold text-amber-300 tabular-nums leading-none ${
-                    compact ? 'text-xs' : 'text-base sm:text-xl'
+                  className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
+                    hudState.playerSide === 'left' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
                   }`}
                 >
-                  {formatClock(hudState.clockSec)}
+                  <span
+                    className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
+                      hudState.playerSide === 'left' ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {leftTeamLabel}
+                  </span>
+                  <span
+                    className={`font-pixel text-white tabular-nums ${
+                      compact ? 'text-sm' : 'text-lg sm:text-2xl'
+                    }`}
+                  >
+                    {leftTeamScore}
+                  </span>
                 </div>
-                <div className={`font-mono text-slate-300/85 mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
-                  {hudState.half}ª PARTE
+
+                <div
+                  className={`text-center border-x border-amber-400/30 ${
+                    compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1'
+                  } ${hudState.clockFrozen ? 'bg-sky-900/60' : ''}`}
+                >
+                  <div
+                    className={`font-mono font-bold tabular-nums leading-none ${
+                      compact ? 'text-xs' : 'text-base sm:text-xl'
+                    } ${
+                      hudState.clockFrozen
+                        ? 'text-cyan-300'
+                        : hudState.doubleGoalsActive
+                          ? 'text-yellow-300'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {hudState.clockFrozen ? '❄ ' : ''}
+                    {formatClock(hudState.clockSec)}
+                  </div>
+                  <div
+                    className={`font-mono text-slate-300/85 mt-0.5 ${
+                      compact ? 'text-[7px]' : 'text-[9px]'
+                    }`}
+                  >
+                    {hudState.half}ª PARTE · A {FIRST_TO_GOALS} GOLES
+                  </div>
+                </div>
+
+                <div
+                  className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
+                    hudState.playerSide === 'right' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
+                  }`}
+                >
+                  <span
+                    className={`font-pixel text-white tabular-nums ${
+                      compact ? 'text-sm' : 'text-lg sm:text-2xl'
+                    }`}
+                  >
+                    {rightTeamScore}
+                  </span>
+                  <span
+                    className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
+                      hudState.playerSide === 'right' ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {rightTeamLabel}
+                  </span>
                 </div>
               </div>
 
-              <div
-                className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
-                  hudState.playerSide === 'right' ? 'bg-emerald-600/35' : 'bg-rose-600/35'
-                }`}
-              >
-                <span
-                  className={`font-pixel text-white tabular-nums ${
-                    compact ? 'text-sm' : 'text-lg sm:text-2xl'
-                  }`}
-                >
-                  {rightTeamScore}
-                </span>
-                <span
-                  className={`font-pixel ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'} ${
-                    hudState.playerSide === 'right' ? 'text-emerald-300' : 'text-rose-300'
-                  }`}
-                >
-                  {rightTeamLabel}
-                </span>
+              {/* Active rule & modifier status pills right under scoreboard */}
+              <div className="flex items-center justify-center gap-1 flex-wrap max-w-[360px]">
+                {hudState.doubleGoalsActive && (
+                  <span className="px-2 py-0.5 bg-gradient-to-r from-sky-500 to-amber-400 text-slate-950 font-pixel text-[8px] rounded-xs border border-white shadow">
+                    ⚡ GOLES x2
+                  </span>
+                )}
+                {hudState.clockFrozen && (
+                  <span className="px-2 py-0.5 bg-cyan-500/90 text-slate-950 font-pixel text-[8px] rounded-xs border border-white">
+                    ❄ RELOJ CONGELADO
+                  </span>
+                )}
+                {hudState.penaltyBanner && (
+                  <span className="px-2 py-0.5 bg-rose-600 text-white font-pixel text-[8px] rounded-xs border border-amber-300">
+                    🎯 {hudState.penaltyBanner.kind === 'penalti' ? 'PENALTI 1v1' : 'PENALTI EN CARRERA'} · {hudState.penaltyBanner.secLeft}s
+                  </span>
+                )}
+                {hudState.activeModifiers.map((m) => {
+                  const def = MODIFIER_CARD_BY_ID[m.cardId];
+                  return (
+                    <span
+                      key={`${m.team}-${m.cardId}`}
+                      className={`px-1.5 py-0.5 font-mono font-bold text-[9px] rounded-xs border ${
+                        m.team === 'player'
+                          ? 'bg-emerald-950/90 border-emerald-400 text-emerald-200'
+                          : 'bg-rose-950/90 border-rose-400 text-rose-200'
+                      }`}
+                    >
+                      {m.team === 'player' ? 'TÚ' : 'IA'}: {def.name} ({m.secLeft}s)
+                    </span>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {/* Right Action: Pause (Match) OR Recall Puck + Exit (Training) */}
+          {/* Right Action: Pause + AI Card Status (Match) OR Recall Puck + Exit (Training) */}
           <div className="pointer-events-auto flex items-center gap-1.5">
             {isTraining ? (
               <>
@@ -4099,19 +4829,33 @@ export function HockeyMatchScreen({
                 </button>
               </>
             ) : (
-              <button
-                onClick={() => {
-                  soundEngine.playClick();
-                  setPaused((p) => !p);
-                }}
-                aria-label="Pausar partido"
-                className={`flex items-center gap-1 bg-[#101326]/92 hover:bg-[#1E2547] border border-amber-400/45 text-amber-100 rounded-sm cursor-pointer ${
-                  compact ? 'px-2 py-1' : 'px-3 py-2'
-                }`}
-              >
-                <Pause className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-                <span className="hidden sm:inline font-pixel text-[10px]">PAUSA</span>
-              </button>
+              <>
+                {aiCard && (
+                  <div
+                    className={`hidden md:flex items-center gap-1 px-2 py-1.5 rounded-sm border font-mono text-[10px] ${
+                      aiCardUsed
+                        ? 'bg-slate-900/75 border-slate-700 text-slate-400'
+                        : 'bg-rose-950/85 border-rose-400/60 text-rose-200'
+                    }`}
+                  >
+                    <Sparkles className="w-3 h-3 text-rose-300" />
+                    <span>{aiCardUsed ? 'IA: USADA' : 'IA: CARTA SECRETA'}</span>
+                  </div>
+                )}
+                <button
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setPaused((p) => !p);
+                  }}
+                  aria-label="Pausar partido"
+                  className={`flex items-center gap-1 bg-[#101326]/92 hover:bg-[#1E2547] border border-amber-400/45 text-amber-100 rounded-sm cursor-pointer ${
+                    compact ? 'px-2 py-1' : 'px-3 py-2'
+                  }`}
+                >
+                  <Pause className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                  <span className="hidden sm:inline font-pixel text-[10px]">PAUSA</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -4283,6 +5027,9 @@ export function HockeyMatchScreen({
         </div>
       )}
 
+      {/* ==================== THOR LAST-30s NON-BLOCKING "GOLES x2" OVERLAY ==================== */}
+      <ThorDoubleGoalsOverlay visible={thorBannerVisible} />
+
       {/* ==================== GOAL CELEBRATION BANNER ==================== */}
       {hudState.goalBanner && (
         <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
@@ -4294,11 +5041,19 @@ export function HockeyMatchScreen({
             }`}
           >
             <div className="font-pixel text-3xl sm:text-5xl text-amber-300 tracking-wider">
-              ¡GOOOOL!
+              {hudState.goalBanner.pointsAwarded && hudState.goalBanner.pointsAwarded > 1
+                ? `¡GOOOOL x${hudState.goalBanner.pointsAwarded}!`
+                : '¡GOOOOL!'}
             </div>
             <div className="font-pixel text-xs sm:text-sm text-white mt-2">
               {hudState.goalBanner.scorer}
             </div>
+            {!isTraining &&
+              (hudState.playerGoals >= FIRST_TO_GOALS || hudState.aiGoals >= FIRST_TO_GOALS) && (
+                <div className="font-pixel text-[10px] sm:text-xs text-emerald-300 mt-2 tracking-wide">
+                  ¡FIN DEL PARTIDO · {FIRST_TO_GOALS} GOLES ALCANZADOS!
+                </div>
+              )}
           </div>
         </div>
       )}
@@ -4400,7 +5155,7 @@ export function HockeyMatchScreen({
             {!compact &&
               (!isTouchMode ? (
                 <div className="mt-1.5 text-[10px] text-slate-300/85 leading-snug">
-                  WASD/Flechas mover · Clic Izq/J tirar · Clic Der/X cancelar · K elevar · Shift sprint · Espacio racha · Q habilidad · Tab cambiar
+                  WASD/Flechas mover · Clic Izq/J tirar · Clic Der/X cancelar · K elevar · Shift sprint · Espacio racha · Q habilidad · R carta · Tab cambiar
                 </div>
               ) : (
                 <div className="mt-1.5 text-[10px] text-slate-300/85">
@@ -4679,8 +5434,69 @@ export function HockeyMatchScreen({
         </div>
       )}
 
+      {/* ==================== PRE-MATCH 1-OF-3 MODIFIER CARD DRAFT MODAL ==================== */}
+      {cardDraftOpen && !isTraining && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#040915]/90 backdrop-blur-xs overflow-y-auto">
+          <div className="w-full max-w-3xl bg-gradient-to-b from-[#0E1832] to-[#081022] border-2 border-red-500/80 rounded-sm p-3 sm:p-5 text-center shadow-[0_0_50px_rgba(37,99,235,0.45)]">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-red-600/90 border border-white/80 rounded-xs mb-1.5">
+              <Sparkles className="w-3 h-3 text-amber-300" />
+              <span className="font-pixel text-[8px] sm:text-[9px] text-white tracking-wider">
+                AVENGERS HOCKEY · CARTAS MODIFICADORAS
+              </span>
+            </div>
+            <h2 className="font-pixel text-sm sm:text-xl text-white">
+              ELIGE 1 CARTA PARA EL PARTIDO
+            </h2>
+            <p className="text-[11px] sm:text-xs text-sky-200/85 mt-1 mb-3">
+              Actívala cuando quieras pulsando <span className="font-bold text-amber-300">CARTA</span> (o tecla <span className="font-bold text-amber-300">R</span>). ¡La IA también ha elegido 1 carta secreta · Primero a {FIRST_TO_GOALS} goles gana!
+            </p>
+
+            <div className="flex flex-wrap items-stretch justify-center gap-2.5 sm:gap-4">
+              {playerDraftOptions.map((card) => (
+                <ModifierCardView
+                  key={card.id}
+                  card={card}
+                  compact={compact}
+                  selectable
+                  onClick={() => handleSelectDraftCard(card)}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== DRAMATIC PAUSE & REVEAL MODAL WHEN ANY CARD IS PLAYED ==================== */}
+      {cardReveal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-950/88 backdrop-blur-xs">
+          <div className="flex flex-col items-center text-center max-w-md w-full space-y-3">
+            <div
+              className={`px-4 py-1.5 border-2 rounded-xs font-pixel text-[10px] sm:text-xs tracking-wider shadow-xl ${
+                cardReveal.team === 'player'
+                  ? 'bg-emerald-500 border-white text-slate-950'
+                  : 'bg-rose-600 border-amber-300 text-white'
+              }`}
+            >
+              {cardReveal.team === 'player'
+                ? '¡ACTIVAS TU CARTA MODIFICADORA!'
+                : '¡LA IA REVELA SU CARTA SECRETA!'}
+            </div>
+
+            <ModifierCardView card={cardReveal.card} dramatic compact={compact} />
+
+            <button
+              type="button"
+              onClick={closeCardRevealAndApply}
+              className="px-5 py-2 font-pixel text-[10px] sm:text-xs bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-white rounded-sm shadow-lg cursor-pointer"
+            >
+              ¡ACTIVAR Y SEGUIR!
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ==================== PAUSE MODAL ==================== */}
-      {paused && !halftimeOpen && (
+      {paused && !halftimeOpen && !cardDraftOpen && !cardReveal && (
         <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
           <div className="w-full max-w-sm bg-[#0D1E34] border-2 border-sky-400/70 rounded-sm p-6 text-center space-y-3 shadow-2xl">
             <h2 className="font-pixel text-xl text-white mb-2">PARTIDO EN PAUSA</h2>
@@ -4698,6 +5514,7 @@ export function HockeyMatchScreen({
               onClick={() => {
                 soundEngine.playClick();
                 initSimulation();
+                resetModifierCardsForRematch();
                 setPaused(false);
                 setHalftimeOpen(false);
               }}

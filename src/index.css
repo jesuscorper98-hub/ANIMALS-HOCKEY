@@ -180,3 +180,72 @@
   animation: spinSlowRays 12s linear infinite;
 }
 
+/* ==================== THOR x2 LIGHTNING BANNER & MODIFIER CARD REVEAL ==================== */
+@keyframes thorBannerInOut {
+  0% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.86);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.03);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  86% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.95);
+  }
+}
+
+@keyframes thorSparkPulse {
+  0%, 100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.95));
+  }
+  50% {
+    opacity: 0.78;
+    filter: drop-shadow(0 0 18px rgba(250, 204, 21, 0.98));
+  }
+}
+
+@keyframes cardFlipReveal {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) rotateY(96deg) scale(0.55) translateY(28px);
+    filter: brightness(2.2);
+  }
+  55% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(-10deg) scale(1.07) translateY(-4px);
+    filter: brightness(1.3);
+  }
+  80% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(4deg) scale(0.98) translateY(0);
+    filter: brightness(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(0deg) scale(1) translateY(0);
+    filter: brightness(1);
+  }
+}
+
+.animate-thor-banner {
+  animation: thorBannerInOut 2.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-thor-spark {
+  animation: thorSparkPulse 0.32s ease-in-out infinite;
+}
+
+.animate-card-flip-in {
+  animation: cardFlipReveal 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

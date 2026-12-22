@@ -176,12 +176,36 @@
         }
       },
       "required": ["uid", "playerTag", "createdAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted Firestore admin role document granting access to the in-game Admin Panel.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
     }
   },
   "firestore": {
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserAccount" },
-      "description": "Owner-only player profile, unique #ID, and full cross-device Avengers Hockey progress."
+      "description": "Owner-only and admin-managed player profile, unique #ID, and full cross-device Avengers Hockey progress."
     },
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameClaim" },
@@ -190,6 +214,10 @@
     "/playerTags/{tagId}": {
       "schema": { "$ref": "#/entities/PlayerTagClaim" },
       "description": "Single-document permanent registry enforcing globally unique #123456 player IDs."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Admin-only registry of elevated administrator UIDs."
     }
   }
 }
