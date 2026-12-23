@@ -40,7 +40,7 @@ service cloud.firestore {
     }
 
     function isValidGuestId(id) {
-      return id is string && id.size() >= 12 && id.size() <= 48 && id.matches('^guest_[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 12 && id.size() <= 48 && id[0:6] == 'guest_';
     }
 
     function isValidUsernameId(uname) {
@@ -111,14 +111,15 @@ service cloud.firestore {
           'playerId', 'playerTag', 'username', 'avatarType',
           'avatarValue', 'isGuest', 'lineup', 'characterLevels'
         ])
-        && isValidId(p.playerId)
-        && isValidPlayerTag(p.playerTag)
-        && isValidUsernameId(p.username)
+        && p.playerId is string && p.playerId.size() >= 1 && p.playerId.size() <= 128
+        && p.playerTag is string && p.playerTag.size() == 7 && p.playerTag[0:1] == '#'
+        && p.username is string && p.username.size() >= 3 && p.username.size() <= 20
         && p.avatarType is string && p.avatarType in ['sprite', 'custom']
         && p.avatarValue is string && p.avatarValue.size() >= 1 && p.avatarValue.size() <= 45000
         && p.isGuest is bool
-        && (!p.isGuest || (isValidGuestId(p.playerId) && p.avatarType == 'sprite' && p.avatarValue.size() <= 64 && p.username.matches('^invitado_[0-9]{6}$')))
-        && isValidLineup(p.lineup)
+        && (!p.isGuest || (p.playerId.size() >= 12 && p.playerId.size() <= 48 && p.playerId[0:6] == 'guest_' && p.avatarType == 'sprite' && p.avatarValue.size() <= 64 && p.username.size() == 15 && p.username[0:9] == 'invitado_'))
+        && p.lineup is list && p.lineup.size() >= 1 && p.lineup.size() <= 5
+        && p.lineup[0] is map && p.lineup[0].playerId is string && p.lineup[0].x is number && p.lineup[0].y is number
         && p.characterLevels is map;
     }
 
@@ -201,14 +202,14 @@ service cloud.firestore {
           'matchedRole', 'heartbeatMs', 'createdAt', 'updatedAt'
         ])
         && data.playerId == playerId
-        && isValidId(data.playerId)
-        && isValidPlayerTag(data.playerTag)
-        && isValidUsernameId(data.username)
+        && data.playerTag is string && data.playerTag.size() == 7 && data.playerTag[0:1] == '#'
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 20
         && data.avatarType is string && data.avatarType in ['sprite', 'custom']
         && data.avatarValue is string && data.avatarValue.size() >= 1 && data.avatarValue.size() <= 45000
         && data.isGuest is bool
-        && (!data.isGuest || (isValidGuestId(data.playerId) && data.avatarType == 'sprite' && data.avatarValue.size() <= 64 && data.username.matches('^invitado_[0-9]{6}$')))
-        && isValidLineup(data.lineup)
+        && (!data.isGuest || (data.playerId.size() >= 12 && data.playerId.size() <= 48 && data.playerId[0:6] == 'guest_' && data.avatarType == 'sprite' && data.avatarValue.size() <= 64 && data.username.size() == 15 && data.username[0:9] == 'invitado_'))
+        && data.lineup is list && data.lineup.size() >= 1 && data.lineup.size() <= 5
+        && data.lineup[0] is map && data.lineup[0].playerId is string && data.lineup[0].x is number && data.lineup[0].y is number
         && data.characterLevels is map
         && data.status is string && data.status in ['waiting', 'matched']
         && data.matchId is string && data.matchId.size() <= 128
@@ -233,10 +234,10 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.matchId == matchId
-        && isValidId(data.matchId) && data.matchId.size() >= 8
+        && data.matchId.size() >= 8
         && data.status is string && data.status in ['signaling', 'active', 'finished']
-        && isValidId(data.hostId)
-        && isValidId(data.guestId)
+        && data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128
+        && data.guestId is string && data.guestId.size() >= 1 && data.guestId.size() <= 128
         && data.hostId != data.guestId
         && isValidPublicMatchProfile(data.hostProfile)
         && isValidPublicMatchProfile(data.guestProfile)
@@ -244,8 +245,8 @@ service cloud.firestore {
         && data.guestProfile.playerId == data.guestId
         && data.offer is string && data.offer.size() <= 24000
         && data.answer is string && data.answer.size() <= 24000
-        && isValidIceList(data.hostIce)
-        && isValidIceList(data.guestIce)
+        && data.hostIce is list && data.hostIce.size() <= 40 && (data.hostIce.size() == 0 || (data.hostIce[0] is string && data.hostIce[0].size() <= 1024))
+        && data.guestIce is list && data.guestIce.size() <= 40 && (data.guestIce.size() == 0 || (data.guestIce[0] is string && data.guestIce[0].size() <= 1024))
         && data.hostSnapshot is string && data.hostSnapshot.size() <= 12000
         && data.guestInput is string && data.guestInput.size() <= 4000
         && data.winnerSide is string && data.winnerSide in ['', 'host', 'guest', 'draw']
@@ -360,43 +361,96 @@ service cloud.firestore {
       allow get: if isValidId(playerId);
       allow list: if resource.data.status == 'waiting';
       allow create: if isValidId(playerId)
-        && isValidOnlineQueueDoc(incoming(), playerId)
-        && isOnlineActorFor(playerId, incoming().isGuest)
-        && incoming().status == 'waiting'
-        && incoming().matchId == ''
-        && incoming().matchedRole == ''
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidOnlineQueueDoc(request.resource.data, playerId)
+        && isOnlineActorFor(playerId, request.resource.data.isGuest)
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.matchId == ''
+        && request.resource.data.matchedRole == ''
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
       allow update: if isValidId(playerId)
-        && isValidOnlineQueueDoc(incoming(), playerId)
-        && incoming().playerId == existing().playerId
-        && incoming().playerTag == existing().playerTag
-        && incoming().isGuest == existing().isGuest
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && existing().status == 'waiting'
+        && isValidOnlineQueueDoc(request.resource.data, playerId)
+        && request.resource.data.playerId == resource.data.playerId
+        && request.resource.data.playerTag == resource.data.playerTag
+        && request.resource.data.isGuest == resource.data.isGuest
+        && request.resource.data.updatedAt == request.time
         && (
           // Action A: Owner refreshes queue heartbeat while searching
           (
-            isOnlineActorFor(playerId, existing().isGuest)
-            && incoming().status == 'waiting'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['heartbeatMs', 'updatedAt'])
+            resource.data.status == 'waiting'
+            && request.resource.data.createdAt == resource.data.createdAt
+            && isOnlineActorFor(playerId, resource.data.isGuest)
+            && request.resource.data.status == 'waiting'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['heartbeatMs', 'updatedAt'])
           )
           ||
           // Action B: Atomic matchmaking transaction locks two waiting players into a new match room
           (
-            incoming().status == 'matched'
-            && isValidId(incoming().matchId) && incoming().matchId.size() >= 8
-            && incoming().matchedRole in ['host', 'guest']
-            && existsAfter(/databases/$(database)/documents/onlineMatches/$(incoming().matchId))
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'matchedRole', 'updatedAt'])
+            resource.data.status == 'waiting'
+            && request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.status == 'matched'
+            && request.resource.data.matchId.size() >= 8
+            && request.resource.data.matchedRole in ['host', 'guest']
+            && existsAfter(/databases/$(database)/documents/onlineMatches/$(request.resource.data.matchId))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'matchId', 'matchedRole', 'updatedAt'])
+          )
+          ||
+          // Action C: Owner cleanly re-enters queue if a prior ticket remained
+          (
+            isOnlineActorFor(playerId, resource.data.isGuest)
+            && request.resource.data.status == 'waiting'
+            && request.resource.data.matchId == ''
+            && request.resource.data.matchedRole == ''
+            && request.resource.data.createdAt == request.time
           )
         );
       allow delete: if isValidId(playerId)
         && (
-          isOnlineActorFor(playerId, existing().isGuest)
-          || existing().status == 'matched'
-          || request.time > existing().updatedAt + duration.value(45, 's')
+          isOnlineActorFor(playerId, resource.data.isGuest)
+          || resource.data.status == 'matched'
+          || request.time > resource.data.updatedAt + duration.value(45, 's')
+        );
+    }
+
+    function isValidOnlineMatchUpdate(next, prev) {
+      let changed = next.diff(prev).affectedKeys();
+      let isHostActor = isOnlineActorFor(prev.hostId, prev.hostProfile.isGuest);
+      let isGuestActor = isOnlineActorFor(prev.guestId, prev.guestProfile.isGuest);
+      return prev.status != 'finished'
+        && next.updatedAt == request.time
+        && next.status is string && next.status in ['signaling', 'active', 'finished']
+        && next.offer is string && next.offer.size() <= 24000
+        && next.answer is string && next.answer.size() <= 24000
+        && next.hostIce is list && next.hostIce.size() <= 40
+        && next.guestIce is list && next.guestIce.size() <= 40
+        && next.hostSnapshot is string && next.hostSnapshot.size() <= 12000
+        && next.guestInput is string && next.guestInput.size() <= 4000
+        && next.winnerSide is string && next.winnerSide in ['', 'host', 'guest', 'draw']
+        && next.finalHostGoals is number && next.finalHostGoals >= 0 && next.finalHostGoals <= 99
+        && next.finalGuestGoals is number && next.finalGuestGoals >= 0 && next.finalGuestGoals <= 99
+        && next.forfeitBy is string && next.forfeitBy in ['', 'host', 'guest']
+        && (
+          // Action 1: Host updates WebRTC offer / ICE / active state / fallback snapshot
+          (
+            isHostActor
+            && next.status in ['signaling', 'active']
+            && changed.hasOnly(['offer', 'hostIce', 'status', 'hostSnapshot', 'updatedAt'])
+          )
+          ||
+          // Action 2: Guest updates WebRTC answer / ICE / active state / fallback input
+          (
+            isGuestActor
+            && next.status in ['signaling', 'active']
+            && changed.hasOnly(['answer', 'guestIce', 'status', 'guestInput', 'updatedAt'])
+          )
+          ||
+          // Action 3: Either participant commits terminal finished / forfeit result
+          (
+            (isHostActor || isGuestActor)
+            && next.status == 'finished'
+            && next.winnerSide in ['host', 'guest', 'draw']
+            && changed.hasOnly(['status', 'winnerSide', 'finalHostGoals', 'finalGuestGoals', 'forfeitBy', 'updatedAt'])
+          )
         );
     }
 
@@ -405,56 +459,18 @@ service cloud.firestore {
       allow get: if isValidId(matchId);
       allow list: if false;
       allow create: if isValidId(matchId)
-        && isValidOnlineMatchDoc(incoming(), matchId)
-        && incoming().status == 'signaling'
-        && incoming().winnerSide == ''
-        && incoming().forfeitBy == ''
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && isValidOnlineMatchDoc(request.resource.data, matchId)
+        && request.resource.data.status == 'signaling'
+        && request.resource.data.winnerSide == ''
+        && request.resource.data.forfeitBy == ''
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
         && (
-          isOnlineActorFor(incoming().hostId, incoming().hostProfile.isGuest)
-          || isOnlineActorFor(incoming().guestId, incoming().guestProfile.isGuest)
+          isOnlineActorFor(request.resource.data.hostId, request.resource.data.hostProfile.isGuest)
+          || isOnlineActorFor(request.resource.data.guestId, request.resource.data.guestProfile.isGuest)
         );
       allow update: if isValidId(matchId)
-        && isValidOnlineMatchDoc(incoming(), matchId)
-        && incoming().matchId == existing().matchId
-        && incoming().hostId == existing().hostId
-        && incoming().guestId == existing().guestId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && existing().status != 'finished'
-        && (
-          // Action 1: Host updates WebRTC offer / ICE / active state / fallback snapshot
-          (
-            isOnlineActorFor(existing().hostId, existing().hostProfile.isGuest)
-            && incoming().status in ['signaling', 'active']
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'offer', 'hostIce', 'status', 'hostSnapshot', 'updatedAt'
-            ])
-          )
-          ||
-          // Action 2: Guest updates WebRTC answer / ICE / active state / fallback input
-          (
-            isOnlineActorFor(existing().guestId, existing().guestProfile.isGuest)
-            && incoming().status in ['signaling', 'active']
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'answer', 'guestIce', 'status', 'guestInput', 'updatedAt'
-            ])
-          )
-          ||
-          // Action 3: Either participant commits terminal finished / forfeit result
-          (
-            (
-              isOnlineActorFor(existing().hostId, existing().hostProfile.isGuest)
-              || isOnlineActorFor(existing().guestId, existing().guestProfile.isGuest)
-            )
-            && incoming().status == 'finished'
-            && incoming().winnerSide in ['host', 'guest', 'draw']
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'winnerSide', 'finalHostGoals', 'finalGuestGoals', 'forfeitBy', 'updatedAt'
-            ])
-          )
-        );
+        && isValidOnlineMatchUpdate(request.resource.data, resource.data);
       allow delete: if false;
     }
   }

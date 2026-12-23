@@ -24,4 +24,5 @@
 ## 3. Online Matchmaking & Live Match Rooms (`/onlineQueue`, `/onlineMatches`)
 - **Zero PII**: Only public handle (`username`), `#XXXXXX` tag, sprite/avatar preview, 5-player lineup, character levels, and WebRTC signaling/sync payloads exist in these collections.
 - **Guest Isolation**: Guests must use `guest_*` IDs, `invitado_######` automatic usernames, and sprite-only avatars; verified Google accounts must match `request.auth.uid`.
-- **Atomic Pairing & Terminal Locking**: Pairing requires `existsAfter(/onlineMatches/{matchId})` in the same transaction; once `onlineMatches/{matchId}.status == 'finished'`, all further updates are rejected.
+- **Atomic Pairing & Clean Re-Entry**: Pairing requires `existsAfter(/onlineMatches/{matchId})` in the same transaction; owners may cleanly re-enter `onlineQueue` (`waiting`) if a prior ticket remains.
+- **Single-Diff Match Validation & Terminal Locking**: `onlineMatches` updates validate actor ownership and mutable field allowlists with a single `diff()` evaluation (preserving immutable `matchId`, `hostId`, `guestId`, `hostProfile`, `guestProfile`, and `createdAt`); once `status == 'finished'`, all further updates are rejected.

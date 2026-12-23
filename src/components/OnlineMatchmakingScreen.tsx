@@ -131,6 +131,11 @@ export function OnlineMatchmakingScreen({
     onMatchFoundRef.current = onMatchFound;
   }, [onMatchFound]);
 
+  const localProfileRef = useRef(localProfile);
+  useEffect(() => {
+    localProfileRef.current = localProfile;
+  }, [localProfile]);
+
   // 1. Live elapsed wait counter (ticks every 1 second while searching)
   useEffect(() => {
     if (matchedSession) return;
@@ -148,13 +153,13 @@ export function OnlineMatchmakingScreen({
     return () => window.clearInterval(id);
   }, []);
 
-  // 3. Real-time Firebase zero-bot matchmaking queue
+  // 3. Real-time Firebase zero-bot matchmaking queue (keyed strictly by playerId + retryToken)
   useEffect(() => {
     setErrorMsg(null);
     let active = true;
 
     const ctrl = startOnlineMatchmaking({
-      localProfile,
+      localProfile: localProfileRef.current,
       onMatched: (session) => {
         if (!active) return;
         soundEngine.playGoalHorn();
@@ -179,7 +184,7 @@ export function OnlineMatchmakingScreen({
       void ctrl.cancel();
       controllerRef.current = null;
     };
-  }, [localProfile, retryToken]);
+  }, [localProfile.playerId, retryToken]);
 
   // 4. Brief dramatic 2.4s VS reveal before entering live online match
   useEffect(() => {

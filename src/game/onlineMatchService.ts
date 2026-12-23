@@ -3,14 +3,18 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
+  type QuerySnapshot,
+  type DocumentData,
 } from 'firebase/firestore';
 import { ANIMAL_BY_ID, STARTER_PACK_IDS } from '../data/animals';
 import { db } from '../firebase';
@@ -23,8 +27,12 @@ import type {
 } from '../types/game';
 
 const GUEST_IDENTITY_STORAGE_KEY = 'avengers_hockey_guest_identity_v1';
-const QUEUE_STALE_MS = 35_000;
+const QUEUE_STALE_MS = 75_000;
+const QUEUE_CLEANUP_STALE_MS = 120_000;
 const HEARTBEAT_INTERVAL_MS = 10_000;
+const POOL_POLL_INTERVAL_MS = 2_500;
+const REVERSE_PAIR_DELAY_MS = 900;
+const RETRY_PAIR_INTERVAL_MS = 1_500;
 
 const RTC_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -103,6 +111,31 @@ function sanitizeLevelsForMatch(
   return out;
 }
 
+function normalizeTag(rawTag: string): string {
+  const digits = rawTag.replace(/[^0-9]/g, '').slice(0, 6).padEnd(6, '0');
+  return `#${digits}`;
+}
+
+function normalizeUsername(rawName: string, isGuest: boolean, safeTag: string): string {
+  if (isGuest) {
+    return `invitado_${safeTag.slice(1)}`;
+  }
+  const cleaned = rawName
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 20);
+  if (cleaned.length >= 3) return cleaned;
+  return `hero_${safeTag.slice(1)}`.slice(0, 20);
+}
+
+function toStrictLineup(slots: LineupSlot[]): LineupSlot[] {
+  return slots.slice(0, 5).map((s) => ({
+    playerId: String(s.playerId),
+    x: Number.isFinite(s.x) ? s.x : 0.3,
+    y: Number.isFinite(s.y) ? s.y : 0.5,
+  }));
+}
+
 export function buildPublicMatchProfile(params: {
   playerId: string;
   playerTag: string;
@@ -114,21 +147,23 @@ export function buildPublicMatchProfile(params: {
   unlockedIds: string[];
   characterLevels: Record<string, number>;
 }): OnlinePlayerPublicProfile {
-  const cleanLineup = sanitizeLineupSlots(params.lineup, params.unlockedIds);
+  const cleanLineup = toStrictLineup(sanitizeLineupSlots(params.lineup, params.unlockedIds));
+  const safeTag = normalizeTag(params.playerTag);
+  const safeUsername = normalizeUsername(params.username, params.isGuest, safeTag);
   const safeAvatarType: 'sprite' | 'custom' = params.isGuest ? 'sprite' : params.avatarType;
   const safeAvatarValue =
     safeAvatarType === 'sprite'
       ? ANIMAL_BY_ID[params.avatarValue]
         ? params.avatarValue
         : 'spider-man'
-      : params.avatarValue.slice(0, 44900);
+      : (params.avatarValue || 'spider-man').slice(0, 44900);
 
   return {
     playerId: params.playerId,
-    playerTag: params.playerTag,
-    username: params.username,
+    playerTag: safeTag,
+    username: safeUsername,
     avatarType: safeAvatarType,
-    avatarValue: safeAvatarValue,
+    avatarValue: safeAvatarValue.length > 0 ? safeAvatarValue : 'spider-man',
     isGuest: params.isGuest,
     lineup: cleanLineup,
     characterLevels: sanitizeLevelsForMatch(cleanLineup, params.characterLevels),
@@ -155,7 +190,26 @@ function parsePublicProfile(raw: unknown): OnlinePlayerPublicProfile | null {
         typeof (s as LineupSlot).x === 'number' &&
         typeof (s as LineupSlot).y === 'number',
     )
-    .slice(0, 5);
+    .slice(0, 5)
+    .map((s) => ({
+      playerId: s.playerId,
+      x: s.x,
+      y: s.y,
+    }));
+  if (lineup.length === 0) return null;
+
+  const isGuest = Boolean(obj.isGuest);
+  const safeTag = normalizeTag(obj.playerTag);
+  const safeUsername = normalizeUsername(obj.username, isGuest, safeTag);
+  const safeAvatarType: 'sprite' | 'custom' =
+    isGuest ? 'sprite' : obj.avatarType === 'custom' ? 'custom' : 'sprite';
+  const rawAvatar =
+    typeof obj.avatarValue === 'string' && obj.avatarValue.length > 0
+      ? obj.avatarValue
+      : 'spider-man';
+  const safeAvatarValue =
+    safeAvatarType === 'sprite' ? rawAvatar.slice(0, 64) : rawAvatar.slice(0, 44900);
+
   const levels: Record<string, number> = {};
   if (obj.characterLevels && typeof obj.characterLevels === 'object') {
     for (const [k, v] of Object.entries(obj.characterLevels as Record<string, unknown>)) {
@@ -166,25 +220,49 @@ function parsePublicProfile(raw: unknown): OnlinePlayerPublicProfile | null {
   }
   return {
     playerId: obj.playerId,
-    playerTag: obj.playerTag,
-    username: obj.username,
-    avatarType: obj.avatarType === 'custom' ? 'custom' : 'sprite',
-    avatarValue:
-      typeof obj.avatarValue === 'string' && obj.avatarValue.length > 0
-        ? obj.avatarValue
-        : 'spider-man',
-    isGuest: Boolean(obj.isGuest),
+    playerTag: safeTag,
+    username: safeUsername,
+    avatarType: safeAvatarType,
+    avatarValue: safeAvatarValue,
+    isGuest,
     lineup,
     characterLevels: levels,
   };
+}
+
+function readTimestampMs(value: unknown): number | null {
+  if (value instanceof Timestamp) {
+    return value.toMillis();
+  }
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toMillis' in value &&
+    typeof (value as { toMillis: unknown }).toMillis === 'function'
+  ) {
+    try {
+      const ms = (value as { toMillis: () => number }).toMillis();
+      return Number.isFinite(ms) ? ms : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export interface MatchmakingController {
   cancel: () => Promise<void>;
 }
 
+interface QueueCandidate {
+  id: string;
+  updatedAtMs: number | null;
+  createdAtMs: number;
+}
+
 /**
- * Enters the real-time Firestore matchmaking queue and waits ONLY for another real human player.
+ * Enters the real-time Firestore matchmaking queue and pairs IMMEDIATELY
+ * with the very first real human player detected searching.
  * Never spawns bots or simulated opponents.
  */
 export function startOnlineMatchmaking(params: {
@@ -200,11 +278,26 @@ export function startOnlineMatchmaking(params: {
   let stopped = false;
   let matched = false;
   let pairingInFlight = false;
+  let serverOffsetMs = 0;
+  let serverOffsetKnown = false;
+  let consecutivePermissionErrors = 0;
+
   let unsubSelf: (() => void) | null = null;
   let unsubPool: (() => void) | null = null;
   let heartbeatTimer: number | null = null;
   let retryPairTimer: number | null = null;
-  let latestCandidates: Array<{ id: string; heartbeatMs: number }> = [];
+  let reversePairTimeout: number | null = null;
+  let poolPollTimer: number | null = null;
+  let latestCandidates: QueueCandidate[] = [];
+
+  const getEstimatedServerNow = () => Date.now() + serverOffsetMs;
+
+  const isCandidateFresh = (updatedAtMs: number | null): boolean => {
+    // Never reject a candidate whose server timestamp hasn't resolved yet
+    // or before our own server clock offset has been calibrated!
+    if (!serverOffsetKnown || updatedAtMs === null) return true;
+    return getEstimatedServerNow() - updatedAtMs <= QUEUE_STALE_MS;
+  };
 
   const cleanupListeners = () => {
     if (unsubSelf) {
@@ -222,6 +315,14 @@ export function startOnlineMatchmaking(params: {
     if (retryPairTimer !== null) {
       window.clearInterval(retryPairTimer);
       retryPairTimer = null;
+    }
+    if (reversePairTimeout !== null) {
+      window.clearTimeout(reversePairTimeout);
+      reversePairTimeout = null;
+    }
+    if (poolPollTimer !== null) {
+      window.clearInterval(poolPollTimer);
+      poolPollTimer = null;
     }
   };
 
@@ -281,8 +382,9 @@ export function startOnlineMatchmaking(params: {
         if (myData.status !== 'waiting' || candData.status !== 'waiting') {
           return null;
         }
-        const candHb = typeof candData.heartbeatMs === 'number' ? candData.heartbeatMs : 0;
-        if (Date.now() - candHb > QUEUE_STALE_MS) {
+
+        const candServerUpdatedMs = readTimestampMs(candData.updatedAt);
+        if (!isCandidateFresh(candServerUpdatedMs)) {
           return null;
         }
 
@@ -329,6 +431,8 @@ export function startOnlineMatchmaking(params: {
         return { matchId, opponent: candProfile };
       });
 
+      consecutivePermissionErrors = 0;
+
       if (outcome && !stopped && !matched) {
         matched = true;
         cleanupListeners();
@@ -340,8 +444,18 @@ export function startOnlineMatchmaking(params: {
           opponent: outcome.opponent,
         });
       }
-    } catch {
-      // Contention with the other player claiming us first — Listener A will receive the match!
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      console.warn('[OnlineMatchmaking] Pair transaction aborted/retrying:', code || err);
+      if (code === 'permission-denied') {
+        consecutivePermissionErrors += 1;
+        if (consecutivePermissionErrors >= 2 && !stopped && !matched) {
+          onError('Error de permisos al emparejar la sala. Pulsa REINTENTAR.');
+        }
+      }
     } finally {
       pairingInFlight = false;
     }
@@ -349,17 +463,65 @@ export function startOnlineMatchmaking(params: {
 
   const attemptPairFromCandidates = (allowReverseOrder: boolean) => {
     if (stopped || matched || pairingInFlight) return;
-    const nowMs = Date.now();
-    const fresh = latestCandidates.filter((c) => nowMs - c.heartbeatMs <= QUEUE_STALE_MS);
+    const fresh = latestCandidates.filter((c) => isCandidateFresh(c.updatedAtMs));
     if (fresh.length === 0) return;
 
-    // Prefer deterministic lexical tie-breaker first so both clients don't race;
-    // after 3 seconds allow reverse order in case the other client had a hiccup.
+    // Pair immediately with the first valid waiting player!
+    // Use lexical order for instant 0ms contention-free pairing, and allow reverse order
+    // after 900ms so pairing never stalls regardless of which device joined first.
     const preferred =
       fresh.find((c) => myId < c.id) ?? (allowReverseOrder ? fresh[0] : undefined);
     if (preferred) {
       void tryPairWithCandidate(preferred.id);
+    } else if (reversePairTimeout === null) {
+      reversePairTimeout = window.setTimeout(() => {
+        reversePairTimeout = null;
+        attemptPairFromCandidates(true);
+      }, REVERSE_PAIR_DELAY_MS);
     }
+  };
+
+  const processPoolSnapshot = (snap: QuerySnapshot<DocumentData>) => {
+    if (stopped || matched) return;
+    const others: QueueCandidate[] = [];
+    const serverNow = getEstimatedServerNow();
+
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      const updatedMs = readTimestampMs(d.updatedAt);
+
+      if (docSnap.id === myId) {
+        // Calibrate local-to-Firestore server clock offset from our own ticket!
+        if (updatedMs !== null) {
+          serverOffsetMs = updatedMs - Date.now();
+          serverOffsetKnown = true;
+        }
+        return;
+      }
+
+      if (isCandidateFresh(updatedMs)) {
+        const createdMs = readTimestampMs(d.createdAt) ?? updatedMs ?? serverNow;
+        others.push({
+          id: docSnap.id,
+          updatedAtMs: updatedMs,
+          createdAtMs: createdMs,
+        });
+      } else if (
+        serverOffsetKnown &&
+        updatedMs !== null &&
+        serverNow - updatedMs > QUEUE_CLEANUP_STALE_MS
+      ) {
+        // Clean up clearly abandoned stale tickets (>2 minutes without server heartbeat)
+        void deleteDoc(doc(db, 'onlineQueue', docSnap.id)).catch(() => {});
+      }
+    });
+
+    // Oldest waiting player first for fair first-come, first-matched pairing
+    others.sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
+
+    latestCandidates = others;
+    onQueueCountChange?.(others.length);
+    attemptPairFromCandidates(false);
   };
 
   const bootQueue = async () => {
@@ -383,12 +545,17 @@ export function startOnlineMatchmaking(params: {
         return;
       }
 
-      // 1. Listen to our own ticket for instant match notification
+      // 1. Listen to our own ticket for instant match notification & server-clock calibration
       unsubSelf = onSnapshot(
         myDocRef,
         (snap) => {
           if (stopped || matched || !snap.exists()) return;
           const data = snap.data() as Record<string, unknown>;
+          const selfUpdatedMs = readTimestampMs(data.updatedAt);
+          if (selfUpdatedMs !== null) {
+            serverOffsetMs = selfUpdatedMs - Date.now();
+            serverOffsetKnown = true;
+          }
           if (
             data.status === 'matched' &&
             typeof data.matchId === 'string' &&
@@ -412,23 +579,7 @@ export function startOnlineMatchmaking(params: {
       unsubPool = onSnapshot(
         q,
         (snap) => {
-          if (stopped || matched) return;
-          const nowMs = Date.now();
-          const others: Array<{ id: string; heartbeatMs: number }> = [];
-          snap.forEach((docSnap) => {
-            if (docSnap.id === myId) return;
-            const d = docSnap.data() as Record<string, unknown>;
-            const hb = typeof d.heartbeatMs === 'number' ? d.heartbeatMs : 0;
-            if (nowMs - hb <= QUEUE_STALE_MS) {
-              others.push({ id: docSnap.id, heartbeatMs: hb });
-            } else if (nowMs - hb > 50_000) {
-              // Clean up abandoned stale tickets (>50s old)
-              void deleteDoc(doc(db, 'onlineQueue', docSnap.id)).catch(() => {});
-            }
-          });
-          latestCandidates = others;
-          onQueueCountChange?.(others.length);
-          attemptPairFromCandidates(false);
+          processPoolSnapshot(snap);
         },
         (err) => {
           console.error('Online pool listener error:', err);
@@ -445,11 +596,19 @@ export function startOnlineMatchmaking(params: {
         }).catch(() => {});
       }, HEARTBEAT_INTERVAL_MS);
 
-      // 4. Fallback pair trigger every 3s if tie-breaker peer didn't initiate
+      // 4. Fast retry trigger every 1.5s to ensure immediate first-opponent pairing
       retryPairTimer = window.setInterval(() => {
         if (stopped || matched) return;
         attemptPairFromCandidates(true);
-      }, 3000);
+      }, RETRY_PAIR_INTERVAL_MS);
+
+      // 5. Safety active poll every 2.5s in case mobile long-polling delays an onSnapshot push
+      poolPollTimer = window.setInterval(() => {
+        if (stopped || matched || pairingInFlight) return;
+        void getDocs(q)
+          .then((snap) => processPoolSnapshot(snap))
+          .catch(() => {});
+      }, POOL_POLL_INTERVAL_MS);
     } catch (err) {
       console.error('Error joining online queue:', err);
       onError('No se pudo entrar en la cola online. Inténtalo de nuevo.');
