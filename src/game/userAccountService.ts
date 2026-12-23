@@ -315,18 +315,20 @@ function parseCloudAccountDoc(
     (val) => Boolean(parseHeroRankAvatar(val)),
   );
 
-  const avatarType: 'sprite' | 'custom' = data.avatarType === 'custom' ? 'custom' : 'sprite';
+  const avatarType: 'sprite' = 'sprite';
   const rawAvatarValue =
     typeof data.avatarValue === 'string' && data.avatarValue.length > 0
       ? data.avatarValue
       : unlockedIds[0] ?? 'spider-man';
-  const avatarValue =
-    avatarType === 'sprite' &&
-    !isAllowedSpriteAvatarValue(rawAvatarValue, unlockedIds, unlockedHeroAvatars)
-      ? unlockedIds.includes('spider-man')
-        ? 'spider-man'
-        : unlockedIds[0] ?? 'spider-man'
-      : rawAvatarValue;
+  const avatarValue = !isAllowedSpriteAvatarValue(
+    rawAvatarValue,
+    unlockedIds,
+    unlockedHeroAvatars,
+  )
+    ? unlockedIds.includes('spider-man')
+      ? 'spider-man'
+      : unlockedIds[0] ?? 'spider-man'
+    : rawAvatarValue;
 
   const profile: PlayerProfile = {
     uid: typeof data.uid === 'string' ? data.uid : uid,
@@ -529,17 +531,16 @@ export async function registerNewGoogleAccount(params: {
   const cleanTitles = titles
     .filter((id) => isValidTitleId(id))
     .slice(0, 3);
-  // Only allow selecting sprites from Avengers the player actually owns (or unlocked exclusive rank avatars)!
-  const cleanAvatarValue =
-    avatarType === 'sprite'
-      ? isAllowedSpriteAvatarValue(
-          avatarValue,
-          sanitizedProgress.unlockedIds,
-          sanitizedProgress.unlockedHeroAvatars,
-        )
-        ? avatarValue
-        : sanitizedProgress.unlockedIds[0] ?? 'spider-man'
-      : avatarValue.slice(0, 44900);
+  // Only allow selecting in-game sprites from Avengers the player owns (or unlocked exclusive rank avatars)!
+  const cleanAvatarType: 'sprite' = 'sprite';
+  const cleanAvatarValue = isAllowedSpriteAvatarValue(
+    avatarValue,
+    sanitizedProgress.unlockedIds,
+    sanitizedProgress.unlockedHeroAvatars,
+  )
+    ? avatarValue
+    : sanitizedProgress.unlockedIds[0] ?? 'spider-man';
+  void avatarType;
 
   // Try up to 8 times in the rare event of a 6-digit #ID collision
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -587,7 +588,7 @@ export async function registerNewGoogleAccount(params: {
           email,
           playerTag,
           username,
-          avatarType,
+          avatarType: cleanAvatarType,
           avatarValue: cleanAvatarValue,
           titles: cleanTitles,
           ...sanitizedProgress,
@@ -612,7 +613,7 @@ export async function registerNewGoogleAccount(params: {
             email,
             playerTag: outcome.playerTag,
             username,
-            avatarType,
+            avatarType: cleanAvatarType,
             avatarValue: cleanAvatarValue,
             titles: cleanTitles,
           },
@@ -664,12 +665,15 @@ export async function updateCloudProfile(params: {
     .filter((id) => isValidTitleId(id))
     .slice(0, 3);
   const allowedSprites = unlockedIds && unlockedIds.length > 0 ? unlockedIds : STARTER_PACK_IDS;
-  const cleanAvatarValue =
-    avatarType === 'sprite'
-      ? isAllowedSpriteAvatarValue(avatarValue, allowedSprites, unlockedHeroAvatars)
-        ? avatarValue
-        : allowedSprites[0] ?? 'spider-man'
-      : avatarValue.slice(0, 44900);
+  const cleanAvatarType: 'sprite' = 'sprite';
+  const cleanAvatarValue = isAllowedSpriteAvatarValue(
+    avatarValue,
+    allowedSprites,
+    unlockedHeroAvatars,
+  )
+    ? avatarValue
+    : allowedSprites[0] ?? 'spider-man';
+  void avatarType;
 
   const userRef = doc(db, 'users', uid);
   const changingName = nextUsername !== currentProfile.username;
@@ -699,7 +703,7 @@ export async function updateCloudProfile(params: {
 
       tx.update(userRef, {
         username: nextUsername,
-        avatarType,
+        avatarType: cleanAvatarType,
         avatarValue: cleanAvatarValue,
         titles: cleanTitles,
         updatedAt: serverTimestamp(),
@@ -709,7 +713,7 @@ export async function updateCloudProfile(params: {
     return {
       ...currentProfile,
       username: nextUsername,
-      avatarType,
+      avatarType: cleanAvatarType,
       avatarValue: cleanAvatarValue,
       titles: cleanTitles,
     };
@@ -779,18 +783,14 @@ export async function adminUpdateUserAccount(params: {
   const cleanTitles = nextProfile.titles
     .filter((id) => isValidTitleId(id))
     .slice(0, 3);
-  const cleanAvatarType: 'sprite' | 'custom' =
-    nextProfile.avatarType === 'custom' ? 'custom' : 'sprite';
-  const cleanAvatarValue =
-    cleanAvatarType === 'sprite'
-      ? isAllowedSpriteAvatarValue(
-          nextProfile.avatarValue,
-          sanitized.unlockedIds,
-          sanitized.unlockedHeroAvatars,
-        )
-        ? nextProfile.avatarValue
-        : sanitized.unlockedIds[0] ?? 'spider-man'
-      : nextProfile.avatarValue.slice(0, 44900);
+  const cleanAvatarType: 'sprite' = 'sprite';
+  const cleanAvatarValue = isAllowedSpriteAvatarValue(
+    nextProfile.avatarValue,
+    sanitized.unlockedIds,
+    sanitized.unlockedHeroAvatars,
+  )
+    ? nextProfile.avatarValue
+    : sanitized.unlockedIds[0] ?? 'spider-man';
 
   try {
     await updateDoc(doc(db, 'users', targetUid), {

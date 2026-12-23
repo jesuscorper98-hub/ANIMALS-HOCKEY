@@ -11,19 +11,17 @@ interface PlayerAvatarBadgeProps {
 }
 
 export function PlayerAvatarBadge({
-  avatarType,
+  avatarType: _avatarType,
   avatarValue,
   size = 44,
   className = '',
 }: PlayerAvatarBadgeProps) {
-  const exclusiveRankCharId =
-    avatarType === 'sprite' ? parseHeroRankAvatar(avatarValue) : null;
+  void _avatarType;
+  const exclusiveRankCharId = parseHeroRankAvatar(avatarValue);
   const isExclusiveRankAvatar = Boolean(exclusiveRankCharId);
 
   const spriteChar =
-    avatarType === 'sprite'
-      ? ANIMAL_BY_ID[exclusiveRankCharId ?? avatarValue] ?? ANIMAL_BY_ID['spider-man']
-      : null;
+    ANIMAL_BY_ID[exclusiveRankCharId ?? avatarValue] ?? ANIMAL_BY_ID['spider-man'];
 
   return (
     <div
@@ -42,13 +40,7 @@ export function PlayerAvatarBadge({
         </>
       )}
 
-      {avatarType === 'custom' && avatarValue ? (
-        <img
-          src={avatarValue}
-          alt="Foto de perfil"
-          className="w-full h-full object-cover"
-        />
-      ) : spriteChar ? (
+      {spriteChar ? (
         <PixelAnimalCanvas player={spriteChar} size={Math.round(size * 0.96)} animate />
       ) : null}
 

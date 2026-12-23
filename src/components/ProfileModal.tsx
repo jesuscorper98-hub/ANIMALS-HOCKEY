@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   X,
-  Upload,
   Sparkles,
   Loader2,
   AlertTriangle,
@@ -18,7 +17,6 @@ import {
 import { ANIMALS, ANIMAL_BY_ID, RARITY_ORDER } from '../data/animals';
 import {
   PLAYER_TITLES,
-  compressAvatarImage,
   resolvePlayerTitle,
   validateUsernameFormat,
 } from '../data/profileTitles';
@@ -81,7 +79,6 @@ export function ProfileModal({
 }: ProfileModalProps) {
   const compact = useIsCompactMobile();
   const isGuestView = mode === 'guest_view';
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const defaultSuggestedName = useMemo(() => {
     if (isGuestView && guestIdentity) return guestIdentity.username;
@@ -111,17 +108,9 @@ export function ProfileModal({
   );
 
   const [username, setUsername] = useState(defaultSuggestedName);
-  const [avatarType, setAvatarType] = useState<'sprite' | 'custom'>(
-    isGuestView
-      ? 'sprite'
-      : initialProfile?.avatarType ?? 'sprite',
-  );
   const [avatarValue, setAvatarValue] = useState<string>(() => {
     if (isGuestView && guestIdentity) return guestIdentity.avatarValue;
-    if (initialProfile?.avatarType === 'custom' && initialProfile.avatarValue) {
-      return initialProfile.avatarValue;
-    }
-    if (initialProfile?.avatarValue) {
+    if (initialProfile?.avatarType === 'sprite' && initialProfile.avatarValue) {
       if (
         unlockedIds.includes(initialProfile.avatarValue) ||
         unlockedHeroAvatars.includes(initialProfile.avatarValue)
@@ -137,7 +126,6 @@ export function ProfileModal({
   const [checkingName, setCheckingName] = useState(false);
   const [nameAvailable, setNameAvailable] = useState<boolean | null>(null);
   const [nameFeedback, setNameFeedback] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copiedTag, setCopiedTag] = useState(false);
@@ -255,22 +243,6 @@ export function ProfileModal({
     });
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadError(null);
-    try {
-      const compressed = await compressAvatarImage(file);
-      setAvatarType('custom');
-      setAvatarValue(compressed);
-      soundEngine.playAbility();
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Error al cargar la foto.');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
   const displayTag = isGuestView
     ? guestIdentity?.playerTag
     : initialProfile?.playerTag;
@@ -301,13 +273,10 @@ export function ProfileModal({
     try {
       const isAllowedSprite =
         unlockedSet.has(avatarValue) || unlockedRankAvatarSet.has(avatarValue);
-      const safeAvatarValue =
-        avatarType === 'sprite' && !isAllowedSprite
-          ? fallbackUnlockedSprite
-          : avatarValue;
+      const safeAvatarValue = isAllowedSprite ? avatarValue : fallbackUnlockedSprite;
       await onSubmit({
         username,
-        avatarType,
+        avatarType: 'sprite',
         avatarValue: safeAvatarValue,
         titles,
       });
@@ -399,7 +368,7 @@ export function ProfileModal({
             {/* LEFT: Player Identity (Avatar + Name + Tag + Equipped Titles) */}
             <div className="col-span-12 sm:col-span-6 flex items-center gap-2.5 sm:gap-3 min-w-0">
               <PlayerAvatarBadge
-                avatarType={avatarType}
+                avatarType="sprite"
                 avatarValue={avatarValue}
                 size={compact ? 48 : 62}
               />
@@ -649,48 +618,15 @@ export function ProfileModal({
                       </div>
                     </div>
 
-                    {/* Custom Photo Upload Quick Card */}
+                    {/* In-game Avatars Info Note */}
                     <div className="pt-2 border-t border-slate-700/50">
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <span className="font-pixel text-[9px] text-sky-300">FOTO PROPIA</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playClick();
-                            fileInputRef.current?.click();
-                          }}
-                          className={`flex items-center gap-1 px-2.5 py-1 font-pixel text-[8px] rounded-sm border cursor-pointer ${
-                            avatarType === 'custom'
-                              ? 'bg-amber-400 text-slate-950 border-white'
-                              : 'bg-[#161E3B] text-slate-200 border-sky-400/45 hover:bg-sky-500/20'
-                          }`}
-                        >
-                          <Upload className="w-3 h-3" />
-                          <span>{avatarType === 'custom' ? 'CAMBIAR' : 'SUBIR FOTO'}</span>
-                        </button>
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept="image/*"
-                          onChange={handleFileChange}
-                          className="hidden"
-                        />
+                      <div className="flex items-center gap-1.5 font-pixel text-[9px] text-sky-300 mb-1">
+                        <Crown className="w-3 h-3 text-amber-300 shrink-0" />
+                        <span>FOTOS DEL JUEGO</span>
                       </div>
-                      {uploadError && (
-                        <div className="text-[10px] text-rose-300">{uploadError}</div>
-                      )}
-                      {avatarType === 'custom' && (
-                        <div className="flex items-center gap-2 p-1.5 bg-[#131A34] border border-amber-400/45 rounded-sm">
-                          <PlayerAvatarBadge
-                            avatarType="custom"
-                            avatarValue={avatarValue}
-                            size={38}
-                          />
-                          <span className="text-[10px] text-emerald-300 font-semibold">
-                            Foto personalizada equipada
-                          </span>
-                        </div>
-                      )}
+                      <p className="text-[10px] text-slate-300/85 leading-relaxed">
+                        Elige cualquiera de tus <strong className="text-white">Vengadores desbloqueados</strong> o consigue sus <strong className="text-amber-300">marcos exclusivos de Rango 10</strong> jugando Online.
+                      </p>
                     </div>
                   </div>
 
@@ -721,14 +657,13 @@ export function ProfileModal({
                         ) : (
                           <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
                             {validRankAvatars.map(({ value, char }) => {
-                              const selected = avatarType === 'sprite' && avatarValue === value;
+                              const selected = avatarValue === value;
                               return (
                                 <button
                                   key={value}
                                   type="button"
                                   onClick={() => {
                                     soundEngine.playClick();
-                                    setAvatarType('sprite');
                                     setAvatarValue(value);
                                   }}
                                   title={`Foto Exclusiva de Rango · ${char.name}`}
@@ -760,14 +695,13 @@ export function ProfileModal({
                         </div>
                         <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5">
                           {unlockedSprites.map((char) => {
-                            const selected = avatarType === 'sprite' && avatarValue === char.id;
+                            const selected = avatarValue === char.id;
                             return (
                               <button
                                 key={char.id}
                                 type="button"
                                 onClick={() => {
                                   soundEngine.playClick();
-                                  setAvatarType('sprite');
                                   setAvatarValue(char.id);
                                 }}
                                 title={char.name}

@@ -18,6 +18,7 @@ import {
 } from 'firebase/firestore';
 import { ANIMAL_BY_ID, STARTER_PACK_IDS } from '../data/animals';
 import { db } from '../firebase';
+import { parseHeroRankAvatar } from './trophies';
 import { sanitizeLineupSlots } from './userAccountService';
 import type {
   GuestIdentity,
@@ -150,13 +151,12 @@ export function buildPublicMatchProfile(params: {
   const cleanLineup = toStrictLineup(sanitizeLineupSlots(params.lineup, params.unlockedIds));
   const safeTag = normalizeTag(params.playerTag);
   const safeUsername = normalizeUsername(params.username, params.isGuest, safeTag);
-  const safeAvatarType: 'sprite' | 'custom' = params.isGuest ? 'sprite' : params.avatarType;
+  const safeAvatarType: 'sprite' = 'sprite';
+  const rankId = parseHeroRankAvatar(params.avatarValue);
   const safeAvatarValue =
-    safeAvatarType === 'sprite'
-      ? ANIMAL_BY_ID[params.avatarValue]
-        ? params.avatarValue
-        : 'spider-man'
-      : (params.avatarValue || 'spider-man').slice(0, 44900);
+    (rankId && ANIMAL_BY_ID[rankId]) || ANIMAL_BY_ID[params.avatarValue]
+      ? params.avatarValue
+      : 'spider-man';
 
   return {
     playerId: params.playerId,
@@ -201,14 +201,16 @@ function parsePublicProfile(raw: unknown): OnlinePlayerPublicProfile | null {
   const isGuest = Boolean(obj.isGuest);
   const safeTag = normalizeTag(obj.playerTag);
   const safeUsername = normalizeUsername(obj.username, isGuest, safeTag);
-  const safeAvatarType: 'sprite' | 'custom' =
-    isGuest ? 'sprite' : obj.avatarType === 'custom' ? 'custom' : 'sprite';
+  const safeAvatarType: 'sprite' = 'sprite';
   const rawAvatar =
     typeof obj.avatarValue === 'string' && obj.avatarValue.length > 0
-      ? obj.avatarValue
+      ? obj.avatarValue.slice(0, 64)
       : 'spider-man';
+  const parsedRankId = parseHeroRankAvatar(rawAvatar);
   const safeAvatarValue =
-    safeAvatarType === 'sprite' ? rawAvatar.slice(0, 64) : rawAvatar.slice(0, 44900);
+    (parsedRankId && ANIMAL_BY_ID[parsedRankId]) || ANIMAL_BY_ID[rawAvatar]
+      ? rawAvatar
+      : 'spider-man';
 
   const levels: Record<string, number> = {};
   if (obj.characterLevels && typeof obj.characterLevels === 'object') {
