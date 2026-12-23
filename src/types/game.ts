@@ -422,3 +422,38 @@ export interface PersistedGameState {
   controlsLayout?: ControlsLayout;
 }
 
+export interface PublicPlayerProfile {
+  uid: string;
+  playerTag: string;
+  username: string;
+  avatarType: 'sprite' | 'custom';
+  avatarValue: string;
+  titles: string[];
+  globalTrophies: number;
+  highestGlobalTrophies: number;
+  heroTrophies: Record<string, number>;
+  unlockedIds: string[];
+  lineup: LineupSlot[];
+}
+
+export interface FriendRequestRecord {
+  requestId: string;
+  fromUid: string;
+  toUid: string;
+  fromUsername: string;
+  fromTag: string;
+  fromAvatarValue: string;
+  fromGlobalTrophies: number;
+  toUsername: string;
+  toTag: string;
+  toAvatarValue: string;
+  toGlobalTrophies: number;
+}
+
+export interface FriendshipRecord {
+  pairId: string;
+  friendUid: string;
+  acceptedBy: string;
+}
+
+

@@ -409,12 +409,215 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "PII-free public Avengers Hockey player showcase used for Friend Lists and Friend Profile views (strictly excludes email and private account data).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerTag": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9]{6}$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9._\\-]+$"
+        },
+        "avatarType": {
+          "type": "string",
+          "enum": ["sprite", "custom"]
+        },
+        "avatarValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 45000
+        },
+        "titles": {
+          "type": "array"
+        },
+        "globalTrophies": {
+          "type": "number"
+        },
+        "highestGlobalTrophies": {
+          "type": "number"
+        },
+        "heroTrophies": {
+          "type": "object"
+        },
+        "unlockedIds": {
+          "type": "array"
+        },
+        "lineup": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "playerTag",
+        "username",
+        "avatarType",
+        "avatarValue",
+        "titles",
+        "globalTrophies",
+        "highestGlobalTrophies",
+        "heroTrophies",
+        "unlockedIds",
+        "lineup",
+        "updatedAt"
+      ]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending friend request between two verified Google accounts, keyed deterministically by fromUid__toUid.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9._\\-]+$"
+        },
+        "fromTag": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9]{6}$"
+        },
+        "fromAvatarValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "fromGlobalTrophies": {
+          "type": "number"
+        },
+        "toUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-z0-9._\\-]+$"
+        },
+        "toTag": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9]{6}$"
+        },
+        "toAvatarValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "toGlobalTrophies": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requestId",
+        "fromUid",
+        "toUid",
+        "fromUsername",
+        "fromTag",
+        "fromAvatarValue",
+        "fromGlobalTrophies",
+        "toUsername",
+        "toTag",
+        "toAvatarValue",
+        "toGlobalTrophies",
+        "createdAt"
+      ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Accepted mutual friendship between two verified Google accounts, keyed deterministically by sorted userA__userB.",
+      "type": "object",
+      "properties": {
+        "pairId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userA": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userB": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberUids": {
+          "type": "array"
+        },
+        "acceptedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "pairId",
+        "userA",
+        "userB",
+        "memberUids",
+        "acceptedBy",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserAccount" },
       "description": "Owner-only and admin-managed player profile, unique #ID, and full cross-device Avengers Hockey progress."
+    },
+    "/publicProfiles/{uid}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "PII-free public profile showcase (avatar, username, #tag, titles, trophies, hero ranks, lineup) readable by verified Google users via direct UID lookup."
     },
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameClaim" },
@@ -435,6 +638,14 @@
     "/onlineMatches/{matchId}": {
       "schema": { "$ref": "#/entities/OnlineMatch" },
       "description": "PII-free live 1v1 online match room for WebRTC signaling, fallback sync, and final score."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Pending friend requests between verified Google accounts (keyed as fromUid__toUid)."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Mutual friendships between verified Google accounts (keyed as sorted userA__userB)."
     }
   }
 }

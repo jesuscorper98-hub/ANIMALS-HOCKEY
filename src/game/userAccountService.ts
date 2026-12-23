@@ -9,6 +9,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import {
@@ -292,6 +293,44 @@ export async function signInWithGooglePopup(): Promise<User> {
 
 export async function signOutFromGoogle(): Promise<void> {
   await signOut(auth);
+}
+
+/** Upserts the PII-free /publicProfiles/{uid} showcase used for Friends lists and Friend profile views */
+export async function syncPublicProfileDoc(
+  profile: PlayerProfile,
+  state: PersistedGameState,
+  compact = false,
+): Promise<void> {
+  if (!profile.uid || !profile.playerTag || !profile.username) return;
+  const sanitized = sanitizeStateForWrite(state, compact);
+  const cleanTitles = profile.titles.filter((id) => isValidTitleId(id)).slice(0, 3);
+  const cleanAvatarValue = isAllowedSpriteAvatarValue(
+    profile.avatarValue,
+    sanitized.unlockedIds,
+    sanitized.unlockedHeroAvatars,
+  )
+    ? profile.avatarValue
+    : sanitized.unlockedIds[0] ?? 'spider-man';
+  const path = `publicProfiles/${profile.uid}`;
+  try {
+    await setDoc(doc(db, 'publicProfiles', profile.uid), {
+      uid: profile.uid,
+      playerTag: profile.playerTag,
+      username: profile.username,
+      avatarType: 'sprite',
+      avatarValue: cleanAvatarValue,
+      titles: cleanTitles,
+      globalTrophies: sanitized.globalTrophies,
+      highestGlobalTrophies: sanitized.highestGlobalTrophies,
+      heroTrophies: sanitized.heroTrophies,
+      unlockedIds: sanitized.unlockedIds,
+      lineup: sanitized.lineup,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    // Non-fatal during background backfill, but log structured error context
+    console.error('Public profile sync error:', path, error);
+  }
 }
 
 function parseCloudAccountDoc(
@@ -596,6 +635,21 @@ export async function registerNewGoogleAccount(params: {
           updatedAt: nowTs,
         });
 
+        tx.set(doc(db, 'publicProfiles', user.uid), {
+          uid: user.uid,
+          playerTag,
+          username,
+          avatarType: cleanAvatarType,
+          avatarValue: cleanAvatarValue,
+          titles: cleanTitles,
+          globalTrophies: sanitizedProgress.globalTrophies,
+          highestGlobalTrophies: sanitizedProgress.highestGlobalTrophies,
+          heroTrophies: sanitizedProgress.heroTrophies,
+          unlockedIds: sanitizedProgress.unlockedIds,
+          lineup: sanitizedProgress.lineup,
+          updatedAt: nowTs,
+        });
+
         return { status: 'created' as const, playerTag };
       });
 
@@ -710,13 +764,24 @@ export async function updateCloudProfile(params: {
       });
     });
 
-    return {
+    const updatedProfile: PlayerProfile = {
       ...currentProfile,
       username: nextUsername,
       avatarType: cleanAvatarType,
       avatarValue: cleanAvatarValue,
       titles: cleanTitles,
     };
+
+    // Keep public profile showcase synced immediately if it already exists
+    updateDoc(doc(db, 'publicProfiles', uid), {
+      username: nextUsername,
+      avatarType: cleanAvatarType,
+      avatarValue: cleanAvatarValue,
+      titles: cleanTitles,
+      updatedAt: serverTimestamp(),
+    }).catch(() => undefined);
+
+    return updatedProfile;
   } catch (error) {
     if (error instanceof Error && error.message === 'USERNAME_TAKEN') {
       throw new Error('Ese nombre de usuario ya está en uso. Prueba con otro.');
@@ -730,6 +795,7 @@ export async function syncCloudProgress(
   uid: string,
   state: PersistedGameState,
   compact = false,
+  profile?: PlayerProfile | null,
 ): Promise<void> {
   const path = `users/${uid}`;
   const { controlsLayout: _omitControls, ...progressWithoutControls } = sanitizeStateForWrite(
@@ -742,6 +808,9 @@ export async function syncCloudProgress(
       ...progressWithoutControls,
       updatedAt: serverTimestamp(),
     });
+    if (profile && profile.uid === uid) {
+      void syncPublicProfileDoc(profile, state, compact);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -801,17 +870,22 @@ export async function adminUpdateUserAccount(params: {
       updatedAt: serverTimestamp(),
     });
 
+    const updatedProfile: PlayerProfile = {
+      ...nextProfile,
+      avatarType: cleanAvatarType,
+      avatarValue: cleanAvatarValue,
+      titles: cleanTitles,
+    };
+    const updatedState: PersistedGameState = {
+      ...sanitized,
+      dailyFreeClaimDate: sanitized.dailyFreeClaimDate || null,
+    };
+
+    void syncPublicProfileDoc(updatedProfile, updatedState, compact);
+
     return {
-      profile: {
-        ...nextProfile,
-        avatarType: cleanAvatarType,
-        avatarValue: cleanAvatarValue,
-        titles: cleanTitles,
-      },
-      state: {
-        ...sanitized,
-        dailyFreeClaimDate: sanitized.dailyFreeClaimDate || null,
-      },
+      profile: updatedProfile,
+      state: updatedState,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

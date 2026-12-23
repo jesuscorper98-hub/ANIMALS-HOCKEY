@@ -68,6 +68,8 @@ import type {
   AuthMode,
   ControlsLayout,
   DailyShopOffer,
+  FriendRequestRecord,
+  FriendshipRecord,
   LineupSlot,
   MatchSummaryData,
   OnlineMatchSession,
@@ -93,10 +95,12 @@ import {
   signOutFromGoogle,
   subscribeCloudAccount,
   syncCloudProgress,
+  syncPublicProfileDoc,
   updateCloudProfile,
 } from './game/userAccountService';
+import { subscribeFriendSystem } from './game/friendsService';
 import { RetroArenaBackdrop } from './components/RetroArenaBackdrop';
-import { PixelAnimalCanvas } from './components/PixelAnimalCanvas';
+import { MainMenuLobby } from './components/MainMenuLobby';
 import { PlayersScreen } from './components/PlayersScreen';
 import { LineupScreen } from './components/LineupScreen';
 import { ShopScreen } from './components/ShopScreen';
@@ -107,6 +111,7 @@ import { PostMatchScreen } from './components/PostMatchScreen';
 import { OnlineMatchmakingScreen } from './components/OnlineMatchmakingScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { ProfileModal } from './components/ProfileModal';
+import { FriendsModal } from './components/FriendsModal';
 import { PackOpeningModal } from './components/PackOpeningModal';
 import { PlayerAvatarBadge } from './components/PlayerAvatarBadge';
 import { AdminPanelModal } from './components/AdminPanelModal';
@@ -434,6 +439,10 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [lineupAlert, setLineupAlert] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [friendsModalOpen, setFriendsModalOpen] = useState(false);
+  const [receivedFriendRequests, setReceivedFriendRequests] = useState<FriendRequestRecord[]>([]);
+  const [sentFriendRequests, setSentFriendRequests] = useState<FriendRequestRecord[]>([]);
+  const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
   // Controls layout is strictly per-device (stored only in this device's localStorage, NEVER synced via Google/Firestore)
   const [controlsLayout, setControlsLayout] = useState<ControlsLayout>(() =>
     loadControlsLayout(initialCompact),
@@ -564,6 +573,8 @@ export default function App() {
           linkingFromGuestRef.current = false;
           setProfile(existingAccount.profile);
           applyPersistedState(existingAccount.state);
+          // Ensure PII-free public profile showcase exists & is fresh for Friends lists
+          void syncPublicProfileDoc(existingAccount.profile, existingAccount.state, initialCompact);
           setSeenUnlockedIds(
             loadSeenUnlockedIds(fbUser.uid, existingAccount.state.unlockedIds),
           );
@@ -640,6 +651,21 @@ export default function App() {
     return unsubscribe;
   }, [authMode, firebaseUser?.uid, initialCompact, applyPersistedState]);
 
+  // Real-time Friends system listener (Google-signed-in accounts only)
+  useEffect(() => {
+    if (authMode !== 'google' || !firebaseUser?.uid || !profile) {
+      setReceivedFriendRequests([]);
+      setSentFriendRequests([]);
+      setFriendships([]);
+      return;
+    }
+    return subscribeFriendSystem(firebaseUser.uid, {
+      onReceived: setReceivedFriendRequests,
+      onSent: setSentFriendRequests,
+      onFriendships: setFriendships,
+    });
+  }, [authMode, firebaseUser?.uid, profile]);
+
   // Persist Guest progress locally in localStorage whenever playing as Guest
   useEffect(() => {
     if (authMode !== 'guest' || isHydratingRef.current) return;
@@ -666,7 +692,7 @@ export default function App() {
     if (fingerprint === lastSyncedFingerprintRef.current) return;
 
     const timer = window.setTimeout(() => {
-      syncCloudProgress(firebaseUser.uid, currentPersistedState, compact)
+      syncCloudProgress(firebaseUser.uid, currentPersistedState, compact, profile)
         .then(() => {
           lastSyncedFingerprintRef.current = fingerprint;
         })
@@ -782,6 +808,7 @@ export default function App() {
       setIsAdmin(false);
       setAdminPanelOpen(false);
       setSettingsOpen(false);
+      setFriendsModalOpen(false);
       setShowEditProfileModal(false);
       setShowStarterPackModal(false);
       setScreen('MENU');
@@ -1026,7 +1053,7 @@ export default function App() {
       }
     } else if (authMode === 'google' && firebaseUser && profile) {
       const fp = buildStateFingerprint(immediateNextState);
-      syncCloudProgress(firebaseUser.uid, immediateNextState, compact)
+      syncCloudProgress(firebaseUser.uid, immediateNextState, compact, profile)
         .then(() => {
           lastSyncedFingerprintRef.current = fp;
         })
@@ -1094,7 +1121,7 @@ export default function App() {
       }
     } else if (authMode === 'google' && firebaseUser && profile) {
       const fp = buildStateFingerprint(immediateNextState);
-      syncCloudProgress(firebaseUser.uid, immediateNextState, compact)
+      syncCloudProgress(firebaseUser.uid, immediateNextState, compact, profile)
         .then(() => {
           lastSyncedFingerprintRef.current = fp;
         })
@@ -1217,7 +1244,7 @@ export default function App() {
         }
       } else if (authMode === 'google' && firebaseUser && profile) {
         const fp = buildStateFingerprint(immediateNextState);
-        syncCloudProgress(firebaseUser.uid, immediateNextState, compact)
+        syncCloudProgress(firebaseUser.uid, immediateNextState, compact, profile)
           .then(() => {
             lastSyncedFingerprintRef.current = fp;
           })
@@ -1506,10 +1533,7 @@ export default function App() {
 
   const showMenuChrome =
     isAuthenticatedOrGuest &&
-    (screen === 'MENU' ||
-      screen === 'SHOP' ||
-      screen === 'PLAYERS' ||
-      screen === 'LINEUP');
+    (screen === 'SHOP' || screen === 'PLAYERS' || screen === 'LINEUP');
 
   const diffPreviewPlayers = useMemo(() => {
     const all = getPlayersByRarity(difficulty);
@@ -1761,424 +1785,43 @@ export default function App() {
           }`}
         >
           {screen === 'MENU' && (
-            <div
-              className={`relative z-10 h-full w-full overflow-y-auto flex items-center justify-center ${
-                compact ? 'py-1.5' : 'py-3 sm:py-4'
-              }`}
-            >
-              <div
-                className={`w-full max-w-5xl grid grid-cols-12 items-stretch ${
-                  compact ? 'gap-2' : 'gap-3.5 sm:gap-4'
-                }`}
-              >
-                {/* LEFT: Main Match Launcher & Active 5-Player Squad Preview */}
-                <div
-                  className={`col-span-7 flex flex-col justify-between bg-gradient-to-br from-[#191029]/94 via-[#11172E]/94 to-[#0F2138]/94 border-2 border-rose-500/60 rounded-sm shadow-2xl ${
-                    compact ? 'p-2.5' : 'p-4 sm:p-5'
-                  }`}
-                >
-                  <div>
-                    {/* Compact Player Profile / Guest Chip */}
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <div
-                        className={`font-mono text-amber-300 tracking-widest ${
-                          compact ? 'text-[8px]' : 'text-[10px] sm:text-[11px]'
-                        }`}
-                      >
-                        MARVEL ICE ARENA · 5V5 PIXEL ART
-                      </div>
-                      {authMode === 'google' && profile ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playClick();
-                            setShowEditProfileModal(true);
-                          }}
-                          title="Editar tu perfil"
-                          className="flex items-center gap-1.5 px-2 py-1 bg-[#101836]/95 hover:bg-[#192552] border border-sky-400/60 rounded-sm cursor-pointer max-w-[60%]"
-                        >
-                          <PlayerAvatarBadge
-                            avatarType={profile.avatarType}
-                            avatarValue={profile.avatarValue}
-                            size={compact ? 18 : 24}
-                          />
-                          <div className="min-w-0 text-left leading-none">
-                            <div className="font-mono font-bold text-[10px] text-white truncate">
-                              @{profile.username}
-                            </div>
-                            <div className="font-mono text-[8px] text-amber-300">
-                              {profile.playerTag}
-                            </div>
-                          </div>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playClick();
-                            setShowGuestProfileModal(true);
-                          }}
-                          title="Ver tu perfil de invitado y trofeos"
-                          className="flex items-center gap-1.5 px-2 py-1 bg-[#151D3B] hover:bg-[#1F2C57] border border-amber-400/60 rounded-sm cursor-pointer max-w-[62%]"
-                        >
-                          <PlayerAvatarBadge
-                            avatarType={guestIdentity.avatarType}
-                            avatarValue={guestIdentity.avatarValue}
-                            size={compact ? 18 : 24}
-                          />
-                          <div className="min-w-0 text-left leading-none">
-                            <div className="font-mono font-bold text-[9px] sm:text-[10px] text-amber-100 truncate">
-                              @{guestIdentity.username}
-                            </div>
-                            <div className="font-mono text-[8px] text-amber-300">
-                              {guestIdentity.playerTag} · PERFIL
-                            </div>
-                          </div>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 sm:gap-3">
-                      <img
-                        src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
-                        alt="Logo Avengers Hockey"
-                        draggable={false}
-                        className={`rounded-sm border-2 border-sky-300/90 shadow-[0_0_16px_rgba(56,189,248,0.45)] object-cover shrink-0 ${
-                          compact ? 'w-8 h-8' : 'w-11 h-11 sm:w-14 sm:h-14'
-                        }`}
-                      />
-                      <h1
-                        className={`font-pixel text-white leading-tight [text-wrap:balance] ${
-                          compact ? 'text-base' : 'text-xl sm:text-3xl'
-                        }`}
-                      >
-                        AVENGERS{' '}
-                        <span className="text-rose-400">HOCKEY</span>
-                      </h1>
-                    </div>
-
-                    {/* Player's equipped identity titles (supports standard + exclusive Avenger titles) */}
-                    {authMode === 'google' && profile && profile.titles.length > 0 && (
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {profile.titles.map((tid) => {
-                          const def = resolvePlayerTitle(tid);
-                          if (!def) return null;
-                          return (
-                            <span
-                              key={tid}
-                              style={{ borderColor: `${def.color}99`, color: def.color }}
-                              className="px-1.5 py-0.5 bg-[#0D132B]/90 border rounded-sm font-mono text-[8px] sm:text-[9px] font-bold"
-                            >
-                              {def.label}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* DECORATED GLOBAL TROPHY ROAD BANNER IN MAIN MENU */}
-                    {(() => {
-                      const prevStep = Math.floor(globalTrophies / GLOBAL_ROAD_STEP) * GLOBAL_ROAD_STEP;
-                      const stepProgress = Math.min(
-                        100,
-                        Math.round(((globalTrophies - prevStep) / GLOBAL_ROAD_STEP) * 100),
-                      );
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playClick();
-                            setScreen('TROPHY_ROAD');
-                          }}
-                          className={`group w-full text-left bg-gradient-to-r from-[#261844]/95 via-[#182147]/95 to-[#2D1C26]/95 hover:brightness-110 border-2 rounded-sm shadow-lg transition-all cursor-pointer ${
-                            unclaimedGlobalCount > 0
-                              ? 'border-amber-300 shadow-[0_0_16px_rgba(250,204,21,0.38)]'
-                              : 'border-amber-400/70'
-                          } ${compact ? 'mt-1.5 px-2 py-1.5' : 'mt-2.5 px-3 py-2'}`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div
-                                className={`flex items-center justify-center rounded-sm bg-gradient-to-br from-amber-400 via-yellow-300 to-amber-500 text-slate-950 border border-white shrink-0 shadow ${
-                                  compact ? 'w-6 h-6' : 'w-8 h-8'
-                                }`}
-                              >
-                                <Trophy className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span
-                                    className={`font-pixel text-amber-200 tracking-wide ${
-                                      compact ? 'text-[8px]' : 'text-[10px]'
-                                    }`}
-                                  >
-                                    CAMINO DE TROFEOS
-                                  </span>
-                                  <span
-                                    className={`font-mono font-bold text-white tabular-nums ${
-                                      compact ? 'text-[10px]' : 'text-xs'
-                                    }`}
-                                  >
-                                    {globalTrophies.toLocaleString('es-ES')}
-                                  </span>
-                                </div>
-                                <div
-                                  className={`font-mono truncate ${
-                                    unclaimedGlobalCount > 0 ? 'text-amber-300 font-bold' : 'text-sky-200/85'
-                                  } ${compact ? 'text-[8px]' : 'text-[10px]'}`}
-                                >
-                                  {unclaimedGlobalCount > 0
-                                    ? `¡${unclaimedGlobalCount} recompensa${unclaimedGlobalCount > 1 ? 's' : ''} lista${unclaimedGlobalCount > 1 ? 's' : ''} para reclamar!`
-                                    : `Siguiente (${nextGlobalMilestone.trophies.toLocaleString('es-ES')}): ${nextGlobalMilestone.label}`}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                              {unclaimedGlobalCount > 0 && (
-                                <span className="px-1.5 py-0.5 bg-amber-400 text-slate-950 font-pixel text-[8px] rounded-sm animate-pulse">
-                                  +{unclaimedGlobalCount}
-                                </span>
-                              )}
-                              <ChevronRight className="w-4 h-4 text-amber-300 group-hover:translate-x-0.5 transition-transform" />
-                            </div>
-                          </div>
-
-                          <div className="mt-1.5 w-full h-1.5 bg-[#090D1F] border border-amber-400/35 rounded-sm overflow-hidden">
-                            <div
-                              className="h-full bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 transition-all duration-300"
-                              style={{
-                                width: `${unclaimedGlobalCount > 0 ? 100 : Math.max(4, stepProgress)}%`,
-                              }}
-                            />
-                          </div>
-                        </button>
-                      );
-                    })()}
-                  </div>
-
-                {/* Current 5-Player Squad Strip */}
-                <div className={compact ? 'my-1.5' : 'my-3'}>
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span
-                      className={`font-pixel text-amber-300 ${
-                        compact ? 'text-[8px]' : 'text-[10px] sm:text-[11px]'
-                      }`}
-                    >
-                      TU ESCUADRÓN ({playerTeam.length}/5)
-                    </span>
-                    <button
-                      onClick={() => {
-                        soundEngine.playClick();
-                        setScreen('LINEUP');
-                      }}
-                      className={`text-emerald-300 hover:text-white underline underline-offset-4 cursor-pointer ${
-                        compact ? 'text-[10px]' : 'text-xs'
-                      }`}
-                    >
-                      Editar táctica
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-5 gap-1 sm:gap-2">
-                    {playerTeam.map((p, idx) => {
-                      const isMaxedOutfield = !p.isGoalkeeper && p.level >= MAX_CHARACTER_LEVEL;
-                      return (
-                        <button
-                          key={p.id}
-                          onClick={() => {
-                            soundEngine.playClick();
-                            setScreen('LINEUP');
-                          }}
-                          style={{
-                            borderColor: isMaxedOutfield
-                              ? '#FDE047'
-                              : idx === 0
-                                ? '#FBBF24'
-                                : `${RARITY_META[p.rarity].color}99`,
-                          }}
-                          className={`flex flex-col items-center border-2 rounded-sm hover:border-white transition-colors cursor-pointer ${
-                            isMaxedOutfield
-                              ? 'bg-gradient-to-b from-amber-400/35 via-yellow-500/20 to-amber-900/50 shadow-[0_0_12px_rgba(250,204,21,0.3)]'
-                              : 'bg-[#121831]/95'
-                          } ${compact ? 'p-1' : 'p-1 sm:p-1.5'}`}
-                        >
-                          <div className="w-full flex items-center justify-between font-mono text-[7px] font-bold leading-none mb-0.5">
-                            <span
-                              className={
-                                isMaxedOutfield
-                                  ? 'text-yellow-200'
-                                  : idx === 0
-                                    ? 'text-amber-300'
-                                    : 'text-sky-300/80'
-                              }
-                            >
-                              {idx === 0 ? 'POR' : p.role.slice(0, 3).toUpperCase()}
-                            </span>
-                            <span
-                              className={
-                                p.isGoalkeeper
-                                  ? 'text-amber-300'
-                                  : isMaxedOutfield
-                                    ? 'text-yellow-200'
-                                    : 'text-emerald-300'
-                              }
-                            >
-                              {p.isGoalkeeper
-                                ? 'FIJO'
-                                : isMaxedOutfield
-                                  ? 'MAX'
-                                  : `N${p.level}`}
-                            </span>
-                          </div>
-                          <PixelAnimalCanvas
-                            player={p}
-                            size={compact ? 36 : 56}
-                            animate
-                          />
-                          <span
-                            className={`font-pixel truncate w-full text-center mt-0.5 ${
-                              isMaxedOutfield ? 'text-yellow-100' : 'text-white'
-                            } ${compact ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'}`}
-                          >
-                            {p.name}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {lineupAlert && (
-                  <div className="mb-1.5 flex items-center gap-2 p-2 bg-amber-950/85 border border-amber-400/60 text-amber-200 text-[11px] rounded-sm">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>{lineupAlert}</span>
-                  </div>
-                )}
-
-                {/* Primary CTA: Start Match vs AI + Online Coming Soon */}
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleLaunchMatch}
-                    className={`flex-1 flex items-center justify-center gap-2 font-pixel bg-gradient-to-r from-rose-500 via-red-500 to-amber-500 hover:brightness-110 active:translate-y-0.5 text-white border-2 border-white shadow-lg transition-transform cursor-pointer whitespace-nowrap ${
-                      compact ? 'py-2 px-3 text-[10px]' : 'py-3 px-4 text-xs sm:text-sm'
-                    }`}
-                  >
-                    <Swords className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4 sm:w-5 sm:h-5'} />
-                    <span>INICIAR PARTIDO</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleLaunchOnline}
-                    title="Jugar Online 1v1 contra jugadores reales en directo (sin bots ni pausa)"
-                    className={`flex items-center justify-center gap-1.5 font-pixel bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 hover:brightness-110 active:translate-y-0.5 text-white border-2 border-white shadow-lg transition-transform cursor-pointer whitespace-nowrap ${
-                      compact ? 'py-2 px-2.5 text-[9px]' : 'py-3 px-4 text-[10px] sm:text-xs'
-                    }`}
-                  >
-                    <Globe className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-                    <span>ONLINE</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* RIGHT: AI Difficulty Selector by Real Game Rarity */}
-              <div
-                className={`col-span-5 flex flex-col justify-between bg-gradient-to-br from-[#12162D]/94 to-[#0F1E30]/94 border-2 border-amber-400/45 rounded-sm shadow-2xl ${
-                  compact ? 'p-2.5' : 'p-4'
-                }`}
-              >
-                <div>
-                  <div
-                    className={`font-pixel text-amber-300 mb-0.5 ${
-                      compact ? 'text-[9px]' : 'text-[11px] sm:text-xs'
-                    }`}
-                  >
-                    DIFICULTAD DE LA IA
-                  </div>
-                  {!compact && (
-                    <p className="text-[11px] text-slate-300/80 mb-2">
-                      Rivales aleatorios distintos en cada partido:
-                    </p>
-                  )}
-
-                  <div className={`grid grid-cols-2 ${compact ? 'gap-1 mt-1' : 'gap-1.5 sm:gap-2'}`}>
-                    {RARITY_ORDER.map((r) => {
-                      const meta = RARITY_META[r];
-                      const active = difficulty === r;
-                      return (
-                        <button
-                          key={r}
-                          onClick={() => {
-                            soundEngine.playClick();
-                            setDifficulty(r);
-                          }}
-                          style={{
-                            borderColor: active ? meta.color : 'rgba(148,163,184,0.2)',
-                            backgroundColor: active ? meta.bgSoft : '#141A33',
-                          }}
-                          className={`flex flex-col items-start rounded-sm border-2 text-left transition-transform active:scale-98 cursor-pointer ${
-                            compact ? 'px-2 py-1' : 'px-2.5 py-2'
-                          }`}
-                        >
-                          <span
-                            className={`font-pixel ${
-                              compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'
-                            }`}
-                            style={{ color: meta.color }}
-                          >
-                            {meta.label}
-                          </span>
-                          <span
-                            className={`font-mono text-amber-200/85 tabular-nums ${
-                              compact ? 'text-[8px]' : 'text-[10px] mt-0.5'
-                            }`}
-                          >
-                            +{meta.rewardWin} mon.
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Live preview of real AI rivals pool */}
-                <div className={`${compact ? 'mt-1.5 pt-1.5' : 'mt-3 pt-2.5'} border-t border-amber-400/20`}>
-                  <div
-                    className={`flex items-center justify-between mb-1 ${
-                      compact ? 'text-[9px]' : 'text-[10px] sm:text-[11px]'
-                    }`}
-                  >
-                    <span className="text-slate-200/85">
-                      Pool ({RARITY_META[difficulty].label}):
-                    </span>
-                    <span className="font-mono text-amber-300/90 tabular-nums">
-                      {getPlayersByRarity(difficulty).length} cartas · rotación aleatoria
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-1 bg-[#0C1022] border border-amber-400/20 p-1 rounded-sm">
-                    {diffPreviewPlayers.map((rival) => (
-                      <div key={rival.id} className="flex flex-col items-center w-1/5">
-                        <PixelAnimalCanvas
-                          player={rival}
-                          size={compact ? 28 : 38}
-                          animate={false}
-                          facing={-1}
-                        />
-                        <span
-                          className={`text-[7px] sm:text-[8px] truncate w-full text-center ${
-                            rival.isGoalkeeper ? 'text-amber-300 font-bold' : 'text-slate-200/80'
-                          }`}
-                        >
-                          {rival.name}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+            <MainMenuLobby
+              compact={compact}
+              authMode={authMode}
+              profile={profile}
+              guestIdentity={guestIdentity}
+              isAdmin={isAdmin}
+              coins={coins}
+              globalTrophies={globalTrophies}
+              unclaimedGlobalCount={unclaimedGlobalCount}
+              nextGlobalMilestone={nextGlobalMilestone}
+              playerTeam={playerTeam}
+              difficulty={difficulty}
+              diffPreviewPlayers={diffPreviewPlayers}
+              lineupAlert={lineupAlert}
+              muted={muted}
+              dailyFreeClaimed={dailyFreeClaimed}
+              hasNewAvengers={hasNewAvengers}
+              unclaimedAnyHeroCount={unclaimedAnyHeroCount}
+              hasUpgradeableAvenger={hasUpgradeableAvenger}
+              pendingFriendRequestsCount={receivedFriendRequests.length}
+              onSelectDifficulty={setDifficulty}
+              onLaunchMatch={handleLaunchMatch}
+              onLaunchOnline={handleLaunchOnline}
+              onNavigate={setScreen}
+              onOpenProfile={() => {
+                if (authMode === 'google' && profile) {
+                  setShowEditProfileModal(true);
+                } else {
+                  setShowGuestProfileModal(true);
+                }
+              }}
+              onOpenFriends={() => setFriendsModalOpen(true)}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenAdmin={() => setAdminPanelOpen(true)}
+              onToggleMute={toggleMute}
+            />
+          )}
 
         {screen === 'SHOP' && (
           <ShopScreen
@@ -2700,6 +2343,20 @@ export default function App() {
             {rewardToast}
           </span>
         </div>
+      )}
+
+      {/* ==================== FRIENDS HUB MODAL (GOOGLE ACCOUNTS ONLY) ==================== */}
+      {friendsModalOpen && (
+        <FriendsModal
+          authMode={authMode}
+          myProfile={profile}
+          myGlobalTrophies={globalTrophies}
+          receivedRequests={receivedFriendRequests}
+          sentRequests={sentFriendRequests}
+          friendships={friendships}
+          onSignInGoogle={() => handleLoginWithGoogle(authMode === 'guest')}
+          onClose={() => setFriendsModalOpen(false)}
+        />
       )}
 
       {/* ==================== SUPER-ADMIN FIREBASE CONTROL PANEL ==================== */}

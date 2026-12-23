@@ -107,6 +107,20 @@ service cloud.firestore {
         || (isGuest == false && isVerified() && request.auth.uid == playerId);
     }
 
+    function friendshipPairId(uidA, uidB) {
+      return uidA < uidB ? (uidA + '__' + uidB) : (uidB + '__' + uidA);
+    }
+
+    function isParticipantInPairId(pairId) {
+      let parts = pairId.split('__');
+      return parts.size() == 2 && (parts[0] == request.auth.uid || parts[1] == request.auth.uid);
+    }
+
+    function friendRequestIdForAccept(data) {
+      let senderUid = data.userA == request.auth.uid ? data.userB : data.userA;
+      return senderUid + '__' + request.auth.uid;
+    }
+
     function isValidPublicMatchProfile(p) {
       return p is map
         && p.keys().hasAll([
@@ -175,6 +189,81 @@ service cloud.firestore {
         && (!('unlockedHeroAvatars' in data) || isValidStringIdArray(data.unlockedHeroAvatars, 100, 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfileDoc(data, uid) {
+      return data is map
+        && data.keys().hasAll([
+          'uid', 'playerTag', 'username', 'avatarType', 'avatarValue',
+          'titles', 'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
+          'unlockedIds', 'lineup', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'playerTag', 'username', 'avatarType', 'avatarValue',
+          'titles', 'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
+          'unlockedIds', 'lineup', 'updatedAt'
+        ])
+        && data.uid == uid
+        && (data.uid == request.auth.uid || isAdmin())
+        && isValidPlayerTag(data.playerTag)
+        && isValidUsernameId(data.username)
+        && data.avatarType is string && data.avatarType in ['sprite', 'custom']
+        && data.avatarValue is string && data.avatarValue.size() >= 1 && data.avatarValue.size() <= 45000
+        && isValidTitlesList(data.titles)
+        && data.globalTrophies is number && data.globalTrophies >= 0 && data.globalTrophies <= 10000000
+        && data.highestGlobalTrophies is number && data.highestGlobalTrophies >= 0 && data.highestGlobalTrophies <= 10000000
+        && data.heroTrophies is map
+        && isValidUnlockedIds(data.unlockedIds)
+        && isValidLineup(data.lineup)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRequestDoc(data, requestId) {
+      return data is map
+        && data.keys().hasAll([
+          'requestId', 'fromUid', 'toUid',
+          'fromUsername', 'fromTag', 'fromAvatarValue', 'fromGlobalTrophies',
+          'toUsername', 'toTag', 'toAvatarValue', 'toGlobalTrophies',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'fromUid', 'toUid',
+          'fromUsername', 'fromTag', 'fromAvatarValue', 'fromGlobalTrophies',
+          'toUsername', 'toTag', 'toAvatarValue', 'toGlobalTrophies',
+          'createdAt'
+        ])
+        && data.requestId == requestId
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.requestId == (data.fromUid + '__' + data.toUid)
+        && isValidUsernameId(data.fromUsername)
+        && isValidPlayerTag(data.fromTag)
+        && data.fromAvatarValue is string && data.fromAvatarValue.size() >= 1 && data.fromAvatarValue.size() <= 64
+        && data.fromGlobalTrophies is number && data.fromGlobalTrophies >= 0 && data.fromGlobalTrophies <= 10000000
+        && isValidUsernameId(data.toUsername)
+        && isValidPlayerTag(data.toTag)
+        && data.toAvatarValue is string && data.toAvatarValue.size() >= 1 && data.toAvatarValue.size() <= 64
+        && data.toGlobalTrophies is number && data.toGlobalTrophies >= 0 && data.toGlobalTrophies <= 10000000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendshipDoc(data, pairId) {
+      return data is map
+        && data.keys().hasAll(['pairId', 'userA', 'userB', 'memberUids', 'acceptedBy', 'createdAt'])
+        && data.keys().hasOnly(['pairId', 'userA', 'userB', 'memberUids', 'acceptedBy', 'createdAt'])
+        && isValidId(data.userA)
+        && isValidId(data.userB)
+        && data.userA < data.userB
+        && data.pairId == pairId
+        && data.pairId == (data.userA + '__' + data.userB)
+        && data.memberUids is list
+        && data.memberUids.size() == 2
+        && data.memberUids[0] == data.userA
+        && data.memberUids[1] == data.userB
+        && data.acceptedBy is string
+        && (data.acceptedBy == data.userA || data.acceptedBy == data.userB)
+        && data.createdAt is timestamp;
     }
 
     function isValidUsernameDoc(data, uname) {
@@ -346,6 +435,30 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // 1B. PII-Free Public Player Profiles (For Friend Lists & Viewing Friend Profiles)
+    match /publicProfiles/{uid} {
+      allow get: if isVerified() && isValidId(uid);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(uid)
+        && isValidPublicProfileDoc(incoming(), uid)
+        && (isOwner(uid) || isAdmin())
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(uid)
+        && isValidPublicProfileDoc(incoming(), uid)
+        && (isOwner(uid) || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().playerTag == existing().playerTag
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'avatarType', 'avatarValue', 'titles',
+          'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
+          'unlockedIds', 'lineup', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
     // 2. Global Unique Lowercase Usernames Registry (No PII, single-doc check only)
     match /usernames/{username} {
       allow get: if isSignedIn() && isValidUsernameId(username);
@@ -497,6 +610,73 @@ service cloud.firestore {
       allow update: if isValidId(matchId)
         && isValidOnlineMatchUpdate(request.resource.data, resource.data);
       allow delete: if false;
+    }
+
+    // 7. Pending Friend Requests (Google-verified accounts only; deterministic ID fromUid__toUid)
+    match /friendRequests/{requestId} {
+      allow get: if isVerified()
+        && isValidId(requestId)
+        && (
+          (resource == null && isParticipantInPairId(requestId))
+          || (resource != null && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid))
+          || isAdmin()
+        );
+      allow list: if isVerified()
+        && (
+          resource.data.fromUid == request.auth.uid
+          || resource.data.toUid == request.auth.uid
+          || isAdmin()
+        );
+      allow create: if isVerified()
+        && isValidId(requestId)
+        && isValidFriendRequestDoc(incoming(), requestId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/friendRequests/$(requestId))
+        && !exists(/databases/$(database)/documents/friendRequests/$(incoming().toUid + '__' + incoming().fromUid))
+        && !exists(/databases/$(database)/documents/friendships/$(friendshipPairId(incoming().fromUid, incoming().toUid)))
+        && exists(/databases/$(database)/documents/playerTags/$(incoming().toTag[1:7]))
+        && get(/databases/$(database)/documents/playerTags/$(incoming().toTag[1:7])).data.uid == incoming().toUid;
+      allow update: if false;
+      allow delete: if isVerified()
+        && isValidId(requestId)
+        && (
+          existing().fromUid == request.auth.uid
+          || existing().toUid == request.auth.uid
+          || isAdmin()
+        );
+    }
+
+    // 8. Accepted Mutual Friendships (Google-verified accounts only; atomic acceptance from friendRequests)
+    match /friendships/{pairId} {
+      allow get: if isVerified()
+        && isValidId(pairId)
+        && (
+          (resource == null && isParticipantInPairId(pairId))
+          || (resource != null && (existing().userA == request.auth.uid || existing().userB == request.auth.uid))
+          || isAdmin()
+        );
+      allow list: if isVerified()
+        && (
+          request.auth.uid in resource.data.memberUids
+          || isAdmin()
+        );
+      allow create: if isVerified()
+        && isValidId(pairId)
+        && isValidFriendshipDoc(incoming(), pairId)
+        && incoming().acceptedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/friendships/$(pairId))
+        && exists(/databases/$(database)/documents/friendRequests/$(friendRequestIdForAccept(incoming())))
+        && !existsAfter(/databases/$(database)/documents/friendRequests/$(friendRequestIdForAccept(incoming())));
+      allow update: if false;
+      allow delete: if isVerified()
+        && isValidId(pairId)
+        && (
+          existing().userA == request.auth.uid
+          || existing().userB == request.auth.uid
+          || isAdmin()
+        );
     }
   }
 }

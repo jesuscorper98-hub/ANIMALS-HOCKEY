@@ -26,3 +26,19 @@
 - **Guest Isolation**: Guests must use `guest_*` IDs, `invitado_######` automatic usernames, and sprite-only avatars; verified Google accounts must match `request.auth.uid`.
 - **Atomic Pairing & Clean Re-Entry**: Pairing requires `existsAfter(/onlineMatches/{matchId})` in the same transaction; owners may cleanly re-enter `onlineQueue` (`waiting`) if a prior ticket remains.
 - **Single-Diff Match Validation & Terminal Locking**: `onlineMatches` updates validate actor ownership and mutable field allowlists with a single `diff()` evaluation (preserving immutable `matchId`, `hostId`, `guestId`, `hostProfile`, `guestProfile`, and `createdAt`); once `status == 'finished'`, all further updates are rejected.
+
+## 4. Friends System & PII-Free Public Profiles (`/publicProfiles`, `/friendRequests`, `/friendships`)
+- **Verified Google-Only Access**: Every read and write on `/publicProfiles`, `/friendRequests`, and `/friendships` requires `isVerified()` (`request.auth != null && request.auth.token.email_verified == true`), blocking guests and unverified accounts completely.
+- **PII Isolation (Split Collection)**: `/publicProfiles/{uid}` stores only public gameplay identity (`uid`, `playerTag`, `username`, `avatarType`, `avatarValue`, `titles`, `globalTrophies`, `highestGlobalTrophies`, `heroTrophies`, `unlockedIds`, `lineup`, `updatedAt`) with `allow list: if false` so accounts cannot be scraped. Private `email` stays strictly inside `/users/{uid}`.
+- **Target Verification on Friend Request**: Creating `/friendRequests/{fromUid__toUid}` enforces `fromUid == request.auth.uid`, `fromUid != toUid`, `exists(/playerTags/{tagId})` matching `toUid`, no duplicate/reverse pending request, and no existing friendship.
+- **Atomic Acceptance Guarantee**: Creating `/friendships/{userA__userB}` requires `acceptedBy == request.auth.uid`, verifies an incoming `/friendRequests/{otherUid__request.auth.uid}` exists prior to the write, and uses `!existsAfter(...)` to guarantee that the request is deleted atomically in the exact same transaction.
+- **Scoped List Queries**: `/friendRequests` list enforces `resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid || isAdmin()`; `/friendships` list enforces `request.auth.uid in resource.data.memberUids || isAdmin()`.
+- **Adversarial Payloads Blocked**:
+  1. Guest or unverified user attempting to read or send friend requests -> DENIED (`isVerified()`).
+  2. Scraping `/publicProfiles` via `list` -> DENIED (`allow list: if false`).
+  3. Forging a friendship without an incoming friend request -> DENIED (`exists(/friendRequests/...)`).
+  4. Accepting a friend request without atomically deleting the pending request -> DENIED (`!existsAfter(/friendRequests/...)`).
+  5. Sending a friend request spoofing another player as `fromUid` -> DENIED (`incoming().fromUid == request.auth.uid`).
+  6. Sending a friend request to a nonexistent `#ID` -> DENIED (`exists(/playerTags/...)` + UID match).
+  7. Injecting shadow fields into `publicProfiles`, `friendRequests`, or `friendships` -> DENIED (`keys().hasOnly(...)`).
+
