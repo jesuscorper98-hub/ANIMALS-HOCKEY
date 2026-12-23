@@ -47,6 +47,56 @@ class RetroSoundEngine {
     osc.stop(now + duration);
   }
 
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const len = Math.floor(ctx.sampleRate * 1.6);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+    return buf;
+  }
+
+  private filteredNoise(
+    duration: number,
+    freq: number,
+    q: number,
+    gainVal: number,
+    delay = 0,
+    attack = 0.02,
+    endFreq?: number,
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(freq, now);
+    if (endFreq !== undefined) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(80, endFreq), now + duration);
+    }
+    filter.Q.setValueAtTime(q, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0005, now);
+    gain.gain.linearRampToValueAtTime(gainVal, now + Math.min(attack, duration * 0.4));
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + duration);
+  }
+
   playClick() {
     this.tone(580, 0.055, 'square', 0.05, 760);
   }
@@ -57,26 +107,81 @@ class RetroSoundEngine {
   }
 
   playPass() {
-    this.tone(240, 0.07, 'triangle', 0.1, 110);
+    // Crisp stick-to-puck / boot pass tap with brief ice scrape
+    this.tone(185, 0.065, 'triangle', 0.11, 78);
+    this.filteredNoise(0.055, 1900, 1.8, 0.05, 0, 0.005, 900);
   }
 
   playShot(powerRatio = 0.7) {
-    const base = 180 + powerRatio * 220;
-    this.tone(base, 0.13, 'sawtooth', 0.12, 65);
-    this.tone(base * 1.5, 0.08, 'square', 0.06, 95);
+    // Punchy stadium slapshot / strike thump + high-velocity air crack
+    const p = Math.max(0.2, Math.min(1.2, powerRatio));
+    this.tone(150 + p * 95, 0.14, 'triangle', 0.16, 48);
+    this.tone(240 + p * 160, 0.09, 'sawtooth', 0.08, 72);
+    this.filteredNoise(0.11, 2400 + p * 900, 1.4, 0.085 * p, 0, 0.006, 750);
+  }
+
+  playTimedFinish() {
+    // Crisp EA FC green/gold perfect-timed shot chime
+    this.tone(880, 0.09, 'triangle', 0.085, 1174, 0);
+    this.tone(1318, 0.15, 'sine', 0.075, 1760, 0.045);
   }
 
   playBoardHit() {
-    this.tone(130, 0.08, 'square', 0.08, 55);
+    // Solid cushioned dasher-board thud
+    this.tone(118, 0.09, 'triangle', 0.12, 46);
+    this.filteredNoise(0.07, 620, 1.6, 0.06, 0, 0.005, 240);
+  }
+
+  playPostClang() {
+    // Authentic metallic steel goalpost CLANG!
+    this.tone(740, 0.34, 'triangle', 0.13, 718, 0);
+    this.tone(1485, 0.28, 'sine', 0.09, 1460, 0);
+    this.tone(2210, 0.18, 'sine', 0.05, 2170, 0);
+    this.filteredNoise(0.06, 3200, 3.0, 0.07, 0, 0.004, 1400);
   }
 
   playTackle() {
-    this.tone(210, 0.16, 'sawtooth', 0.11, 55);
+    // Realistic ice-carving skate slide + shoulder body-check swoosh
+    this.filteredNoise(0.22, 3400, 1.2, 0.11, 0, 0.015, 1100);
+    this.tone(165, 0.14, 'triangle', 0.11, 52, 0.01);
+  }
+
+  playCrowdOoh() {
+    // Short stadium crowd gasp/reaction on big saves or near misses
+    this.filteredNoise(0.55, 820, 1.4, 0.085, 0, 0.08, 520);
   }
 
   playWhistle() {
-    this.tone(2450, 0.14, 'sine', 0.09, 2600, 0);
-    this.tone(2550, 0.24, 'sine', 0.1, 2400, 0.16);
+    // Realistic stadium referee pea-whistle with rapid pitch trill
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(2720, now);
+    osc.frequency.setValueAtTime(2840, now + 0.15);
+
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(34, now);
+    lfoGain.gain.setValueAtTime(115, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.095, now + 0.025);
+    gain.gain.setValueAtTime(0.085, now + 0.32);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + 0.43);
+    lfo.stop(now + 0.43);
   }
 
   playAbility() {
@@ -86,12 +191,16 @@ class RetroSoundEngine {
   }
 
   playGoalHorn() {
-    this.tone(146.8, 0.55, 'sawtooth', 0.12, 146.8, 0);
-    this.tone(185, 0.55, 'sawtooth', 0.1, 185, 0);
-    this.tone(220, 0.65, 'square', 0.08, 220, 0.05);
-    // Cheerful retro arpeggio
+    // Deep stadium goal horn + roaring stadium crowd swell + broadcast chime
+    this.tone(130.8, 0.62, 'sawtooth', 0.11, 130.8, 0);
+    this.tone(164.8, 0.62, 'sawtooth', 0.095, 164.8, 0);
+    this.tone(196.0, 0.68, 'triangle', 0.09, 196.0, 0.04);
+    // Stadium crowd explosion roar (two layered bandpass swells)
+    this.filteredNoise(1.45, 780, 0.85, 0.15, 0.04, 0.12, 1250);
+    this.filteredNoise(1.35, 1650, 1.1, 0.075, 0.08, 0.16, 980);
+    // Crisp stadium fanfare motif
     [523, 659, 784, 1046].forEach((f, idx) => {
-      this.tone(f, 0.14, 'square', 0.06, f, 0.35 + idx * 0.09);
+      this.tone(f, 0.15, 'triangle', 0.065, f, 0.34 + idx * 0.085);
     });
   }
 

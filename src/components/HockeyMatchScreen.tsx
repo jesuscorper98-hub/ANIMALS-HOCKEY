@@ -61,6 +61,17 @@ import {
   TUTORIAL_STEPS,
   type TutorialActionType,
 } from './InteractiveTutorialOverlay';
+import {
+  buildFifaStadiumCache,
+  drawFifaTacticalRadar,
+  drawRealisticGoalNets,
+  drawSkateMarks,
+  drawStadiumCameraFlashes,
+  type GoalNetRipple,
+  type RadarSkaterDot,
+  type SkateMark,
+  type StadiumDimensions,
+} from '../game/fifaMatchRenderer';
 
 interface HockeyMatchScreenProps {
   mode?: 'match' | 'training' | 'tutorial';
@@ -102,6 +113,25 @@ const FIELD_BOTTOM = ICE_BOTTOM - 22;
 const GK_BOX_W = 220;
 const GK_BOX_HALF_H = 195;
 const GK_BOX_PAD = 14;
+
+const STADIUM_DIMS: StadiumDimensions = {
+  WORLD_W,
+  WORLD_H,
+  ICE_LEFT,
+  ICE_RIGHT,
+  ICE_TOP,
+  ICE_BOTTOM,
+  FIELD_LEFT,
+  FIELD_RIGHT,
+  FIELD_TOP,
+  FIELD_BOTTOM,
+  GOAL_LINE_LEFT,
+  GOAL_LINE_RIGHT,
+  GOAL_DEPTH,
+  GOAL_HALF_H,
+  GK_BOX_W,
+  GK_BOX_HALF_H,
+};
 
 // Wider horizontal logical camera view => shows more of the rink in mandatory landscape while keeping identical FOV across PC, Tablet & Mobile!
 const CAM_VIEW_W = 1240;
@@ -193,6 +223,8 @@ interface PuckEntity {
   passFromX: number;
   passFromY: number;
   passFromTime: number;
+  spin: number;
+  timedPerfect: boolean;
   trail: Array<{ x: number; y: number; z: number; color: string }>;
 }
 
@@ -278,6 +310,10 @@ export function HockeyMatchScreen({
   const localTeam: 'player' | 'ai' = isOnlineGuest ? 'ai' : 'player';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const compact = useIsCompactMobile();
+  const compactRef = useRef(compact);
+  useEffect(() => {
+    compactRef.current = compact;
+  }, [compact]);
 
   // Interactive Doctor Doom & Thor live tutorial state
   const [tutorialStepIdx, setTutorialStepIdx] = useState(0);
@@ -697,6 +733,10 @@ export function HockeyMatchScreen({
   const [halftimeOpen, setHalftimeOpen] = useState(false);
   // Live Control Layout Editor state (available inside Training Mode)
   const [editingControls, setEditingControls] = useState(false);
+  const editingControlsRef = useRef(editingControls);
+  useEffect(() => {
+    editingControlsRef.current = editingControls;
+  }, [editingControls]);
   const [draftLayout, setDraftLayout] = useState<ControlsLayout>(controlsLayout);
   const [selectedControl, setSelectedControl] = useState<ControlButtonId | 'joysticks'>('sprint');
   const [savedToast, setSavedToast] = useState<string | null>(null);
@@ -777,11 +817,13 @@ export function HockeyMatchScreen({
     playerGoals: 0,
     aiGoals: 0,
     controlledName: playerTeam[1]?.name ?? playerTeam[0]?.name ?? '',
+    controlledRole: playerTeam[1]?.role ?? playerTeam[0]?.role ?? 'Delantero',
     controlledIsGk: false,
     controlledAbilityName: playerTeam[1]?.ability?.name ?? 'Portero',
     controlledAbilityCharge: 0,
     controlledAbilityColor: '#38BDF8',
     controlledStamina: 100,
+    possessionPct: 50,
     hasPuck: false,
     lobMode: false,
     doubleGoalsActive: false,
@@ -872,6 +914,12 @@ export function HockeyMatchScreen({
     aiCardNextCheckAt: number;
     camX: number;
     camY: number;
+    camZoom: number;
+    camShake: number;
+    lastExciteAt: number;
+    skateMarks: SkateMark[];
+    goalRipple: GoalNetRipple | null;
+    timedFinishFlash: { x: number; y: number; until: number } | null;
     // Input state
     keys: Set<string>;
     sprintHeld: boolean;
@@ -1006,7 +1054,10 @@ export function HockeyMatchScreen({
       sim.puck.shotAt = 0;
       sim.puck.shotWasCutback = false;
       sim.puck.passFromTeam = null;
+      sim.puck.spin = 0;
+      sim.puck.timedPerfect = false;
       sim.puck.trail = [];
+      sim.goalRipple = null;
       sim.setPieceLock = null;
       sim.setPieceFreezeUntil = 0;
       sim.goalPendingReset = false;
@@ -1195,6 +1246,8 @@ export function HockeyMatchScreen({
         passFromX: WORLD_W / 2,
         passFromY: WORLD_H / 2,
         passFromTime: 0,
+        spin: 0,
+        timedPerfect: false,
         trail: [],
       },
       particles: [],
@@ -1223,6 +1276,12 @@ export function HockeyMatchScreen({
       aiCardNextCheckAt: performance.now() + 9000,
       camX: WORLD_W / 2,
       camY: WORLD_H / 2,
+      camZoom: 1,
+      camShake: 0,
+      lastExciteAt: 0,
+      skateMarks: [],
+      goalRipple: null,
+      timedFinishFlash: null,
       keys: new Set(),
       sprintHeld: false,
       lobToggle: false,
@@ -1474,8 +1533,17 @@ export function HockeyMatchScreen({
       let ny = dirY / len;
 
       // Shooting stat reduces scatter (placement accuracy) and increases speed
+      const clampedPower = Math.max(0.18, Math.min(1, powerRatio));
+      // FIFA Timed Finishing sweet-spot: releasing between 72% and 89% power on a shot gives crisp precision & zip!
+      const isTimedPerfect =
+        !isSetPieceTaker &&
+        !shooter.data.isGoalkeeper &&
+        shooter.team === 'player' &&
+        clampedPower >= 0.72 &&
+        clampedPower <= 0.89;
+
       const shootStat = shooter.data.stats.shooting; // 40..99
-      const maxScatter = ((105 - shootStat) / 100) * 0.14;
+      const maxScatter = ((105 - shootStat) / 100) * (isTimedPerfect ? 0.055 : 0.14);
       const angle = Math.atan2(ny, nx) + (Math.random() - 0.5) * maxScatter;
       nx = Math.cos(angle);
       ny = Math.sin(angle);
@@ -1494,8 +1562,10 @@ export function HockeyMatchScreen({
 
       const baseMin = 420;
       const baseMax = 685 + shootStat * 4.0;
-      const clampedPower = Math.max(0.18, Math.min(1, powerRatio));
       let speed = baseMin + (baseMax - baseMin) * clampedPower;
+      if (isTimedPerfect) {
+        speed *= 1.09;
+      }
 
       if (isAbilityShot && shooter.data.ability) {
         speed *= shooter.data.ability.powerMult;
@@ -1517,6 +1587,13 @@ export function HockeyMatchScreen({
       sim.puck.ownerId = null;
       sim.puck.vx = nx * speed;
       sim.puck.vy = ny * speed;
+      // Realistic FIFA finesse curve ("efecto") on angled high-power shots toward goal!
+      const shotSpin =
+        !isSetPieceTaker && clampedPower > 0.48 && Math.abs(ny) > 0.22
+          ? -Math.sign(ny) * Math.min(1, clampedPower) * (isTimedPerfect ? 0.58 : 0.34)
+          : 0;
+      sim.puck.spin = shotSpin;
+      sim.puck.timedPerfect = isTimedPerfect;
       // STRICT Elevation: stays 100% flat on ice unless ELEVAR is pressed (or high_lob ability is active)!
       const shouldLob =
         elevate ||
@@ -1530,7 +1607,9 @@ export function HockeyMatchScreen({
       sim.puck.shotPower =
         isAbilityShot || hasGammaShot || hasGhostPuck
           ? Math.min(1.3, clampedPower + 0.25)
-          : clampedPower;
+          : isTimedPerfect
+            ? Math.min(1.15, clampedPower + 0.12)
+            : clampedPower;
       sim.puck.shotAt = now;
       sim.puck.shotWasCutback = wasCutbackFinish || Boolean(sim.penaltyMode);
       sim.puck.passFromTeam = shooter.team;
@@ -1541,6 +1620,17 @@ export function HockeyMatchScreen({
       if (sim.penaltyMode && sim.penaltyMode.takerId === shooter.id) {
         sim.penaltyMode.shotFired = true;
         sim.penaltyMode.expiresAt = Math.min(sim.penaltyMode.expiresAt, now + 1350);
+      }
+
+      if (isTimedPerfect) {
+        sim.timedFinishFlash = { x: shooter.x, y: shooter.y, until: now + 520 };
+        sim.camShake = Math.max(sim.camShake, 3.2);
+        sim.lastExciteAt = now;
+        soundEngine.playTimedFinish();
+        spawnParticles(shooter.x, shooter.y, '#34D399', 12, 165);
+      } else if (clampedPower > 0.72 || isAbilityShot || hasGammaShot) {
+        sim.camShake = Math.max(sim.camShake, isAbilityShot || hasGammaShot ? 5.2 : 2.2);
+        sim.lastExciteAt = now;
       }
 
       if (wasCutbackFinish && clampedPower > 0.32) {
@@ -3040,7 +3130,16 @@ export function HockeyMatchScreen({
           const opt = guestOptimisticSfxRef.current;
           const isRecentEcho = opt.sfx === snap.ev.sfx && now - opt.at < 340;
           if (!isRecentEcho) {
-            if (snap.ev.sfx === 'goal') soundEngine.playGoalHorn();
+            if (snap.ev.sfx === 'goal') {
+              soundEngine.playGoalHorn();
+              sim.camShake = 9.5;
+              sim.lastExciteAt = now;
+              sim.goalRipple = {
+                side: (snap.ev.px ?? sim.puck.x) < WORLD_W / 2 ? 'left' : 'right',
+                impactY: snap.ev.py ?? WORLD_H / 2,
+                startedAt: now,
+              };
+            }
             else if (snap.ev.sfx === 'pass') soundEngine.playPass();
             else if (snap.ev.sfx === 'shoot') soundEngine.playShot(0.75);
             else if (snap.ev.sfx === 'tackle') soundEngine.playTackle();
@@ -3228,175 +3327,10 @@ export function HockeyMatchScreen({
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    // Build static ice rink offscreen cache ONCE (eliminates ~180 canvas calls every frame!)
+    // Build photorealistic FIFA / EA FC Broadcast Stadium offscreen cache ONCE (1 GPU blit per frame!)
     const getOrBuildRinkCache = (): HTMLCanvasElement => {
       if (rinkCacheRef.current) return rinkCacheRef.current;
-      const off = document.createElement('canvas');
-      off.width = WORLD_W;
-      off.height = WORLD_H;
-      const rctx = off.getContext('2d');
-      if (rctx) {
-        rctx.imageSmoothingEnabled = false;
-        // Stadium outer bleachers surrounding the large rink
-        rctx.fillStyle = '#0C1E36';
-        rctx.fillRect(0, 0, WORLD_W, WORLD_H);
-        rctx.fillStyle = '#152F52';
-        for (let bx = 40; bx < WORLD_W - 40; bx += 34) {
-          rctx.fillRect(bx, 18, 16, 16);
-          rctx.fillRect(bx + 10, WORLD_H - 36, 16, 16);
-        }
-
-        // Rink dasher boards (blue rail + white wall)
-        rctx.fillStyle = '#1D4ED8';
-        rctx.fillRect(ICE_LEFT - 14, ICE_TOP - 14, ICE_RIGHT - ICE_LEFT + 28, ICE_BOTTOM - ICE_TOP + 28);
-        rctx.fillStyle = '#E2F1FC';
-        rctx.fillRect(ICE_LEFT - 7, ICE_TOP - 7, ICE_RIGHT - ICE_LEFT + 14, ICE_BOTTOM - ICE_TOP + 14);
-
-        // Main Ice Surface
-        rctx.fillStyle = '#CFEAFF';
-        rctx.fillRect(ICE_LEFT, ICE_TOP, ICE_RIGHT - ICE_LEFT, ICE_BOTTOM - ICE_TOP);
-
-        // Glossy ice stripes
-        rctx.fillStyle = '#DDF3FF';
-        for (let gx = ICE_LEFT + 60; gx < ICE_RIGHT - 60; gx += 260) {
-          rctx.fillRect(gx, ICE_TOP, 96, ICE_BOTTOM - ICE_TOP);
-        }
-
-        // Out-of-Bounds Field Perimeter Lines
-        rctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
-        rctx.fillRect(ICE_LEFT, ICE_TOP, ICE_RIGHT - ICE_LEFT, FIELD_TOP - ICE_TOP);
-        rctx.fillRect(ICE_LEFT, FIELD_BOTTOM, ICE_RIGHT - ICE_LEFT, ICE_BOTTOM - FIELD_BOTTOM);
-        rctx.fillRect(ICE_LEFT, FIELD_TOP, FIELD_LEFT - ICE_LEFT, FIELD_BOTTOM - FIELD_TOP);
-        rctx.fillRect(FIELD_RIGHT, FIELD_TOP, ICE_RIGHT - FIELD_RIGHT, FIELD_BOTTOM - FIELD_TOP);
-
-        // Crisp white painted out-of-bounds rectangle
-        rctx.strokeStyle = '#FFFFFF';
-        rctx.lineWidth = 5;
-        rctx.strokeRect(
-          FIELD_LEFT,
-          FIELD_TOP,
-          FIELD_RIGHT - FIELD_LEFT,
-          FIELD_BOTTOM - FIELD_TOP,
-        );
-
-        // 4 Corner Quarter-Circle Arcs + Corner Flags
-        const cornerR = 34;
-        rctx.strokeStyle = '#FFFFFF';
-        rctx.lineWidth = 3.5;
-        rctx.beginPath();
-        rctx.arc(FIELD_LEFT, FIELD_TOP, cornerR, 0, Math.PI / 2);
-        rctx.stroke();
-        rctx.beginPath();
-        rctx.arc(FIELD_RIGHT, FIELD_TOP, cornerR, Math.PI / 2, Math.PI);
-        rctx.stroke();
-        rctx.beginPath();
-        rctx.arc(FIELD_LEFT, FIELD_BOTTOM, cornerR, -Math.PI / 2, 0);
-        rctx.stroke();
-        rctx.beginPath();
-        rctx.arc(FIELD_RIGHT, FIELD_BOTTOM, cornerR, Math.PI, (Math.PI * 3) / 2);
-        rctx.stroke();
-
-        const cornerCoords = [
-          [FIELD_LEFT, FIELD_TOP],
-          [FIELD_RIGHT, FIELD_TOP],
-          [FIELD_LEFT, FIELD_BOTTOM],
-          [FIELD_RIGHT, FIELD_BOTTOM],
-        ];
-        for (const [cx, cy] of cornerCoords) {
-          rctx.fillStyle = '#0F172A';
-          rctx.fillRect(cx - 2, cy - 14, 4, 16);
-          rctx.fillStyle = '#F59E0B';
-          rctx.fillRect(cx + 2, cy - 14, 11, 7);
-        }
-
-        // Goal lines (red, inside field lines)
-        rctx.fillStyle = '#DC2626';
-        rctx.fillRect(GOAL_LINE_LEFT, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
-        rctx.fillRect(GOAL_LINE_RIGHT - 4, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
-
-        // Goalkeeper Penalty Boxes
-        rctx.strokeStyle = 'rgba(29, 78, 216, 0.55)';
-        rctx.lineWidth = 3;
-        rctx.strokeRect(FIELD_LEFT, WORLD_H / 2 - GK_BOX_HALF_H, GK_BOX_W, GK_BOX_HALF_H * 2);
-        rctx.strokeRect(FIELD_RIGHT - GK_BOX_W, WORLD_H / 2 - GK_BOX_HALF_H, GK_BOX_W, GK_BOX_HALF_H * 2);
-
-        // Blue Zone Lines
-        const blue1 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.34;
-        const blue2 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.66;
-        rctx.fillStyle = '#2563EB';
-        rctx.fillRect(blue1, FIELD_TOP, 8, FIELD_BOTTOM - FIELD_TOP);
-        rctx.fillRect(blue2, FIELD_TOP, 8, FIELD_BOTTOM - FIELD_TOP);
-
-        // Center red dashed line
-        rctx.fillStyle = '#EF4444';
-        for (let ry = FIELD_TOP; ry < FIELD_BOTTOM; ry += 20) {
-          rctx.fillRect(WORLD_W / 2 - 4, ry, 8, 12);
-        }
-
-        // Center faceoff circle
-        rctx.strokeStyle = '#2563EB';
-        rctx.lineWidth = 4;
-        rctx.beginPath();
-        rctx.arc(WORLD_W / 2, WORLD_H / 2, 110, 0, Math.PI * 2);
-        rctx.stroke();
-        rctx.fillStyle = '#1D4ED8';
-        rctx.beginPath();
-        rctx.arc(WORLD_W / 2, WORLD_H / 2, 12, 0, Math.PI * 2);
-        rctx.fill();
-
-        // 4 Offensive/Defensive faceoff circles
-        rctx.strokeStyle = '#DC2626';
-        rctx.lineWidth = 3;
-        const fSpots = [
-          [GOAL_LINE_LEFT + 240, FIELD_TOP + 185],
-          [GOAL_LINE_LEFT + 240, FIELD_BOTTOM - 185],
-          [GOAL_LINE_RIGHT - 240, FIELD_TOP + 185],
-          [GOAL_LINE_RIGHT - 240, FIELD_BOTTOM - 185],
-        ];
-        for (const [fx, fy] of fSpots) {
-          rctx.beginPath();
-          rctx.arc(fx, fy, 78, 0, Math.PI * 2);
-          rctx.stroke();
-          rctx.fillStyle = '#DC2626';
-          rctx.fillRect(fx - 5, fy - 5, 10, 10);
-        }
-
-        // Goal Creases
-        rctx.fillStyle = 'rgba(56, 189, 248, 0.42)';
-        rctx.beginPath();
-        rctx.arc(GOAL_LINE_LEFT, WORLD_H / 2, 76, -Math.PI / 2, Math.PI / 2);
-        rctx.fill();
-        rctx.beginPath();
-        rctx.arc(GOAL_LINE_RIGHT, WORLD_H / 2, 76, Math.PI / 2, (Math.PI * 3) / 2);
-        rctx.fill();
-
-        // Left & Right Pixel-Art Goals
-        const drawGoalNet = (isLeft: boolean) => {
-          const gx = isLeft ? GOAL_LINE_LEFT - GOAL_DEPTH : GOAL_LINE_RIGHT;
-          const gy = WORLD_H / 2 - GOAL_HALF_H;
-          rctx.fillStyle = '#991B1B';
-          rctx.fillRect(gx, gy, GOAL_DEPTH, GOAL_HALF_H * 2);
-          rctx.fillStyle = '#F8FAFC';
-          rctx.fillRect(gx + 5, gy + 5, GOAL_DEPTH - 10, GOAL_HALF_H * 2 - 10);
-          rctx.fillStyle = '#CBD5E1';
-          for (let my = gy + 12; my < gy + GOAL_HALF_H * 2 - 6; my += 14) {
-            rctx.fillRect(gx + 5, my, GOAL_DEPTH - 10, 2);
-          }
-          for (let mx = gx + 12; mx < gx + GOAL_DEPTH - 6; mx += 12) {
-            rctx.fillRect(mx, gy + 5, 2, GOAL_HALF_H * 2 - 10);
-          }
-          rctx.fillStyle = '#EF4444';
-          rctx.fillRect(isLeft ? GOAL_LINE_LEFT - 5 : GOAL_LINE_RIGHT, gy - 4, 6, 10);
-          rctx.fillRect(
-            isLeft ? GOAL_LINE_LEFT - 5 : GOAL_LINE_RIGHT,
-            gy + GOAL_HALF_H * 2 - 6,
-            6,
-            10,
-          );
-        };
-        drawGoalNet(true);
-        drawGoalNet(false);
-      }
+      const off = buildFifaStadiumCache(STADIUM_DIMS);
       rinkCacheRef.current = off;
       return off;
     };
@@ -5153,8 +5087,27 @@ export function HockeyMatchScreen({
               }
             }
 
+            const prevX = s.x;
+            const prevY = s.y;
             s.x += s.vx * dt;
             s.y += s.vy * dt;
+
+            // Realistic skate-blade ice grooves when sprinting hard, cutting sharply, or slide-tackling!
+            if (perfTierRef.current < 2) {
+              const stepDist = Math.hypot(s.x - prevX, s.y - prevY);
+              if ((isTackling && stepDist > 2.2) || (wantSprint && stepDist > 3.6 && Math.random() < 0.28)) {
+                sim.skateMarks.push({
+                  x1: prevX,
+                  y1: prevY + 18,
+                  x2: s.x,
+                  y2: s.y + 18,
+                  createdAt: now,
+                  alpha: isTackling ? 0.44 : 0.24,
+                  width: isTackling ? 3.2 : 1.7,
+                });
+                if (sim.skateMarks.length > 72) sim.skateMarks.shift();
+              }
+            }
 
             // Keep inside ice rink boards
             if (s.x < ICE_LEFT + 22) {
@@ -5387,6 +5340,21 @@ export function HockeyMatchScreen({
               puck.vz = 0;
             }
           } else {
+            // Realistic FIFA finesse curve (Magnus bend perpendicular to velocity)
+            if (Math.abs(puck.spin) > 0.015) {
+              const spdNow = Math.hypot(puck.vx, puck.vy);
+              if (spdNow > 150) {
+                const perpX = -puck.vy / spdNow;
+                const perpY = puck.vx / spdNow;
+                const curveAccel = puck.spin * spdNow * 0.42;
+                puck.vx += perpX * curveAccel * dt;
+                puck.vy += perpY * curveAccel * dt;
+                puck.spin *= Math.pow(0.45, dt);
+              } else {
+                puck.spin = 0;
+              }
+            }
+
             puck.x += puck.vx * dt;
             puck.y += puck.vy * dt;
 
@@ -5412,7 +5380,7 @@ export function HockeyMatchScreen({
                 x: puck.x,
                 y: puck.y,
                 z: puck.z,
-                color: puck.z > 8 ? '#FBBF24' : '#38BDF8',
+                color: puck.timedPerfect ? '#34D399' : puck.z > 8 ? '#FBBF24' : '#38BDF8',
               });
               if (puck.trail.length > 12) puck.trail.shift();
             } else if (puck.trail.length > 0) {
@@ -5495,7 +5463,16 @@ export function HockeyMatchScreen({
               sim.goalFreezeUntil = now + (reachedGoalLimit ? 1550 : 2200);
               puck.vx *= 0.15;
               puck.vy *= 0.15;
+              puck.spin = 0;
+              puck.timedPerfect = false;
               sim.setPieceLock = null;
+              sim.goalRipple = {
+                side: scoredInLeft ? 'left' : 'right',
+                impactY: puck.y,
+                startedAt: now,
+              };
+              sim.camShake = 9.5;
+              sim.lastExciteAt = now;
               soundEngine.playGoalHorn();
               emitNetSfx('goal', puck.x, puck.y, '#FBBF24');
               spawnParticles(puck.x, puck.y, '#FBBF24', 28, 260);
@@ -5566,8 +5543,14 @@ export function HockeyMatchScreen({
                   Math.abs(puck.y - WORLD_H / 2) < GOAL_HALF_H + 8 &&
                   !inGoalMouthY;
                 if (hitLeftPost || hitRightPost) {
-                  puck.vy = -puck.vy * 0.75;
-                  soundEngine.playBoardHit();
+                  puck.vy = -puck.vy * 0.78;
+                  puck.vx = -puck.vx * 0.35;
+                  puck.spin = 0;
+                  sim.camShake = Math.max(sim.camShake, 6.2);
+                  sim.lastExciteAt = now;
+                  soundEngine.playPostClang();
+                  soundEngine.playCrowdOoh();
+                  spawnParticles(puck.x, puck.y, '#FDE047', 14, 190);
                 }
 
                 // Skater puck pickup (if puck isn't flying too high above sticks!)
@@ -5765,17 +5748,42 @@ export function HockeyMatchScreen({
         }
       }
 
-      // 5. Smooth Camera Following the Local Controlled Player (with subtle puck look-ahead)
+      // 5. FIFA Tele Broadcast Camera (smooth velocity look-ahead, dynamic penalty/goal zoom & impact micro-shake!)
       const localControlledId = isOnlineGuest ? sim.remoteControlledId : sim.controlledId;
       const controlled =
         sim.skaters.find((s) => s.id === localControlledId) ?? sim.skaters[0];
-      const desiredCamX = controlled.x * 0.78 + sim.puck.x * 0.22;
-      const desiredCamY = controlled.y * 0.78 + sim.puck.y * 0.22;
-      sim.camX += (desiredCamX - sim.camX) * Math.min(1, dt * 7.5);
-      sim.camY += (desiredCamY - sim.camY) * Math.min(1, dt * 7.5);
 
-      // Wider uniform landscape FOV: guarantees identical visible rink width/height across mobile landscape & desktop!
-      const scale = Math.min(targetW / CAM_VIEW_W, targetH / CAM_VIEW_H);
+      // Subtle velocity lead just like FIFA Tele Broadcast so attacking passes & runs feel wide open
+      const leadX = Math.max(-90, Math.min(90, sim.puck.vx * 0.12));
+      const leadY = Math.max(-45, Math.min(45, sim.puck.vy * 0.08));
+      const desiredCamX = inGoalFreeze
+        ? sim.puck.x * 0.7 + controlled.x * 0.3
+        : controlled.x * 0.72 + (sim.puck.x + leadX) * 0.28;
+      const desiredCamY = inGoalFreeze
+        ? sim.puck.y * 0.7 + controlled.y * 0.3
+        : controlled.y * 0.74 + (sim.puck.y + leadY) * 0.26;
+      sim.camX += (desiredCamX - sim.camX) * Math.min(1, dt * 6.8);
+      sim.camY += (desiredCamY - sim.camY) * Math.min(1, dt * 6.8);
+
+      const inPenaltyDanger =
+        Boolean(sim.penaltyMode) ||
+        sim.puck.x < FIELD_LEFT + GK_BOX_W + 40 ||
+        sim.puck.x > FIELD_RIGHT - GK_BOX_W - 40;
+      const targetZoom = inGoalFreeze ? 1.09 : sim.penaltyMode ? 1.07 : inPenaltyDanger ? 1.025 : 1.0;
+      sim.camZoom += (targetZoom - sim.camZoom) * Math.min(1, dt * 4.2);
+
+      // Decay camera shake smoothly
+      if (sim.camShake > 0.08) {
+        sim.camShake *= Math.pow(0.015, dt);
+      } else {
+        sim.camShake = 0;
+      }
+      const shakeOffX = sim.camShake > 0 ? (Math.random() - 0.5) * sim.camShake * 2 : 0;
+      const shakeOffY = sim.camShake > 0 ? (Math.random() - 0.5) * sim.camShake * 2 : 0;
+
+      // Wider uniform landscape FOV with smooth broadcast zoom!
+      const baseScale = Math.min(targetW / CAM_VIEW_W, targetH / CAM_VIEW_H);
+      const scale = baseScale * sim.camZoom;
       const visibleW = targetW / scale;
       const visibleH = targetH / scale;
 
@@ -5792,82 +5800,189 @@ export function HockeyMatchScreen({
       sim.mouseWorldX = clampedCamX + (sim.mouseScreenX * dpr - targetW / 2) / scale;
       sim.mouseWorldY = clampedCamY + (sim.mouseScreenY * dpr - targetH / 2) / scale;
 
-      // ==================== RENDER RETRO 2D ICE RINK (SINGLE-BLIT OFFSCREEN CACHE!) ====================
+      // ==================== RENDER FIFA / EA FC BROADCAST ARENA ====================
       ctx.save();
-      ctx.imageSmoothingEnabled = false;
-      ctx.fillStyle = '#071324';
+      ctx.imageSmoothingEnabled = true;
+      ctx.fillStyle = '#040811';
       ctx.fillRect(0, 0, targetW, targetH);
 
-      // Apply camera transform
-      ctx.translate(targetW / 2, targetH / 2);
+      // Apply broadcast camera transform + micro impact shake
+      ctx.translate(targetW / 2 + shakeOffX * dpr, targetH / 2 + shakeOffY * dpr);
       ctx.scale(scale, scale);
       ctx.translate(-clampedCamX, -clampedCamY);
 
-      // Blit entire pre-rendered static stadium, boards, ice, lines, creases & goal nets in 1 GPU call!
+      // 1. Blit pre-rendered FIFA stadium, stands, LED boards, lighting & ice surface in 1 GPU call!
       ctx.drawImage(rinkCache, 0, 0);
 
-      // Draw Puck Trail
+      // 2. Subtle live stadium camera flashes in the stands (heightens on shots & goals!)
+      if (perfTierRef.current < 2) {
+        drawStadiumCameraFlashes(ctx, STADIUM_DIMS, now, inGoalFreeze || now - sim.lastExciteAt < 1800);
+      }
+
+      // 3. Persistent fading skate-blade carve marks on ice
+      if (sim.skateMarks.length > 0) {
+        while (sim.skateMarks.length > 0 && now - sim.skateMarks[0].createdAt > 5600) {
+          sim.skateMarks.shift();
+        }
+        drawSkateMarks(ctx, sim.skateMarks, now);
+      }
+
+      // 4. FIFA Timed Finish burst ring on ice
+      if (sim.timedFinishFlash && now < sim.timedFinishFlash.until) {
+        const prog = 1 - (sim.timedFinishFlash.until - now) / 520;
+        ctx.save();
+        ctx.strokeStyle = '#34D399';
+        ctx.lineWidth = 4 * (1 - prog * 0.5);
+        ctx.globalAlpha = 1 - prog;
+        ctx.beginPath();
+        ctx.ellipse(
+          sim.timedFinishFlash.x,
+          sim.timedFinishFlash.y + 18,
+          24 + prog * 36,
+          10 + prog * 15,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+        ctx.fillStyle = '#A7F3D0';
+        ctx.font = '800 12px "Barlow Condensed", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('TIRO PERFECTO', sim.timedFinishFlash.x, sim.timedFinishFlash.y - 54 - prog * 14);
+        ctx.restore();
+      }
+
+      // 5. Realistic Puck Motion Trail
       for (let i = 0; i < sim.puck.trail.length; i++) {
         const tr = sim.puck.trail[i];
+        const frac = (i + 1) / sim.puck.trail.length;
         ctx.fillStyle = tr.color;
-        ctx.globalAlpha = (i + 1) / (sim.puck.trail.length * 2.2);
+        ctx.globalAlpha = frac * 0.36;
         ctx.beginPath();
-        ctx.arc(tr.x, tr.y - tr.z * 0.75, 8, 0, Math.PI * 2);
+        ctx.arc(tr.x, tr.y - tr.z * 0.75, 4 + frac * 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
 
-      // Draw Aiming Arrow & Power Charge Gauge on Controlled Player (Touch Right Joystick OR PC Mouse/Key)
+      // 6. FIFA Smart Aiming Lane, Receiver Pass-Target Lock & Segmented Timed-Finishing Power Gauge
       const isTouchAiming = sim.rightJoy.active && sim.rightJoy.magnitude > 0.14;
       const isPcAiming = sim.mouseAiming && sim.puck.ownerId === controlled.id;
-      if ((isTouchAiming || isPcAiming) && sim.puck.ownerId === controlled.id) {
-        let aimX = 1;
-        let aimY = 0;
-        let chargeRatio = 0;
+      const isAimingNow = (isTouchAiming || isPcAiming) && sim.puck.ownerId === controlled.id;
+
+      let aimDirX: number = controlled.facing;
+      let aimDirY = 0;
+      let chargeRatio = 0;
+
+      if (isAimingNow) {
         if (isTouchAiming) {
-          aimX = sim.rightJoy.dx;
-          aimY = sim.rightJoy.dy;
+          aimDirX = sim.rightJoy.dx;
+          aimDirY = sim.rightJoy.dy;
           chargeRatio = Math.min(1, (now - sim.rightJoy.chargeStart) / 950);
         } else {
-          aimX = sim.mouseWorldX - controlled.x;
-          aimY = sim.mouseWorldY - controlled.y;
-          if (Math.hypot(aimX, aimY) < 8) aimX = controlled.facing;
+          aimDirX = sim.mouseWorldX - controlled.x;
+          aimDirY = sim.mouseWorldY - controlled.y;
+          if (Math.hypot(aimDirX, aimDirY) < 8) aimDirX = controlled.facing;
           chargeRatio = Math.min(1, (now - sim.mouseAimStart) / 950);
         }
-        const len = Math.hypot(aimX, aimY) || 1;
-        const ax = aimX / len;
-        const ay = aimY / len;
-        const lineLen = 58 + chargeRatio * 95;
-        const willElevate = sim.lobToggle;
+        const len = Math.hypot(aimDirX, aimDirY) || 1;
+        aimDirX /= len;
+        aimDirY /= len;
 
-        // Aim arrow (Gold ONLY when ELEVAR is toggled on; Blue for flat ice rockets!)
+        // Detect best FIFA pass-target teammate along the aim cone!
+        let bestMate: SkaterEntity | null = null;
+        let bestScore = Infinity;
+        for (let i = 0; i < sim.skaters.length; i++) {
+          const m = sim.skaters[i];
+          if (m.team !== controlled.team || m.id === controlled.id || now < m.penalizedUntil) continue;
+          const dx = m.x - controlled.x;
+          const dy = m.y - controlled.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 45 || dist > 780) continue;
+          const dot = (dx * aimDirX + dy * aimDirY) / dist;
+          if (dot > 0.84) {
+            const score = dist * (1.25 - dot);
+            if (score < bestScore) {
+              bestScore = score;
+              bestMate = m;
+            }
+          }
+        }
+
+        const lineLen = 70 + chargeRatio * 120;
+        const willElevate = sim.lobToggle;
+        const inSweetSpot = chargeRatio >= 0.72 && chargeRatio <= 0.89;
+
         ctx.save();
-        ctx.strokeStyle = willElevate ? '#FBBF24' : '#0284C7';
-        ctx.lineWidth = 4;
-        ctx.setLineDash([8, 6]);
+        // FIFA translucent aiming cone & crisp ground trajectory line
+        const laneColor = inSweetSpot
+          ? '#34D399'
+          : willElevate
+            ? '#FBBF24'
+            : bestMate && chargeRatio < 0.52
+              ? '#38BDF8'
+              : '#FFFFFF';
+        ctx.strokeStyle = laneColor;
+        ctx.globalAlpha = 0.78;
+        ctx.lineWidth = 3.2;
+        ctx.setLineDash([9, 6]);
         ctx.beginPath();
-        ctx.moveTo(controlled.x, controlled.y + 8);
-        ctx.lineTo(controlled.x + ax * lineLen, controlled.y + 8 + ay * lineLen);
+        ctx.moveTo(controlled.x, controlled.y + 16);
+        if (bestMate && chargeRatio < 0.55) {
+          ctx.lineTo(bestMate.x, bestMate.y + 18);
+        } else {
+          ctx.lineTo(controlled.x + aimDirX * lineLen, controlled.y + 16 + aimDirY * lineLen);
+        }
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Power bar above skater
-        const bw = 64;
+        // Target lock ring under open teammate (EA FC receiver lock!)
+        if (bestMate && chargeRatio < 0.65) {
+          const pulseR = 23 + Math.sin(now / 110) * 3;
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 2.6;
+          ctx.globalAlpha = 0.88;
+          ctx.beginPath();
+          ctx.ellipse(bestMate.x, bestMate.y + 20, pulseR, pulseR * 0.42, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // FIFA Segmented Power Bar with Green -> Yellow -> Sweet-Spot Emerald -> Red zones
+        const bw = 72;
         const bh = 8;
-        ctx.fillStyle = '#081322';
-        ctx.fillRect(controlled.x - bw / 2, controlled.y - 54, bw, bh);
-        ctx.fillStyle =
-          chargeRatio > 0.74 ? '#FBBF24' : chargeRatio > 0.4 ? '#38BDF8' : '#34D399';
-        ctx.fillRect(
-          controlled.x - bw / 2 + 1,
-          controlled.y - 53,
-          (bw - 2) * chargeRatio,
-          bh - 2,
-        );
+        const bx = controlled.x - bw / 2;
+        const by = controlled.y - 62;
+        ctx.globalAlpha = 0.94;
+        ctx.fillStyle = 'rgba(7, 15, 29, 0.9)';
+        ctx.beginPath();
+        ctx.roundRect(bx - 1, by - 1, bw + 2, bh + 2, 3);
+        ctx.fill();
+
+        // Sweet-spot marker window (72% - 89%)
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.28)';
+        ctx.fillRect(bx + bw * 0.72, by, bw * 0.17, bh);
+
+        const barColor =
+          chargeRatio > 0.89
+            ? '#F43F5E'
+            : chargeRatio >= 0.72
+              ? '#34D399'
+              : chargeRatio > 0.42
+                ? '#FBBF24'
+                : '#38BDF8';
+        ctx.fillStyle = barColor;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, Math.max(3, bw * chargeRatio), bh, 2);
+        ctx.fill();
+
+        // Crisp 4-bar FIFA segments overlay
+        ctx.fillStyle = 'rgba(7, 15, 29, 0.75)';
+        for (let seg = 1; seg < 4; seg++) {
+          ctx.fillRect(bx + (bw * seg) / 4 - 0.5, by, 1.2, bh);
+        }
         ctx.restore();
       }
 
-      // Draw all 10 Skaters + Puck depth-sorted by Y (reusing pre-allocated array for zero GC!)
+      // 7. Depth-Sorted 10 Skaters + Realistic Broadcast Shadows + FIFA On-Pitch Indicators + Puck
       renderItems.length = 0;
       for (let i = 0; i < sim.skaters.length; i++) {
         const sk = sim.skaters[i];
@@ -5881,25 +5996,34 @@ export function HockeyMatchScreen({
         const item = renderItems[rIdx];
         if (item.kind === 'puck') {
           const p = sim.puck;
-          // Ground shadow shows elevation clearly!
-          ctx.fillStyle = 'rgba(7, 22, 42, 0.35)';
+          // Realistic multi-layered elliptical shadow showing exact elevation above ice!
+          const heightFactor = Math.max(0.45, 1 - p.z / 130);
+          ctx.fillStyle = `rgba(7, 15, 29, ${(0.42 * heightFactor).toFixed(2)})`;
           ctx.beginPath();
-          ctx.ellipse(p.x, p.y + 4, 11, 5.5, 0, 0, Math.PI * 2);
+          ctx.ellipse(p.x + 2, p.y + 5, 11.5 * heightFactor, 5.5 * heightFactor, 0, 0, Math.PI * 2);
           ctx.fill();
 
-          // Elevated puck body
+          // Elevated puck/ball body with specular top rim
           const py = p.y - p.z * 0.75;
-          const pScale = 1 + Math.min(0.45, p.z / 110);
+          const pScale = 1 + Math.min(0.42, p.z / 115);
           ctx.fillStyle = '#09111E';
           ctx.beginPath();
           ctx.ellipse(p.x, py, 10 * pScale, 6.5 * pScale, 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = p.z > 8 ? '#FBBF24' : '#38BDF8';
-          ctx.fillRect(p.x - 4 * pScale, py - 2 * pScale, 8 * pScale, 2 * pScale);
+          ctx.strokeStyle = p.timedPerfect ? '#34D399' : p.z > 8 ? '#FBBF24' : '#38BDF8';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          // Crisp light specular highlight on top face
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.beginPath();
+          ctx.ellipse(p.x - 2 * pScale, py - 2 * pScale, 3.8 * pScale, 1.8 * pScale, 0, 0, Math.PI * 2);
+          ctx.fill();
         } else {
           const s = item.s;
           const isCtrl = s.id === localControlledId;
-          const isMoving = Math.hypot(s.vx, s.vy) > 22;
+          const isRemoteCtrl = isOnline && s.id === (isOnlineGuest ? sim.controlledId : sim.remoteControlledId);
+          const spd = Math.hypot(s.vx, s.vy);
+          const isMoving = spd > 22;
 
           let action: SpriteAction = isMoving ? 'skate' : 'idle';
           if (inGoalFreeze) action = 'celebrate';
@@ -5907,27 +6031,89 @@ export function HockeyMatchScreen({
           else if (now < s.tackleUntil) action = 'tackle';
           else if (now < s.shootAnimUntil) action = 'shoot';
 
-          // Team indicator ring on ice (Blue/Cyan = Your team, Rose/Red = Opponent team, Gold = Your controlled skater)
           ctx.save();
-          ctx.strokeStyle = isCtrl
-            ? '#FBBF24'
-            : s.team === localTeam
-              ? '#0284C7'
-              : '#E11D48';
-          ctx.lineWidth = isCtrl ? 4 : 2.5;
+          // Grounded stadium broadcast shadow directly beneath player (shifts subtly from center stadium rig)
+          const shadowDx = ((s.x - WORLD_W / 2) / WORLD_W) * 14;
+          ctx.fillStyle = 'rgba(7, 15, 29, 0.34)';
           ctx.beginPath();
-          ctx.ellipse(s.x, s.y + 20, 22, 9, 0, 0, Math.PI * 2);
-          ctx.stroke();
+          ctx.ellipse(s.x + shadowDx, s.y + 21, 21, 8.5, 0, 0, Math.PI * 2);
+          ctx.fill();
 
-          // Controlled player triangle pointer overhead
+          // FIFA / EA FC Sleek Under-Foot Ring + Stamina Arc + Directional Arrow!
           if (isCtrl) {
-            ctx.fillStyle = '#FBBF24';
+            // Outer crisp translucent FIFA control ring
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+            ctx.lineWidth = 2.5;
             ctx.beginPath();
-            ctx.moveTo(s.x, s.y - 44);
-            ctx.lineTo(s.x - 7, s.y - 54);
-            ctx.lineTo(s.x + 7, s.y - 54);
+            ctx.ellipse(s.x, s.y + 20, 26, 10.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Live curved Stamina Arc directly on the foot ring (Green -> Amber -> Crimson)
+            const stamFrac = Math.max(0.05, s.stamina / 100);
+            const stamColor =
+              s.stamina > 50 ? '#34D399' : s.stamina > 24 ? '#FBBF24' : '#F43F5E';
+            ctx.strokeStyle = stamColor;
+            ctx.lineWidth = 3.5;
+            ctx.beginPath();
+            ctx.ellipse(
+              s.x,
+              s.y + 20,
+              26,
+              10.5,
+              0,
+              Math.PI * 0.5 - Math.PI * stamFrac,
+              Math.PI * 0.5 + Math.PI * stamFrac,
+            );
+            ctx.stroke();
+
+            // Subtle FIFA directional chevron on the ring rim pointing where player is moving/aiming
+            const dirAng = isAimingNow
+              ? Math.atan2(aimDirY, aimDirX)
+              : isMoving
+                ? Math.atan2(s.vy, s.vx)
+                : s.facing > 0
+                  ? 0
+                  : Math.PI;
+            const tipX = s.x + Math.cos(dirAng) * 33;
+            const tipY = s.y + 20 + Math.sin(dirAng) * 14;
+            ctx.fillStyle = '#FACC15';
+            ctx.beginPath();
+            ctx.arc(tipX, tipY, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Clean FIFA Broadcast Triangle Indicator + Compact Name above controlled skater
+            ctx.fillStyle = '#FACC15';
+            ctx.strokeStyle = '#07101F';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y - 43);
+            ctx.lineTo(s.x - 6.5, s.y - 52);
+            ctx.lineTo(s.x + 6.5, s.y - 52);
             ctx.closePath();
             ctx.fill();
+            ctx.stroke();
+          } else {
+            // Subtle clean team ring for teammates & opponents
+            ctx.strokeStyle =
+              s.team === localTeam ? 'rgba(56, 189, 248, 0.55)' : 'rgba(244, 63, 94, 0.62)';
+            ctx.lineWidth = isRemoteCtrl ? 2.6 : 1.8;
+            ctx.beginPath();
+            ctx.ellipse(s.x, s.y + 20, 21, 8.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Rival active indicator arrow (crimson FIFA cursor!)
+            if (isRemoteCtrl || (!isOnline && s.team === 'ai' && sim.puck.ownerId === s.id)) {
+              ctx.fillStyle = '#F43F5E';
+              ctx.strokeStyle = '#07101F';
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.moveTo(s.x, s.y - 43);
+              ctx.lineTo(s.x - 5.5, s.y - 51);
+              ctx.lineTo(s.x + 5.5, s.y - 51);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+            }
           }
 
           // MANDATORY-PASS SET-PIECE RING OVER TAKER (instant pass ready!)
@@ -5952,7 +6138,9 @@ export function HockeyMatchScreen({
           }
           ctx.restore();
 
-          // Ultra-HD 96x96 pixel-art Marvel hockey sprite (fast offscreen LRU atlas for locked 60fps!)
+          // Keep pixel-art hero sprites razor-crisp inside the realistic broadcast arena!
+          const prevSmooth: boolean = ctx.imageSmoothingEnabled;
+          ctx.imageSmoothingEnabled = false;
           drawAnimalHockeySprite(ctx, s.data, s.x, s.y - 5, 2.05, tSec, {
             action,
             facing: s.facing,
@@ -5965,8 +6153,12 @@ export function HockeyMatchScreen({
             penalized: now < s.penalizedUntil,
             useFastCache: true,
           });
+          ctx.imageSmoothingEnabled = prevSmooth;
         }
       }
+
+      // 8. Draw Realistic 3D Goal Cages & Elastic Rippling Nets OVER skaters/puck!
+      drawRealisticGoalNets(ctx, STADIUM_DIMS, now, sim.goalRipple);
 
       // Draw Live Interactive 2D Ability VFX (Portals, Lightning Bolts, Optic Beams, Spider Webs, Cosmic Novas!)
       for (const vfx of sim.activeVfx) {
@@ -5998,7 +6190,6 @@ export function HockeyMatchScreen({
             }
           }
         } else if (vfx.kind === 'bolt' && vfx.x2 !== undefined && vfx.y2 !== undefined) {
-          // Jagged pixel-style lightning bolt connecting origin -> target!
           const segs = 6;
           ctx.strokeStyle = vfx.color;
           ctx.lineWidth = Math.max(4, vfx.radius * 0.45);
@@ -6006,8 +6197,8 @@ export function HockeyMatchScreen({
           ctx.moveTo(vfx.x, vfx.y);
           for (let k = 1; k < segs; k++) {
             const f = k / segs;
-            const jx = (Math.sin(now * 0.04 + k * 7) * 18);
-            const jy = (Math.cos(now * 0.05 + k * 5) * 14);
+            const jx = Math.sin(now * 0.04 + k * 7) * 18;
+            const jy = Math.cos(now * 0.05 + k * 5) * 14;
             ctx.lineTo(vfx.x + (vfx.x2 - vfx.x) * f + jx, vfx.y + (vfx.y2 - vfx.y) * f + jy);
           }
           ctx.lineTo(vfx.x2, vfx.y2);
@@ -6067,6 +6258,46 @@ export function HockeyMatchScreen({
 
       ctx.restore();
 
+      // ==================== SUBTLE BROADCAST LENS VIGNETTE (TV CAMERA DEPTH) ====================
+      if (perfTierRef.current < 2) {
+        const vig = ctx.createRadialGradient(
+          targetW / 2,
+          targetH / 2,
+          Math.min(targetW, targetH) * 0.38,
+          targetW / 2,
+          targetH / 2,
+          Math.max(targetW, targetH) * 0.72,
+        );
+        vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        vig.addColorStop(1, 'rgba(3, 8, 18, 0.32)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, targetW, targetH);
+      }
+
+      // ==================== FIFA LIVE TACTICAL RADAR (BOTTOM-CENTER MINIMAP) ====================
+      if (!isTraining && (!isTutorial || sim.skaters.length > 2) && !editingControlsRef.current) {
+        const radarDots: RadarSkaterDot[] = sim.skaters.map((sk) => ({
+          x: sk.x,
+          y: sk.y,
+          team: sk.team,
+          isGoalkeeper: sk.data.isGoalkeeper,
+          isControlled: sk.id === localControlledId,
+          penalized: now < sk.penalizedUntil,
+        }));
+        drawFifaTacticalRadar(
+          ctx,
+          targetW,
+          targetH,
+          dpr,
+          compactRef.current,
+          STADIUM_DIMS,
+          radarDots,
+          sim.puck,
+          localTeam,
+          now,
+        );
+      }
+
       // ==================== OFF-SCREEN PUCK DIRECTION INDICATOR ====================
       const puckRenderY = sim.puck.y - sim.puck.z * 0.75;
       const puckScreenX = targetW / 2 + (sim.puck.x - clampedCamX) * scale;
@@ -6088,7 +6319,6 @@ export function HockeyMatchScreen({
         const dyScr = puckScreenY - cyScr;
         const ang = Math.atan2(dyScr, dxScr);
 
-        // Intersect ray from screen center with padded screen rectangle
         const halfW = targetW / 2 - edgePadX;
         const halfHTop = targetH / 2 - edgePadTop;
         const halfHBot = targetH / 2 - edgePadBottom;
@@ -6122,7 +6352,6 @@ export function HockeyMatchScreen({
         ctx.save();
         ctx.translate(indX, indY);
 
-        // Directional pointer arrow pointing toward the puck
         ctx.save();
         ctx.rotate(ang);
         ctx.fillStyle = ringColor;
@@ -6137,7 +6366,6 @@ export function HockeyMatchScreen({
         ctx.stroke();
         ctx.restore();
 
-        // Retro badge housing with pixel hockey puck inside
         const r = 17 * dpr;
         ctx.fillStyle = 'rgba(8, 21, 38, 0.94)';
         ctx.strokeStyle = ringColor;
@@ -6147,7 +6375,6 @@ export function HockeyMatchScreen({
         ctx.fill();
         ctx.stroke();
 
-        // Crisp puck icon inside marker
         ctx.fillStyle = '#020617';
         ctx.beginPath();
         ctx.ellipse(0, -2 * dpr, 8.5 * dpr, 5 * dpr, 0, 0, Math.PI * 2);
@@ -6155,7 +6382,6 @@ export function HockeyMatchScreen({
         ctx.fillStyle = ringColor;
         ctx.fillRect(-4 * dpr, -4 * dpr, 8 * dpr, 2 * dpr);
 
-        // Distance label (meters)
         ctx.fillStyle = '#F8FAFC';
         ctx.font = `bold ${Math.round(9 * dpr)}px "JetBrains Mono", monospace`;
         ctx.textAlign = 'center';
@@ -6176,6 +6402,10 @@ export function HockeyMatchScreen({
         const doubleGoalsNow = !isTraining && sim.half === 2 && sim.clockSec <= 30;
         const clockFrozenNow = now < sim.clockFrozenUntil;
         const onlineHtSec = Math.max(0, Math.ceil((sim.onlineHalftimeUntil - now) / 1000));
+        const possPct =
+          sim.totalPossessionTicks > 0
+            ? Math.round((sim.playerPossessionTicks / sim.totalPossessionTicks) * 100)
+            : 50;
         const penSec = sim.penaltyMode
           ? Math.max(0, Math.ceil((sim.penaltyMode.expiresAt - now) / 1000))
           : -1;
@@ -6188,7 +6418,7 @@ export function HockeyMatchScreen({
           }));
         const modSig = activeMods.map((m) => `${m.cardId}:${m.team}:${m.secLeft}`).join(',');
         const spWaitSec = spLock ? Math.ceil(spWaitLeftMs / 1000) : -1;
-        const hudSig = `${clkDisplay}|${sim.half}|${sim.playerSide}|${sim.playerGoals}|${sim.aiGoals}|${controlled.id}|${abFloor}|${stFloor}|${hasPuckNow ? 1 : 0}|${sim.lobToggle ? 1 : 0}|${doubleGoalsNow ? 1 : 0}|${clockFrozenNow ? 1 : 0}|${penSec}|${modSig}|${sim.goalBanner?.team ?? ''}|${sim.setPieceBanner?.title ?? ''}|${spLock?.kind ?? ''}:${spWaitSec}|${onlineHtSec}|${sim.refereeBanner?.headline ?? ''}:${sim.refereeBanner?.status ?? ''}`;
+        const hudSig = `${clkDisplay}|${sim.half}|${sim.playerSide}|${sim.playerGoals}|${sim.aiGoals}|${controlled.id}|${abFloor}|${stFloor}|${possPct}|${hasPuckNow ? 1 : 0}|${sim.lobToggle ? 1 : 0}|${doubleGoalsNow ? 1 : 0}|${clockFrozenNow ? 1 : 0}|${penSec}|${modSig}|${sim.goalBanner?.team ?? ''}|${sim.setPieceBanner?.title ?? ''}|${spLock?.kind ?? ''}:${spWaitSec}|${onlineHtSec}|${sim.refereeBanner?.headline ?? ''}:${sim.refereeBanner?.status ?? ''}`;
 
         if (hudSig !== lastHudSig) {
           lastHudSig = hudSig;
@@ -6199,11 +6429,13 @@ export function HockeyMatchScreen({
             playerGoals: sim.playerGoals,
             aiGoals: sim.aiGoals,
             controlledName: controlled.data.name,
+            controlledRole: controlled.data.role,
             controlledIsGk: controlled.data.isGoalkeeper,
             controlledAbilityName: controlled.data.ability?.name ?? 'Portero',
             controlledAbilityCharge: abFloor,
             controlledAbilityColor: controlled.data.ability?.color ?? '#FBBF24',
             controlledStamina: stFloor,
+            possessionPct: possPct,
             hasPuck: hasPuckNow,
             lobMode: sim.lobToggle,
             doubleGoalsActive: doubleGoalsNow,
@@ -6611,24 +6843,24 @@ export function HockeyMatchScreen({
         className="pixel-art block w-full h-full touch-none"
       />
 
-      {/* ==================== TOP SCOREBOARD / TRAINING HUD ==================== */}
+      {/* ==================== TOP FIFA / EA FC TV BROADCAST SCOREBUG & MATCH HUD ==================== */}
       {!editingControls && (
         <div
           className={`pointer-events-none fixed top-0 inset-x-0 z-20 flex items-start justify-between ${
             compact ? 'px-2 pt-1.5' : 'px-3 pt-2.5 sm:px-5 sm:pt-3'
           }`}
         >
-          {/* Left Control Hint / Mode Toggle + CARTA Button */}
+          {/* Left Utility: Input Mode Toggle + Modifier CARTA Trigger */}
           <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
             <button
               onClick={() => setIsTouchMode((v) => !v)}
               title="Cambiar vista controles Táctil / PC"
-              className={`flex items-center gap-1 bg-[#101326]/92 border border-amber-400/45 font-mono text-amber-200 hover:text-white rounded-sm cursor-pointer ${
-                compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
+              className={`flex items-center gap-1.5 bg-[#080F1D]/88 backdrop-blur-md border border-white/15 font-broadcast font-bold tracking-wider text-slate-200 hover:text-white hover:border-white/35 rounded-xs cursor-pointer transition-colors ${
+                compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
               }`}
             >
-              <Gamepad2 className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">{isTouchMode ? 'MÓVIL' : 'PC'}</span>
+              <Gamepad2 className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden sm:inline">{isTouchMode ? 'TÁCTIL' : 'PC'}</span>
             </button>
 
             {!isTraining && playerCard && (
@@ -6644,12 +6876,12 @@ export function HockeyMatchScreen({
                     ? 'Carta ya usada en este partido'
                     : `${playerCard.name}: ${playerCard.description} (Tecla R)`
                 }
-                className={`flex items-center gap-1.5 rounded-sm border-2 transition-all ${
+                className={`flex items-center gap-1.5 rounded-xs border transition-all ${
                   compact ? 'px-2 py-1' : 'px-2.5 py-1.5 sm:px-3'
                 } ${
                   playerCardUsed
-                    ? 'bg-slate-900/80 border-slate-600/60 text-slate-400 cursor-not-allowed opacity-70'
-                    : 'bg-gradient-to-r from-[#DC2626] via-[#1D4ED8] to-[#0F172A] hover:brightness-115 border-white text-white shadow-[0_0_16px_rgba(56,189,248,0.55)] cursor-pointer animate-pulse'
+                    ? 'bg-[#080F1D]/75 border-white/10 text-slate-500 cursor-not-allowed opacity-70'
+                    : 'bg-gradient-to-r from-[#B91C1C] via-[#1D4ED8] to-[#0B1324] hover:brightness-115 border-amber-300/80 text-white shadow-[0_0_16px_rgba(56,189,248,0.45)] cursor-pointer'
                 }`}
               >
                 <Sparkles
@@ -6658,13 +6890,13 @@ export function HockeyMatchScreen({
                   } shrink-0`}
                 />
                 <div className="text-left leading-none">
-                  <div className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
-                    {playerCardUsed ? 'CARTA USADA' : 'CARTA'}
+                  <div className={`font-broadcast font-extrabold tracking-wider uppercase ${compact ? 'text-[10px]' : 'text-xs'}`}>
+                    {playerCardUsed ? 'Carta usada' : 'Carta'}
                   </div>
                   {!playerCardUsed && (
                     <div
-                      className={`font-mono font-bold text-amber-200 truncate mt-0.5 ${
-                        compact ? 'text-[7px] max-w-[72px]' : 'text-[9px] max-w-[115px]'
+                      className={`font-sans font-semibold text-amber-200 truncate mt-0.5 ${
+                        compact ? 'text-[8px] max-w-[74px]' : 'text-[10px] max-w-[125px]'
                       }`}
                     >
                       {playerCard.name}
@@ -6681,8 +6913,8 @@ export function HockeyMatchScreen({
                   setDraftLayout(controlsLayout);
                   setEditingControls(true);
                 }}
-                className={`flex items-center gap-1.5 bg-gradient-to-r from-amber-400 to-yellow-300 hover:brightness-110 text-slate-950 font-pixel border-2 border-white rounded-sm shadow-lg cursor-pointer ${
-                  compact ? 'px-2 py-1 text-[8px]' : 'px-3 py-1.5 text-[10px]'
+                className={`flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-broadcast font-extrabold tracking-wide rounded-xs shadow-lg cursor-pointer ${
+                  compact ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-sm'
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -6691,166 +6923,171 @@ export function HockeyMatchScreen({
             )}
           </div>
 
-          {/* Center Scoreboard OR Training / Tutorial Banner */}
+          {/* Center Authentic FIFA / EA FC TV Broadcast Scorebug */}
           {isTraining ? (
-            <div className="flex items-center gap-2.5 bg-[#101326]/95 border-2 border-emerald-400/65 rounded-sm shadow-xl px-3 py-1.5">
-              <span
-                className={`font-pixel text-emerald-300 ${
-                  compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'
-                }`}
-              >
-                MODO ENTRENAMIENTO
+            <div className="flex items-center gap-2.5 bg-[#080F1D]/90 backdrop-blur-md border border-emerald-400/40 rounded-xs shadow-2xl px-3.5 py-1">
+              <span className={`font-broadcast font-extrabold tracking-wider text-emerald-300 ${compact ? 'text-xs' : 'text-sm'}`}>
+                CAMPO DE ENTRENAMIENTO
               </span>
               <span className="text-slate-500">·</span>
-              <span
-                className={`font-mono font-bold text-amber-300 tabular-nums ${
-                  compact ? 'text-[10px]' : 'text-xs sm:text-sm'
-                }`}
-              >
-                GOLES: {hudState.playerGoals}
+              <span className={`font-mono font-bold text-white tabular-nums ${compact ? 'text-xs' : 'text-sm'}`}>
+                {hudState.playerGoals} GOLES
               </span>
             </div>
           ) : isTutorial ? (
-            <div className="flex items-center gap-2 bg-[#101326]/95 border-2 border-sky-400/75 rounded-sm shadow-xl px-3 py-1">
-              <span
-                className={`font-pixel text-sky-300 ${
-                  compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'
-                }`}
-              >
+            <div className="flex items-center gap-2 bg-[#080F1D]/90 backdrop-blur-md border border-sky-400/50 rounded-xs shadow-2xl px-3.5 py-1">
+              <span className={`font-broadcast font-extrabold tracking-wider text-sky-300 ${compact ? 'text-xs' : 'text-sm'}`}>
                 TUTORIAL EN VIVO
               </span>
               <span className="text-slate-500">·</span>
-              <span
-                className={`font-mono font-bold text-amber-300 tabular-nums ${
-                  compact ? 'text-[10px]' : 'text-xs'
-                }`}
-              >
-                GOLES: {hudState.playerGoals}
+              <span className={`font-mono font-bold text-amber-300 tabular-nums ${compact ? 'text-xs' : 'text-sm'}`}>
+                {hudState.playerGoals} GOLES
               </span>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-1">
-              <div className="flex items-center bg-[#101326]/95 border-2 border-amber-400/60 rounded-sm shadow-xl overflow-hidden">
+              {/* EA FC Broadcast Scorebug Strip */}
+              <div className="flex items-stretch bg-[#070D19]/92 backdrop-blur-md border border-white/15 rounded-xs shadow-[0_10px_28px_rgba(0,0,0,0.55)] overflow-hidden">
+                {/* Match Clock & Half Block (Broadcast Left Anchor) */}
                 <div
-                  className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
-                    leftIsMine ? 'bg-emerald-600/35' : 'bg-rose-600/35'
+                  className={`flex items-center gap-1.5 border-r border-white/10 ${
+                    compact ? 'px-2 py-0.5' : 'px-3 py-1'
+                  } ${
+                    hudState.clockFrozen
+                      ? 'bg-cyan-950/90'
+                      : hudState.doubleGoalsActive
+                        ? 'bg-amber-500/20'
+                        : 'bg-[#0F1A2E]/95'
                   }`}
                 >
                   <span
-                    className={`font-pixel truncate max-w-[92px] sm:max-w-[130px] ${compact ? 'text-[7px]' : 'text-[9px] sm:text-[11px]'} ${
-                      leftIsMine ? 'text-emerald-300' : 'text-rose-300'
-                    }`}
+                    className={`font-broadcast font-extrabold tracking-wider ${
+                      compact ? 'text-[10px]' : 'text-xs'
+                    } ${hudState.doubleGoalsActive ? 'text-amber-300' : 'text-sky-300'}`}
                   >
-                    {leftTeamLabel}
+                    {hudState.half}T
                   </span>
                   <span
-                    className={`font-pixel text-white tabular-nums ${
-                      compact ? 'text-sm' : 'text-lg sm:text-2xl'
-                    }`}
-                  >
-                    {leftTeamScore}
-                  </span>
-                </div>
-
-                <div
-                  className={`text-center border-x border-amber-400/30 ${
-                    compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1'
-                  } ${hudState.clockFrozen ? 'bg-sky-900/60' : ''}`}
-                >
-                  <div
                     className={`font-mono font-bold tabular-nums leading-none ${
-                      compact ? 'text-xs' : 'text-base sm:text-xl'
+                      compact ? 'text-xs' : 'text-base sm:text-lg'
                     } ${
                       hudState.clockFrozen
                         ? 'text-cyan-300'
                         : hudState.doubleGoalsActive
-                          ? 'text-yellow-300'
-                          : 'text-amber-300'
+                          ? 'text-amber-300'
+                          : 'text-white'
                     }`}
                   >
-                    {hudState.clockFrozen ? '❄ ' : ''}
                     {formatClock(hudState.clockSec)}
-                  </div>
-                  <div
-                    className={`font-mono text-slate-300/85 mt-0.5 ${
-                      compact ? 'text-[7px]' : 'text-[9px]'
-                    }`}
-                  >
-                    {hudState.half}ª PARTE · {isOnline ? 'ONLINE 1v1' : `A ${FIRST_TO_GOALS} GOLES`}
-                  </div>
+                  </span>
                 </div>
 
-                <div
-                  className={`flex items-center gap-1.5 ${compact ? 'px-2 py-0.5' : 'px-3 sm:px-4 py-1.5'} ${
-                    !leftIsMine ? 'bg-emerald-600/35' : 'bg-rose-600/35'
-                  }`}
-                >
+                {/* Left Side Team Block */}
+                <div className={`flex items-center gap-1.5 ${compact ? 'pl-2 pr-1.5 py-0.5' : 'pl-3 pr-2 py-1'}`}>
                   <span
-                    className={`font-pixel text-white tabular-nums ${
-                      compact ? 'text-sm' : 'text-lg sm:text-2xl'
+                    className={`w-1 self-stretch rounded-full ${
+                      leftIsMine ? 'bg-sky-400' : 'bg-rose-500'
                     }`}
+                  />
+                  <span
+                    className={`font-broadcast font-extrabold uppercase tracking-wider truncate ${
+                      compact ? 'text-xs max-w-[68px]' : 'text-sm sm:text-base max-w-[115px]'
+                    } ${leftIsMine ? 'text-white' : 'text-slate-200'}`}
                   >
+                    {leftTeamLabel}
+                  </span>
+                </div>
+
+                {/* Central High-Contrast Score Plates */}
+                <div className="flex items-center bg-white text-slate-950 font-broadcast font-extrabold tabular-nums">
+                  <span className={`${compact ? 'px-2 text-base' : 'px-2.5 sm:px-3 text-xl sm:text-2xl'} leading-none`}>
+                    {leftTeamScore}
+                  </span>
+                  <span className="text-slate-400 text-xs font-bold leading-none">-</span>
+                  <span className={`${compact ? 'px-2 text-base' : 'px-2.5 sm:px-3 text-xl sm:text-2xl'} leading-none`}>
                     {rightTeamScore}
                   </span>
+                </div>
+
+                {/* Right Side Team Block */}
+                <div className={`flex items-center gap-1.5 ${compact ? 'pl-1.5 pr-2 py-0.5' : 'pl-2 pr-3 py-1'}`}>
                   <span
-                    className={`font-pixel truncate max-w-[92px] sm:max-w-[130px] ${compact ? 'text-[7px]' : 'text-[9px] sm:text-[11px]'} ${
-                      !leftIsMine ? 'text-emerald-300' : 'text-rose-300'
-                    }`}
+                    className={`font-broadcast font-extrabold uppercase tracking-wider truncate ${
+                      compact ? 'text-xs max-w-[68px]' : 'text-sm sm:text-base max-w-[115px]'
+                    } ${!leftIsMine ? 'text-white' : 'text-slate-200'}`}
                   >
                     {rightTeamLabel}
                   </span>
+                  <span
+                    className={`w-1 self-stretch rounded-full ${
+                      !leftIsMine ? 'bg-sky-400' : 'bg-rose-500'
+                    }`}
+                  />
                 </div>
+
+                {/* Compact Live Possession Bar (Desktop & Tablet) */}
+                {!compact && (
+                  <div className="hidden md:flex items-center gap-1.5 px-2.5 border-l border-white/10 bg-[#0B1426]/80 text-[10px] font-mono text-slate-300 tabular-nums">
+                    <span className="text-sky-300 font-bold">{hudState.possessionPct}%</span>
+                    <span className="text-slate-500">POS</span>
+                  </div>
+                )}
               </div>
 
-              {/* Active rule & modifier status pills right under scoreboard */}
-              <div className="flex items-center justify-center gap-1 flex-wrap max-w-[360px]">
-                {hudState.doubleGoalsActive && (
-                  <span className="px-2 py-0.5 bg-gradient-to-r from-sky-500 to-amber-400 text-slate-950 font-pixel text-[8px] rounded-xs border border-white shadow">
-                    ⚡ GOLES x2
-                  </span>
-                )}
-                {hudState.clockFrozen && (
-                  <span className="px-2 py-0.5 bg-cyan-500/90 text-slate-950 font-pixel text-[8px] rounded-xs border border-white">
-                    ❄ RELOJ CONGELADO
-                  </span>
-                )}
-                {hudState.penaltyBanner && (
-                  <span className="px-2 py-0.5 bg-rose-600 text-white font-pixel text-[8px] rounded-xs border border-amber-300">
-                    🎯 {hudState.penaltyBanner.kind === 'penalti' ? 'PENALTI 1v1' : 'PENALTI EN CARRERA'} · {hudState.penaltyBanner.secLeft}s
-                  </span>
-                )}
-                {hudState.activeModifiers.map((m) => {
-                  const def = MODIFIER_CARD_BY_ID[m.cardId];
-                  return (
-                    <span
-                      key={`${m.team}-${m.cardId}`}
-                      className={`px-1.5 py-0.5 font-mono font-bold text-[9px] rounded-xs border ${
-                        m.team === 'player'
-                          ? 'bg-emerald-950/90 border-emerald-400 text-emerald-200'
-                          : 'bg-rose-950/90 border-rose-400 text-rose-200'
-                      }`}
-                    >
-                      {m.team === 'player' ? 'TÚ' : 'IA'}: {def.name} ({m.secLeft}s)
+              {/* Clean Broadcast Status Strip (Active Modifiers, Double Goals x2, Freeze, Penalty) */}
+              {(hudState.doubleGoalsActive ||
+                hudState.clockFrozen ||
+                Boolean(hudState.penaltyBanner) ||
+                hudState.activeModifiers.length > 0) && (
+                <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-[380px]">
+                  {hudState.doubleGoalsActive && (
+                    <span className="px-2 py-0.5 bg-amber-400 text-slate-950 font-broadcast font-extrabold text-[11px] tracking-wider rounded-xs shadow">
+                      GOLES x2 · TIEMPO FINAL
                     </span>
-                  );
-                })}
-              </div>
+                  )}
+                  {hudState.clockFrozen && (
+                    <span className="px-2 py-0.5 bg-cyan-400 text-slate-950 font-broadcast font-extrabold text-[11px] tracking-wider rounded-xs">
+                      RELOJ CONGELADO
+                    </span>
+                  )}
+                  {hudState.penaltyBanner && (
+                    <span className="px-2 py-0.5 bg-rose-600 text-white font-broadcast font-extrabold text-[11px] tracking-wider rounded-xs border border-rose-300/60">
+                      {hudState.penaltyBanner.kind === 'penalti' ? 'PENALTI 1V1' : 'PENALTI EN CARRERA'} · {hudState.penaltyBanner.secLeft}S
+                    </span>
+                  )}
+                  {hudState.activeModifiers.map((m) => {
+                    const def = MODIFIER_CARD_BY_ID[m.cardId];
+                    return (
+                      <span
+                        key={`${m.team}-${m.cardId}`}
+                        className={`px-2 py-0.5 font-mono font-bold text-[10px] rounded-xs border ${
+                          m.team === 'player'
+                            ? 'bg-sky-950/90 border-sky-400/60 text-sky-100'
+                            : 'bg-rose-950/90 border-rose-400/60 text-rose-100'
+                        }`}
+                      >
+                        {m.team === 'player' ? 'TÚ' : 'IA'} · {def.name} ({m.secLeft}s)
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
-          {/* Right Action: Online Live Badge + Abandon (NO PAUSE!) OR Pause (Offline) OR Training Controls */}
+          {/* Right Action: Online Live Badge + Abandon OR Pause OR Training Controls */}
           <div className="pointer-events-auto flex items-center gap-1.5">
             {isTraining || isTutorial ? (
               <>
                 <button
                   onClick={handleRecallPuckTraining}
                   title="Traer el disco a tu stick"
-                  className={`flex items-center gap-1 bg-sky-600/90 hover:bg-sky-500 border border-sky-200 text-white rounded-sm cursor-pointer ${
+                  className={`flex items-center gap-1 bg-sky-600/90 hover:bg-sky-500 border border-sky-300/50 text-white rounded-xs cursor-pointer ${
                     compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
                   }`}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                  <span className={`font-broadcast font-bold tracking-wider ${compact ? 'text-[11px]' : 'text-xs'}`}>
                     DISCO
                   </span>
                 </button>
@@ -6863,12 +7100,12 @@ export function HockeyMatchScreen({
                       onExitToMenu();
                     }
                   }}
-                  className={`flex items-center gap-1 bg-rose-700/92 hover:bg-rose-600 border border-rose-200 text-white rounded-sm cursor-pointer ${
+                  className={`flex items-center gap-1 bg-rose-700/92 hover:bg-rose-600 border border-rose-300/50 text-white rounded-xs cursor-pointer ${
                     compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
                   }`}
                 >
                   <Home className="w-3.5 h-3.5" />
-                  <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                  <span className={`font-broadcast font-bold tracking-wider ${compact ? 'text-[11px]' : 'text-xs'}`}>
                     {isTutorial ? 'SALTAR' : 'SALIR'}
                   </span>
                 </button>
@@ -6876,14 +7113,14 @@ export function HockeyMatchScreen({
             ) : isOnline ? (
               <div className="flex items-center gap-1.5 relative">
                 <div
-                  className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm border font-mono text-[10px] ${
+                  className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs border font-broadcast font-bold tracking-wider text-xs ${
                     onlineTransport === 'webrtc'
-                      ? 'bg-emerald-950/90 border-emerald-400/70 text-emerald-200'
-                      : 'bg-sky-950/90 border-sky-400/60 text-sky-200'
+                      ? 'bg-[#081915]/90 border-emerald-400/50 text-emerald-300'
+                      : 'bg-[#081529]/90 border-sky-400/50 text-sky-200'
                   }`}
                 >
                   <Wifi className="w-3.5 h-3.5 shrink-0" />
-                  <span>EN VIVO · SIN PAUSA</span>
+                  <span>EN DIRECTO</span>
                 </div>
                 <button
                   type="button"
@@ -6892,35 +7129,35 @@ export function HockeyMatchScreen({
                     setForfeitConfirmOpen((v) => !v);
                   }}
                   title="Abandonar partido online (derrota automática)"
-                  className={`flex items-center gap-1 bg-rose-900/90 hover:bg-rose-700 border border-rose-300/70 text-rose-100 rounded-sm cursor-pointer ${
+                  className={`flex items-center gap-1 bg-rose-900/90 hover:bg-rose-700 border border-rose-300/50 text-rose-100 rounded-xs cursor-pointer ${
                     compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
                   }`}
                 >
                   <Flag className="w-3.5 h-3.5" />
-                  <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
+                  <span className={`font-broadcast font-bold tracking-wider ${compact ? 'text-[11px]' : 'text-xs'}`}>
                     SALIR
                   </span>
                 </button>
                 {forfeitConfirmOpen && (
-                  <div className="absolute right-0 top-full mt-1.5 w-60 bg-[#0D182E]/98 border-2 border-rose-400 rounded-sm p-2.5 shadow-2xl z-40">
-                    <div className="font-pixel text-[8px] text-rose-300">
+                  <div className="absolute right-0 top-full mt-1.5 w-60 bg-[#080F1D]/98 border border-rose-400/70 rounded-xs p-3 shadow-2xl z-40">
+                    <div className="font-broadcast font-extrabold text-sm tracking-wide text-rose-300">
                       ¿ABANDONAR PARTIDO ONLINE?
                     </div>
-                    <p className="font-mono text-[10px] text-slate-200/90 mt-1">
+                    <p className="text-[11px] text-slate-300 mt-1 leading-snug">
                       El partido no se pausa. Si sales ahora, el rival gana automáticamente.
                     </p>
-                    <div className="flex items-center gap-1.5 mt-2">
+                    <div className="flex items-center gap-1.5 mt-2.5">
                       <button
                         type="button"
                         onClick={() => setForfeitConfirmOpen(false)}
-                        className="flex-1 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-pixel text-[8px] rounded-xs cursor-pointer"
+                        className="flex-1 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-broadcast font-bold text-xs tracking-wider rounded-xs cursor-pointer"
                       >
                         SEGUIR
                       </button>
                       <button
                         type="button"
                         onClick={handleForfeitOnline}
-                        className="flex-1 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-pixel text-[8px] rounded-xs cursor-pointer"
+                        className="flex-1 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-broadcast font-bold text-xs tracking-wider rounded-xs cursor-pointer"
                       >
                         RENDIRSE
                       </button>
@@ -6932,14 +7169,14 @@ export function HockeyMatchScreen({
               <>
                 {aiCard && (
                   <div
-                    className={`hidden md:flex items-center gap-1 px-2 py-1.5 rounded-sm border font-mono text-[10px] ${
+                    className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs border font-broadcast font-bold tracking-wider text-xs ${
                       aiCardUsed
-                        ? 'bg-slate-900/75 border-slate-700 text-slate-400'
-                        : 'bg-rose-950/85 border-rose-400/60 text-rose-200'
+                        ? 'bg-[#080F1D]/75 border-white/10 text-slate-500'
+                        : 'bg-[#1D0B14]/88 border-rose-400/45 text-rose-200'
                     }`}
                   >
                     <Sparkles className="w-3 h-3 text-rose-300" />
-                    <span>{aiCardUsed ? 'IA: USADA' : 'IA: CARTA SECRETA'}</span>
+                    <span>{aiCardUsed ? 'IA · USADA' : 'IA · CARTA LISTA'}</span>
                   </div>
                 )}
                 <button
@@ -6948,12 +7185,12 @@ export function HockeyMatchScreen({
                     setPaused((p) => !p);
                   }}
                   aria-label="Pausar partido"
-                  className={`flex items-center gap-1 bg-[#101326]/92 hover:bg-[#1E2547] border border-amber-400/45 text-amber-100 rounded-sm cursor-pointer ${
-                    compact ? 'px-2 py-1' : 'px-3 py-2'
+                  className={`flex items-center gap-1.5 bg-[#080F1D]/88 backdrop-blur-md hover:bg-[#13203B] border border-white/15 text-slate-100 rounded-xs cursor-pointer ${
+                    compact ? 'px-2 py-1' : 'px-3 py-1.5'
                   }`}
                 >
                   <Pause className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-                  <span className="hidden sm:inline font-pixel text-[10px]">PAUSA</span>
+                  <span className="hidden sm:inline font-broadcast font-bold tracking-wider text-xs">PAUSA</span>
                 </button>
               </>
             )}
@@ -7087,62 +7324,62 @@ export function HockeyMatchScreen({
         </>
       )}
 
-      {/* ==================== GEMINI DECISION 2 REFEREE BANNER ==================== */}
+      {/* ==================== FIFA VAR / REFEREE BROADCAST OVERLAY ==================== */}
       {hudState.refereeBanner && (
         <div
           className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
-            compact ? 'top-11 max-w-[290px]' : 'top-16 sm:top-20 w-[92%] max-w-md'
+            compact ? 'top-10 max-w-[290px]' : 'top-16 sm:top-20 w-[92%] max-w-md'
           }`}
         >
           <div
-            className={`rounded-sm shadow-xl text-center ${
-              compact ? 'px-2.5 py-1 border' : 'px-4 py-2 border-2'
+            className={`rounded-xs shadow-2xl backdrop-blur-md text-center border ${
+              compact ? 'px-3 py-1' : 'px-4 py-2'
             } ${
               hudState.refereeBanner.status === 'foul'
-                ? 'bg-rose-950/92 border-rose-400 text-rose-100'
+                ? 'bg-[#1F0912]/92 border-rose-400/70 text-rose-100'
                 : hudState.refereeBanner.status === 'clean'
-                  ? 'bg-emerald-950/92 border-emerald-400 text-emerald-100'
+                  ? 'bg-[#071F18]/92 border-emerald-400/70 text-emerald-100'
                   : hudState.refereeBanner.status === 'error'
-                    ? 'bg-amber-950/92 border-amber-400 text-amber-100'
-                    : 'bg-[#0A1D36]/92 border-sky-400 text-sky-100'
+                    ? 'bg-[#1F1607]/92 border-amber-400/70 text-amber-100'
+                    : 'bg-[#071122]/92 border-sky-400/70 text-sky-100'
             }`}
           >
-            <div className={`font-pixel leading-tight ${compact ? 'text-[8px]' : 'text-[11px] sm:text-xs'}`}>
-              {hudState.refereeBanner.headline}
+            <div className={`font-broadcast font-extrabold tracking-wider uppercase leading-tight ${compact ? 'text-xs' : 'text-base sm:text-lg'}`}>
+              VAR · {hudState.refereeBanner.headline}
             </div>
-            <div className={`opacity-90 leading-tight ${compact ? 'text-[8px] mt-0.5 truncate' : 'text-[10px] sm:text-[11px] mt-0.5'}`}>
+            <div className={`text-slate-200/90 leading-tight ${compact ? 'text-[9px] mt-0.5 truncate' : 'text-[11px] sm:text-xs mt-0.5'}`}>
               {hudState.refereeBanner.detail}
             </div>
           </div>
         </div>
       )}
 
-      {/* ==================== SET-PIECE BANNER (SAQUE DE BANDA / CÓRNER / SAQUE DE PUERTA / FALTA) ==================== */}
+      {/* ==================== FIFA SET-PIECE TV STRIP (SAQUE DE BANDA / CÓRNER / SAQUE DE PUERTA / FALTA) ==================== */}
       {hudState.setPieceBanner && !hudState.goalBanner && (
         <div
           className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
-            compact ? 'top-11 max-w-[280px]' : 'top-16 sm:top-20'
+            compact ? 'top-10 max-w-[280px]' : 'top-16 sm:top-20'
           }`}
         >
           <div
-            className={`rounded-sm shadow-xl text-center ${
-              compact ? 'px-2.5 py-0.5 border' : 'px-5 py-2 border-2'
+            className={`rounded-xs shadow-2xl backdrop-blur-md text-center border ${
+              compact ? 'px-3 py-0.5' : 'px-5 py-1.5'
             } ${
               hudState.setPieceBanner.team === localTeam
-                ? 'bg-sky-950/92 border-amber-400 text-white'
-                : 'bg-rose-950/92 border-rose-400 text-rose-100'
+                ? 'bg-[#071326]/92 border-sky-400/75 text-white'
+                : 'bg-[#1E0A14]/92 border-rose-400/75 text-rose-100'
             }`}
           >
             <div
-              className={`font-pixel text-amber-300 tracking-wide leading-tight ${
-                compact ? 'text-[8px]' : 'text-xs sm:text-sm'
+              className={`font-broadcast font-extrabold text-amber-300 tracking-wider uppercase leading-tight ${
+                compact ? 'text-xs' : 'text-base sm:text-lg'
               }`}
             >
               {hudState.setPieceBanner.title}
             </div>
             <div
-              className={`font-mono text-sky-100 leading-tight ${
-                compact ? 'text-[8px] truncate' : 'text-[10px] sm:text-[11px] mt-0.5'
+              className={`text-slate-200 leading-tight ${
+                compact ? 'text-[9px] truncate' : 'text-[11px] sm:text-xs'
               }`}
             >
               {hudState.setPieceBanner.subtitle}
@@ -7155,29 +7392,29 @@ export function HockeyMatchScreen({
       {hudState.setPieceWait && !hudState.goalBanner && (
         <div
           className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
-            compact ? 'top-[72px] max-w-[270px]' : 'bottom-20 sm:bottom-24 w-[92%] max-w-md'
+            compact ? 'top-[68px] max-w-[270px]' : 'bottom-32 w-[92%] max-w-md'
           }`}
         >
           <div
-            className={`rounded-sm shadow-xl text-center ${
-              compact ? 'px-2.5 py-0.5 border' : 'px-4 py-1.5 border-2'
+            className={`rounded-xs shadow-xl backdrop-blur-md text-center border ${
+              compact ? 'px-2.5 py-0.5' : 'px-4 py-1.5'
             } ${
               hudState.setPieceWait.isMine
-                ? 'bg-emerald-950/92 border-emerald-400 text-white'
-                : 'bg-slate-950/92 border-rose-400 text-rose-100'
+                ? 'bg-[#071F18]/92 border-emerald-400/75 text-white'
+                : 'bg-[#090F1E]/92 border-rose-400/65 text-rose-100'
             }`}
           >
             <div
-              className={`font-pixel text-amber-300 leading-tight ${
-                compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'
+              className={`font-broadcast font-extrabold tracking-wider uppercase text-amber-300 leading-tight ${
+                compact ? 'text-[11px]' : 'text-sm sm:text-base'
               }`}
             >
               {hudState.setPieceWait.isMine
-                ? 'BALÓN PARADO · ¡PASA PARA SACAR!'
-                : 'EL RIVAL ESTÁ SACANDO...'}
+                ? 'BALÓN PARADO · PASA PARA SACAR'
+                : 'EL RIVAL ESTÁ SACANDO'}
             </div>
             {!compact && (
-              <div className="font-mono text-[10px] text-sky-100 mt-0.5">
+              <div className="text-[11px] text-slate-200/90 mt-0.5">
                 {hudState.setPieceWait.isMine
                   ? 'Sin moverte: apunta hacia un compañero y suelta para pasar'
                   : 'Prepárate para interceptar el pase del rival'}
@@ -7191,23 +7428,23 @@ export function HockeyMatchScreen({
       {isOnline && hudState.onlineHalftimeSec > 0 && !hudState.goalBanner && (
         <div
           className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
-            compact ? 'top-12' : 'inset-0 flex items-center justify-center'
+            compact ? 'top-11' : 'inset-0 flex items-center justify-center'
           }`}
         >
           <div
-            className={`bg-[#081529]/92 border-2 border-sky-400 rounded-sm shadow-2xl text-center ${
+            className={`bg-[#070E1C]/92 backdrop-blur-md border border-sky-400/70 rounded-xs shadow-2xl text-center ${
               compact ? 'px-3 py-1' : 'px-6 py-3'
             }`}
           >
-            <div className={`font-pixel text-amber-300 ${compact ? 'text-[8px]' : 'text-xs'}`}>
+            <div className={`font-broadcast font-extrabold tracking-wider uppercase text-amber-300 ${compact ? 'text-xs' : 'text-base'}`}>
               DESCANSO · CAMBIO DE CAMPO {compact ? `(${hudState.onlineHalftimeSec}s)` : ''}
             </div>
             {!compact && (
               <>
-                <div className="font-pixel text-2xl text-white mt-1 tabular-nums">
+                <div className="font-broadcast font-extrabold text-3xl text-white mt-0.5 tabular-nums">
                   {hudState.onlineHalftimeSec}
                 </div>
-                <div className="font-mono text-[11px] text-sky-200 mt-1">
+                <div className="text-xs text-sky-200 mt-0.5">
                   La 2ª parte comienza automáticamente
                 </div>
               </>
@@ -7223,82 +7460,77 @@ export function HockeyMatchScreen({
       {hudState.penaltyBanner && hudState.penaltyBanner.kind === 'penalti' && !hudState.goalBanner && (
         <div
           className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
-            compact ? 'top-12 max-w-[290px]' : 'bottom-20 sm:bottom-24 w-[92%] max-w-lg'
+            compact ? 'top-11 max-w-[290px]' : 'bottom-32 w-[92%] max-w-lg'
           }`}
         >
           <div
-            className={`rounded-sm shadow-xl text-center ${
-              compact ? 'px-2.5 py-0.5 border' : 'px-4 py-1.5 border-2'
+            className={`rounded-xs shadow-xl backdrop-blur-md text-center border ${
+              compact ? 'px-2.5 py-0.5' : 'px-4 py-1.5'
             } ${
               hudState.penaltyBanner.team === 'player'
-                ? 'bg-emerald-950/92 border-amber-400 text-white'
-                : 'bg-sky-950/92 border-cyan-300 text-white'
+                ? 'bg-[#071F18]/92 border-amber-400/80 text-white'
+                : 'bg-[#07172E]/92 border-cyan-300/80 text-white'
             }`}
           >
-            <div className={`font-pixel text-amber-300 leading-tight ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'}`}>
+            <div className={`font-broadcast font-extrabold tracking-wider text-amber-300 leading-tight ${compact ? 'text-xs' : 'text-base'}`}>
               {hudState.penaltyBanner.team === 'player'
-                ? '🎯 PENALTI · APUNTA Y SUELTA'
-                : '🧤 PENALTI · DESLIZA PARA PARAR'}
+                ? 'PENALTI · APUNTA Y SUELTA'
+                : 'PENALTI · DESLIZA PARA PARAR'}
             </div>
             {!compact && (
-              <div className="font-mono text-[10px] sm:text-xs text-sky-100 mt-0.5">
+              <div className="text-xs text-sky-100 mt-0.5">
                 {hudState.penaltyBanner.team === 'player'
-                  ? 'Apunta a una esquina con el STICK DERECHO (o ratón) y suelta para tirar'
-                  : 'Desliza el STICK DERECHO arriba/abajo (o ↑/↓ / clic) para tirarte a pararlo'}
+                  ? 'Apunta a una esquina con el stick derecho (o ratón) y suelta para tirar'
+                  : 'Desliza el stick derecho arriba/abajo (o flechas / clic) para lanzarte'}
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* ==================== GOAL CELEBRATION BANNER (ULTRA-COMPACT ON MOBILE!) ==================== */}
+      {/* ==================== FIFA TV BROADCAST GOAL RIBBON (ULTRA-COMPACT ON MOBILE!) ==================== */}
       {hudState.goalBanner && (
         <div
           className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
-            compact ? 'top-11' : 'top-20 sm:top-24'
+            compact ? 'top-10' : 'top-16 sm:top-20'
           }`}
         >
           <div
-            className={`rounded-sm shadow-2xl text-center ${
-              compact ? 'px-3 py-1 border-2' : 'px-6 py-2.5 border-2 sm:border-4'
-            } ${
-              hudState.goalBanner.team === 'player'
-                ? 'bg-sky-950/92 border-amber-400'
-                : 'bg-rose-950/92 border-rose-400'
+            className={`flex items-center rounded-xs shadow-[0_12px_36px_rgba(0,0,0,0.65)] overflow-hidden border ${
+              hudState.goalBanner.team === localTeam
+                ? 'bg-[#071324]/94 border-sky-400/75'
+                : 'bg-[#1D0812]/94 border-rose-400/75'
             }`}
           >
-            <div className="flex items-center justify-center gap-2">
-              <span
-                className={`font-pixel text-amber-300 tracking-wider ${
-                  compact ? 'text-[11px]' : 'text-xl sm:text-3xl'
+            <div
+              className={`font-broadcast font-extrabold italic tracking-wider text-slate-950 ${
+                compact ? 'px-2.5 py-0.5 text-sm' : 'px-4 py-1.5 text-2xl sm:text-3xl'
+              } ${hudState.goalBanner.team === localTeam ? 'bg-amber-400' : 'bg-rose-400'}`}
+            >
+              {hudState.goalBanner.pointsAwarded && hudState.goalBanner.pointsAwarded > 1
+                ? `¡GOL x${hudState.goalBanner.pointsAwarded}!`
+                : '¡GOOOOL!'}
+            </div>
+            <div className={`${compact ? 'px-2.5 py-0.5' : 'px-4 py-1.5'} text-left`}>
+              <div
+                className={`font-broadcast font-extrabold uppercase tracking-wide text-white leading-tight ${
+                  compact ? 'text-xs' : 'text-lg sm:text-xl'
                 }`}
               >
-                {hudState.goalBanner.pointsAwarded && hudState.goalBanner.pointsAwarded > 1
-                  ? `¡GOL x${hudState.goalBanner.pointsAwarded}!`
-                  : '¡GOOOOL!'}
-              </span>
-              {compact && (
-                <span className="font-mono font-bold text-[10px] text-white">
-                  · {hudState.goalBanner.scorer}
-                </span>
-              )}
-            </div>
-            {!compact && (
-              <div className="font-pixel text-xs sm:text-sm text-white mt-1">
                 {hudState.goalBanner.scorer}
               </div>
-            )}
-            {!isTraining &&
-              !isTutorial &&
-              (hudState.playerGoals >= FIRST_TO_GOALS || hudState.aiGoals >= FIRST_TO_GOALS) && (
-                <div
-                  className={`font-pixel text-emerald-300 tracking-wide ${
-                    compact ? 'text-[7px] mt-0.5' : 'text-[10px] sm:text-xs mt-1.5'
-                  }`}
-                >
-                  ¡FIN DEL PARTIDO · {FIRST_TO_GOALS} GOLES!
-                </div>
-              )}
+              {!isTraining &&
+                !isTutorial &&
+                (hudState.playerGoals >= FIRST_TO_GOALS || hudState.aiGoals >= FIRST_TO_GOALS) && (
+                  <div
+                    className={`font-broadcast font-bold tracking-wider text-emerald-300 leading-tight ${
+                      compact ? 'text-[9px]' : 'text-xs'
+                    }`}
+                  >
+                    FINAL DEL PARTIDO · {FIRST_TO_GOALS} GOLES
+                  </div>
+                )}
+            </div>
           </div>
         </div>
       )}
@@ -7379,7 +7611,7 @@ export function HockeyMatchScreen({
         </div>
       )}
 
-      {/* ==================== BOTTOM-LEFT: CONTROLLED SKATER STATUS + STAMINA ==================== */}
+      {/* ==================== BOTTOM-LEFT: FIFA / EA FC PLAYER NAMEPLATE + STAMINA & ABILITY ==================== */}
       {!editingControls && (
         <div
           className={`pointer-events-none fixed z-20 ${
@@ -7387,40 +7619,80 @@ export function HockeyMatchScreen({
           }`}
         >
           <div
-            className={`bg-[#101326]/92 border border-emerald-400/40 rounded-sm ${
-              compact ? 'px-2 py-1 max-w-[165px]' : 'px-3 py-2 max-w-xs'
+            className={`bg-[#070E1C]/88 backdrop-blur-md border border-white/15 rounded-xs shadow-xl ${
+              compact ? 'px-2.5 py-1.5 min-w-[138px] max-w-[162px]' : 'px-3.5 py-2 min-w-[205px] max-w-xs'
             }`}
           >
-            <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-1.5 min-w-0">
+                <span
+                  className={`font-broadcast font-extrabold uppercase tracking-wide text-white truncate ${
+                    compact ? 'text-xs' : 'text-base'
+                  }`}
+                >
+                  {hudState.controlledName}
+                </span>
+                {!compact && (
+                  <span className="text-[10px] font-semibold text-sky-300/85 shrink-0">
+                    {hudState.controlledRole}
+                  </span>
+                )}
+              </div>
               <span
-                className={`font-pixel text-white truncate ${
+                className={`font-mono font-bold tabular-nums shrink-0 ${
                   compact ? 'text-[9px]' : 'text-[11px]'
-                }`}
-              >
-                {hudState.controlledName}
-              </span>
-              <span
-                className={`font-mono text-emerald-300 tabular-nums ${
-                  compact ? 'text-[8px]' : 'text-[10px]'
+                } ${
+                  hudState.controlledStamina > 50
+                    ? 'text-emerald-300'
+                    : hudState.controlledStamina > 24
+                      ? 'text-amber-300'
+                      : 'text-rose-400'
                 }`}
               >
                 {hudState.controlledStamina}%
               </span>
             </div>
-            <div className="w-full h-1.5 bg-slate-900 mt-1 overflow-hidden">
+
+            {/* EA FC Segmented Stamina Bar */}
+            <div className="w-full h-1.5 bg-slate-900/95 rounded-xs mt-1 overflow-hidden">
               <div
-                className="h-full bg-emerald-400 transition-all duration-100"
+                className={`h-full transition-all duration-100 ${
+                  hudState.controlledStamina > 50
+                    ? 'bg-emerald-400'
+                    : hudState.controlledStamina > 24
+                      ? 'bg-amber-400'
+                      : 'bg-rose-500'
+                }`}
                 style={{ width: `${hudState.controlledStamina}%` }}
               />
             </div>
+
+            {/* Compact Ability Charge Meter right under stamina */}
+            {!hudState.controlledIsGk && (
+              <div className="flex items-center gap-1.5 mt-1">
+                <div className="flex-1 h-1 bg-slate-900/95 rounded-xs overflow-hidden">
+                  <div
+                    className="h-full transition-all duration-150"
+                    style={{
+                      width: `${hudState.controlledAbilityCharge}%`,
+                      backgroundColor: hudState.controlledAbilityColor,
+                    }}
+                  />
+                </div>
+                <span className="font-mono text-[8px] text-slate-300 tabular-nums shrink-0">
+                  {hudState.controlledAbilityCharge >= 100 ? 'LISTA' : `${hudState.controlledAbilityCharge}%`}
+                </span>
+              </div>
+            )}
+
             {!compact &&
               (!isTouchMode ? (
-                <div className="mt-1.5 text-[10px] text-slate-300/85 leading-snug">
-                  WASD/Flechas mover · Clic Izq/J tirar · Clic Der/X cancelar · K elevar · Shift sprint · Espacio racha · Q habilidad · R carta · Tab cambiar
+                <div className="mt-1.5 text-[10px] text-slate-400 leading-snug">
+                  WASD mover · Clic Izq tirar (zona verde = tiro perfecto) · K elevar · Shift sprint · Espacio racha · Q habilidad · R carta · Tab cambiar
                 </div>
               ) : (
-                <div className="mt-1.5 text-[10px] text-slate-300/85">
-                  Izq: Mover · Der: Apuntar/Cargar (centro cancela)
+                <div className="mt-1 text-[10px] text-slate-400">
+                  Izq: Mover · Der: Apuntar y cargar (zona verde = tiro perfecto)
                 </div>
               ))}
           </div>
