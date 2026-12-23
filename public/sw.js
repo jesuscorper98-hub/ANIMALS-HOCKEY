@@ -1,4 +1,4 @@
-const CACHE_NAME = 'avengers-hockey-v5';
+const CACHE_NAME = 'avengers-hockey-v6';
 const CORE_ASSETS = [
   '/manifest.webmanifest',
   '/favicon.ico',
@@ -30,9 +30,22 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   // Never intercept cross-origin requests (Firebase Auth, Firestore, fonts, etc.)
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname === '/sw.js') return;
+  // Never cache API routes, service worker, or Vite dev source modules
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/sw.js' ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.endsWith('.ts') ||
+    url.pathname.endsWith('.tsx') ||
+    url.pathname.endsWith('.jsx') ||
+    url.pathname.endsWith('.mjs')
+  ) {
+    return;
+  }
 
-  // Always network-first for navigation (HTML) and JS/CSS bundles so Vercel updates appear immediately!
+  // Always network-first for navigation (HTML) and JS/CSS bundles so updates appear immediately!
   const isCodeOrHtml =
     req.mode === 'navigate' ||
     url.pathname.endsWith('.html') ||

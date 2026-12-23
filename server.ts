@@ -420,9 +420,14 @@ export class ErrorOverlay extends HTMLElement {}
         middlewareMode: true,
         hmr: false,
         ws: false,
-        watch: null,
       },
       appType: 'spa',
+    });
+    app.use((req, res, next) => {
+      if (!req.path.startsWith('/assets/')) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+      next();
     });
     app.use(vite.middlewares);
   } else {
