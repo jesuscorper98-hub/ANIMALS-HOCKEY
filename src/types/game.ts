@@ -237,6 +237,7 @@ export type AppScreen =
   | 'ONLINE_SEARCH'
   | 'ONLINE_MATCH'
   | 'TRAINING'
+  | 'TUTORIAL'
   | 'POST_MATCH';
 
 export type ControlButtonId = 'elevar' | 'racha' | 'sprint' | 'cambiar' | 'habilidad';

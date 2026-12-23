@@ -56,9 +56,14 @@ import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 import { ModifierCardView } from './ModifierCardView';
 import { CardRevealShowcase } from './CardRevealShowcase';
 import { ThorDoubleGoalsOverlay } from './ThorDoubleGoalsOverlay';
+import {
+  InteractiveTutorialOverlay,
+  TUTORIAL_STEPS,
+  type TutorialActionType,
+} from './InteractiveTutorialOverlay';
 
 interface HockeyMatchScreenProps {
-  mode?: 'match' | 'training';
+  mode?: 'match' | 'training' | 'tutorial';
   playerTeam: AnimalPlayer[];
   playerLineup: LineupSlot[];
   opponentLineup?: LineupSlot[];
@@ -70,6 +75,7 @@ interface HockeyMatchScreenProps {
   onSaveControlsLayout: (layout: ControlsLayout) => void;
   onFinishMatch: (summary: MatchSummaryData) => void;
   onExitToMenu: () => void;
+  onCompleteTutorial?: () => void;
 }
 
 // Large ice rink world dimensions (intentionally larger than camera view)
@@ -262,14 +268,114 @@ export function HockeyMatchScreen({
   onSaveControlsLayout,
   onFinishMatch,
   onExitToMenu,
+  onCompleteTutorial,
 }: HockeyMatchScreenProps) {
   const isTraining = mode === 'training';
+  const isTutorial = mode === 'tutorial';
   const isOnline = Boolean(onlineSession);
   const isOnlineHost = onlineSession?.role === 'host';
   const isOnlineGuest = onlineSession?.role === 'guest';
   const localTeam: 'player' | 'ai' = isOnlineGuest ? 'ai' : 'player';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const compact = useIsCompactMobile();
+
+  // Interactive Doctor Doom & Thor live tutorial state
+  const [tutorialStepIdx, setTutorialStepIdx] = useState(0);
+  const [tutorialStepDone, setTutorialStepDone] = useState(false);
+  const tutorialStepIdxRef = useRef(0);
+  const tutorialStepDoneRef = useRef(false);
+  const tutorialMoveAccumRef = useRef(0);
+  const tutorialAutoTimerRef = useRef<number | null>(null);
+
+  const finishTutorialNow = useCallback(() => {
+    if (tutorialAutoTimerRef.current !== null) {
+      window.clearTimeout(tutorialAutoTimerRef.current);
+      tutorialAutoTimerRef.current = null;
+    }
+    if (onCompleteTutorial) {
+      onCompleteTutorial();
+    } else {
+      onExitToMenu();
+    }
+  }, [onCompleteTutorial, onExitToMenu]);
+
+  const advanceTutorialStep = useCallback(() => {
+    if (tutorialAutoTimerRef.current !== null) {
+      window.clearTimeout(tutorialAutoTimerRef.current);
+      tutorialAutoTimerRef.current = null;
+    }
+    const nextIdx = tutorialStepIdxRef.current + 1;
+    if (nextIdx >= TUTORIAL_STEPS.length) {
+      finishTutorialNow();
+      return;
+    }
+    tutorialStepIdxRef.current = nextIdx;
+    tutorialStepDoneRef.current = false;
+    tutorialMoveAccumRef.current = 0;
+    setTutorialStepIdx(nextIdx);
+    setTutorialStepDone(false);
+
+    const step = TUTORIAL_STEPS[nextIdx];
+    const sim = simRef.current;
+    if (sim && step) {
+      if (step.id === 'ability') {
+        const ctrl = sim.skaters.find((s) => s.id === sim.controlledId);
+        if (ctrl && !ctrl.data.isGoalkeeper) {
+          ctrl.abilityCharge = 100;
+        }
+        for (const s of sim.skaters) {
+          if (s.team === 'player' && !s.data.isGoalkeeper) {
+            s.abilityCharge = 100;
+          }
+        }
+      } else if (step.id === 'cards_double') {
+        playerCardUsedRef.current = false;
+        setPlayerCardUsed(false);
+        if (!playerCardRef.current) {
+          const demoCard = MODIFIER_CARD_BY_ID['canon_gamma'];
+          playerCardRef.current = demoCard;
+          setPlayerCard(demoCard);
+        }
+      } else if (step.id === 'score_goal' || step.id === 'shoot_pass') {
+        const ctrl = sim.skaters.find((s) => s.id === sim.controlledId && !s.data.isGoalkeeper);
+        if (ctrl) {
+          sim.puck.ownerId = ctrl.id;
+          sim.puck.x = ctrl.x + ctrl.facing * 26;
+          sim.puck.y = ctrl.y;
+          sim.puck.z = 0;
+          sim.puck.vx = 0;
+          sim.puck.vy = 0;
+          sim.puck.vz = 0;
+        }
+      }
+    }
+  }, [finishTutorialNow]);
+
+  const notifyTutorialAction = useCallback(
+    (action: TutorialActionType) => {
+      if (!isTutorial) return;
+      const step = TUTORIAL_STEPS[tutorialStepIdxRef.current];
+      if (!step || step.requiredAction !== action || tutorialStepDoneRef.current) return;
+      tutorialStepDoneRef.current = true;
+      setTutorialStepDone(true);
+      soundEngine.playAbility();
+      if (tutorialAutoTimerRef.current !== null) {
+        window.clearTimeout(tutorialAutoTimerRef.current);
+      }
+      tutorialAutoTimerRef.current = window.setTimeout(() => {
+        advanceTutorialStep();
+      }, 1550);
+    },
+    [isTutorial, advanceTutorialStep],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (tutorialAutoTimerRef.current !== null) {
+        window.clearTimeout(tutorialAutoTimerRef.current);
+      }
+    };
+  }, []);
 
   // Online channel & live transport state
   const onlineChannelRef = useRef<OnlineMatchChannel | null>(null);
@@ -352,14 +458,19 @@ export function HockeyMatchScreen({
 
   // Modifier Cards (1-of-3 pre-match draft + in-match CARTA pause/reveal + AI secret card)
   // Disabled in Online mode because real-time online matches cannot be paused!
+  // In Tutorial mode, pre-equip Cañón Gamma so Doctor Doom can let the player try activating a real Modifier Card!
   const [playerDraftOptions, setPlayerDraftOptions] = useState<ModifierCardDef[]>(() =>
-    isTraining || isOnline ? [] : dealModifierDraft(3),
+    isTraining || isTutorial || isOnline ? [] : dealModifierDraft(3),
   );
-  const [cardDraftOpen, setCardDraftOpen] = useState<boolean>(() => !isTraining && !isOnline);
-  const [playerCard, setPlayerCard] = useState<ModifierCardDef | null>(null);
+  const [cardDraftOpen, setCardDraftOpen] = useState<boolean>(
+    () => !isTraining && !isTutorial && !isOnline,
+  );
+  const [playerCard, setPlayerCard] = useState<ModifierCardDef | null>(() =>
+    isTutorial ? MODIFIER_CARD_BY_ID['canon_gamma'] : null,
+  );
   const [playerCardUsed, setPlayerCardUsed] = useState<boolean>(false);
   const [aiCard, setAiCard] = useState<ModifierCardDef | null>(() =>
-    isTraining || isOnline ? null : pickAiModifierFromDraft(dealModifierDraft(3)),
+    isTraining || isTutorial || isOnline ? null : pickAiModifierFromDraft(dealModifierDraft(3)),
   );
   const [aiCardUsed, setAiCardUsed] = useState<boolean>(false);
   const [cardReveal, setCardReveal] = useState<{
@@ -874,10 +985,10 @@ export function HockeyMatchScreen({
       heroStats: {},
       lastGuestPuckCharId: null,
       finished: false,
-      paused: !isTraining && !isOnline,
+      paused: !isTraining && !isTutorial && !isOnline,
       halftimeOpen: false,
     };
-  }, [playerTeam, aiTeam, computeHomePositions, isTraining, isOnline]);
+  }, [playerTeam, aiTeam, computeHomePositions, isTraining, isTutorial, isOnline]);
 
   useEffect(() => {
     initSimulation();
@@ -1181,6 +1292,7 @@ export function HockeyMatchScreen({
       }
 
       if (shooter.team === 'player') {
+        notifyTutorialAction('pass_or_shoot');
         if (clampedPower > 0.35 && !isSetPieceTaker) {
           sim.shotsTaken += 1;
           if (!shooter.data.isGoalkeeper) {
@@ -1296,8 +1408,9 @@ export function HockeyMatchScreen({
       soundEngine.playTackle();
       emitNetSfx('tackle', skater.x, skater.y);
       spawnParticles(skater.x, skater.y + 14, hasGiant ? '#F59E0B' : '#BAE6FD', 10, 120);
+      if (skater.team === 'player') notifyTutorialAction('tackle');
     },
-    [spawnParticles, emitNetSfx],
+    [spawnParticles, emitNetSfx, notifyTutorialAction],
   );
 
   // Activate Unique Marvel Ability! (Goalkeepers have NO active ability)
@@ -1317,7 +1430,10 @@ export function HockeyMatchScreen({
         sim.heroStats[skater.data.id] ??
         (sim.heroStats[skater.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
       abStat.abilities += 1;
-      if (skater.team === 'player') sim.abilitiesUsed += 1;
+      if (skater.team === 'player') {
+        sim.abilitiesUsed += 1;
+        notifyTutorialAction('ability');
+      }
 
       soundEngine.playAbility();
       emitNetSfx('ability', skater.x, skater.y, ab.color);
@@ -1828,7 +1944,8 @@ export function HockeyMatchScreen({
     );
     sim.controlledId = candidates[0].id;
     soundEngine.playClick();
-  }, [isOnlineGuest, enqueueGuestAction]);
+    notifyTutorialAction('switch');
+  }, [isOnlineGuest, enqueueGuestAction, notifyTutorialAction]);
 
   // Switch remote Guest's controlled skater on Host (for Online mode)
   const switchRemoteControlledPlayer = useCallback(() => {
@@ -2326,7 +2443,7 @@ export function HockeyMatchScreen({
 
       // Prevent double-goal bug if a modifier card is triggered during a goal celebration before kickoff!
       if (sim.goalPendingReset) {
-        if (!isTraining && (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS)) {
+        if (!isTraining && !isTutorial && (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS)) {
           return;
         }
         resetFaceoff(sim.playerSide);
@@ -2335,6 +2452,7 @@ export function HockeyMatchScreen({
       if (team === 'player') {
         playerCardUsedRef.current = true;
         setPlayerCardUsed(true);
+        notifyTutorialAction('card');
       } else {
         aiCardUsedRef.current = true;
         setAiCardUsed(true);
@@ -2718,6 +2836,7 @@ export function HockeyMatchScreen({
         }
       } else if (code === 'KeyK') {
         sim.lobToggle = !sim.lobToggle;
+        notifyTutorialAction('lob');
       } else if (code === 'KeyX') {
         // Cancel shot charge
         sim.mouseAiming = false;
@@ -2786,6 +2905,7 @@ export function HockeyMatchScreen({
     switchControlledPlayer,
     triggerModifierCard,
     triggerHumanGkPenaltyDive,
+    notifyTutorialAction,
     cardDraftOpen,
   ]);
 
@@ -3056,11 +3176,12 @@ export function HockeyMatchScreen({
 
         // 1. Match Clock, Last-30s Thor GOLES x2 Announcement, AI Card Usage & Automatic Halftime
         if (!inGoalFreeze && !inSetPieceFreeze && !inOnlineHalftime) {
-          if (isTraining) {
-            // Fast ability recharge in training so player can test every button freely!
-            const solo = sim.skaters[0];
-            if (solo && solo.abilityCharge < 100) {
-              solo.abilityCharge = Math.min(100, solo.abilityCharge + dt * 32);
+          if (isTraining || isTutorial) {
+            // Fast ability recharge in training & tutorial so players can practice superpowers freely!
+            for (const sk of sim.skaters) {
+              if (sk.team === 'player' && !sk.data.isGoalkeeper && sk.abilityCharge < 100) {
+                sk.abilityCharge = Math.min(100, sk.abilityCharge + dt * (isTraining ? 32 : 16));
+              }
             }
           } else {
             // Tick clock unless RELOJ CONGELADO card is active
@@ -3143,7 +3264,11 @@ export function HockeyMatchScreen({
           sim.goalBanner = null;
           sim.goalPendingReset = false;
           sim.goalFreezeUntil = 0;
-          if (!isTraining && (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS)) {
+          if (
+            !isTraining &&
+            !isTutorial &&
+            (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS)
+          ) {
             finishMatchNow(sim);
             return;
           }
@@ -3513,6 +3638,15 @@ export function HockeyMatchScreen({
                 moveY = sim.leftJoy.dy;
               }
               wantSprint = sim.sprintHeld;
+              if (isTutorial && Math.hypot(moveX, moveY) > 0.15) {
+                tutorialMoveAccumRef.current += dt;
+                if (tutorialMoveAccumRef.current >= 0.4) {
+                  notifyTutorialAction('move');
+                }
+                if (wantSprint) {
+                  notifyTutorialAction('sprint');
+                }
+              }
             } else if (
               isOnlineHost &&
               s.id === sim.remoteControlledId &&
@@ -4228,10 +4362,15 @@ export function HockeyMatchScreen({
               }
 
               // Scale AI speed slightly by difficulty tier on rival team (ONLY offline vs AI — Online 1v1 is 100% fair!)
+              // In Tutorial mode, rivals skate gently so brand-new players can practice every mechanic comfortably!
               if (!isOnline && s.team === 'ai') {
-                maxSpeed *= s.data.isGoalkeeper
-                  ? 0.94 + aiSkill * 0.1
-                  : 0.8 + aiSkill * 0.24;
+                if (isTutorial) {
+                  maxSpeed *= s.data.isGoalkeeper ? 0.58 : 0.54;
+                } else {
+                  maxSpeed *= s.data.isGoalkeeper
+                    ? 0.94 + aiSkill * 0.1
+                    : 0.8 + aiSkill * 0.24;
+                }
               }
             }
 
@@ -4587,8 +4726,12 @@ export function HockeyMatchScreen({
               const pointsAwarded =
                 isLast30Double && hasDoubleCard ? 3 : isLast30Double || hasDoubleCard ? 2 : 1;
 
-              if (scoringTeam === 'player') sim.playerGoals += pointsAwarded;
-              else sim.aiGoals += pointsAwarded;
+              if (scoringTeam === 'player') {
+                sim.playerGoals += pointsAwarded;
+                notifyTutorialAction('goal');
+              } else {
+                sim.aiGoals += pointsAwarded;
+              }
 
               sim.penaltyMode = null;
 
@@ -4624,6 +4767,7 @@ export function HockeyMatchScreen({
               sim.goalBanner = { scorer: scorerName, team: scoringTeam, pointsAwarded };
               const reachedGoalLimit =
                 !isTraining &&
+                !isTutorial &&
                 (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS);
               sim.goalFreezeUntil = now + (reachedGoalLimit ? 1550 : 2200);
               puck.vx *= 0.15;
@@ -5615,18 +5759,18 @@ export function HockeyMatchScreen({
   const handleRecallPuckTraining = () => {
     const sim = simRef.current;
     if (!sim) return;
-    const solo = sim.skaters[0];
-    if (!solo) return;
+    const target = sim.skaters.find((s) => s.id === sim.controlledId) ?? sim.skaters[0];
+    if (!target) return;
     soundEngine.playPass();
-    sim.puck.ownerId = solo.id;
-    sim.puck.x = solo.x + solo.facing * 24;
-    sim.puck.y = solo.y + 12;
+    sim.puck.ownerId = target.id;
+    sim.puck.x = target.x + target.facing * 24;
+    sim.puck.y = target.y + 12;
     sim.puck.vx = 0;
     sim.puck.vy = 0;
     sim.puck.z = 0;
     sim.puck.vz = 0;
-    solo.abilityCharge = 100;
-    spawnParticles(solo.x, solo.y, '#38BDF8', 12, 130);
+    target.abilityCharge = 100;
+    spawnParticles(target.x, target.y, '#38BDF8', 12, 130);
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -5945,7 +6089,7 @@ export function HockeyMatchScreen({
             )}
           </div>
 
-          {/* Center Scoreboard OR Training Banner */}
+          {/* Center Scoreboard OR Training / Tutorial Banner */}
           {isTraining ? (
             <div className="flex items-center gap-2.5 bg-[#101326]/95 border-2 border-emerald-400/65 rounded-sm shadow-xl px-3 py-1.5">
               <span
@@ -5959,6 +6103,24 @@ export function HockeyMatchScreen({
               <span
                 className={`font-mono font-bold text-amber-300 tabular-nums ${
                   compact ? 'text-[10px]' : 'text-xs sm:text-sm'
+                }`}
+              >
+                GOLES: {hudState.playerGoals}
+              </span>
+            </div>
+          ) : isTutorial ? (
+            <div className="flex items-center gap-2 bg-[#101326]/95 border-2 border-sky-400/75 rounded-sm shadow-xl px-3 py-1">
+              <span
+                className={`font-pixel text-sky-300 ${
+                  compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'
+                }`}
+              >
+                TUTORIAL EN VIVO
+              </span>
+              <span className="text-slate-500">·</span>
+              <span
+                className={`font-mono font-bold text-amber-300 tabular-nums ${
+                  compact ? 'text-[10px]' : 'text-xs'
                 }`}
               >
                 GOLES: {hudState.playerGoals}
@@ -6076,7 +6238,7 @@ export function HockeyMatchScreen({
 
           {/* Right Action: Online Live Badge + Abandon (NO PAUSE!) OR Pause (Offline) OR Training Controls */}
           <div className="pointer-events-auto flex items-center gap-1.5">
-            {isTraining ? (
+            {isTraining || isTutorial ? (
               <>
                 <button
                   onClick={handleRecallPuckTraining}
@@ -6093,7 +6255,11 @@ export function HockeyMatchScreen({
                 <button
                   onClick={() => {
                     soundEngine.playClick();
-                    onExitToMenu();
+                    if (isTutorial) {
+                      finishTutorialNow();
+                    } else {
+                      onExitToMenu();
+                    }
                   }}
                   className={`flex items-center gap-1 bg-rose-700/92 hover:bg-rose-600 border border-rose-200 text-white rounded-sm cursor-pointer ${
                     compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
@@ -6101,7 +6267,7 @@ export function HockeyMatchScreen({
                 >
                   <Home className="w-3.5 h-3.5" />
                   <span className={`font-pixel ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
-                    SALIR
+                    {isTutorial ? 'SALTAR' : 'SALIR'}
                   </span>
                 </button>
               </>
@@ -6521,6 +6687,7 @@ export function HockeyMatchScreen({
               </div>
             )}
             {!isTraining &&
+              !isTutorial &&
               (hudState.playerGoals >= FIRST_TO_GOALS || hudState.aiGoals >= FIRST_TO_GOALS) && (
                 <div
                   className={`font-pixel text-emerald-300 tracking-wide ${
@@ -6532,6 +6699,17 @@ export function HockeyMatchScreen({
               )}
           </div>
         </div>
+      )}
+
+      {/* ==================== INTERACTIVE DOCTOR DOOM & THOR SPEECH BUBBLE TUTORIAL ==================== */}
+      {isTutorial && !cardReveal && (
+        <InteractiveTutorialOverlay
+          stepIndex={tutorialStepIdx}
+          stepCompleted={tutorialStepDone}
+          isTouchMode={isTouchMode}
+          onNext={advanceTutorialStep}
+          onSkip={finishTutorialNow}
+        />
       )}
 
       {/* ==================== FLOATING VIRTUAL JOYSTICKS (MOBILE / TABLET) ==================== */}
@@ -6664,6 +6842,7 @@ export function HockeyMatchScreen({
           if (simRef.current) {
             simRef.current.lobToggle = !simRef.current.lobToggle;
             soundEngine.playClick();
+            notifyTutorialAction('lob');
           }
         }}
         onPointerMove={(e) => editingControls && handleControlDragMove('elevar', e)}

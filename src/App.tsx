@@ -24,6 +24,7 @@ import {
   Trophy,
   ChevronRight,
   Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import {
   ANIMALS,
@@ -124,6 +125,23 @@ const LEGACY_STORAGE_KEY_V3 = 'avengers_hockey_save_v3';
 const LEGACY_STORAGE_KEY_V2 = 'avengers_hockey_save_v2';
 const GUEST_DEVICE_ID_KEY = 'avengers_hockey_device_id';
 const SEEN_UNLOCKED_KEY_PREFIX = 'avengers_hockey_seen_v1_';
+const TUTORIAL_DONE_KEY_PREFIX = 'avengers_hockey_tutorial_v1_';
+
+function hasCompletedTutorial(accountKey: string): boolean {
+  try {
+    return localStorage.getItem(`${TUTORIAL_DONE_KEY_PREFIX}${accountKey}`) === 'done';
+  } catch {
+    return false;
+  }
+}
+
+function markTutorialCompleted(accountKey: string): void {
+  try {
+    localStorage.setItem(`${TUTORIAL_DONE_KEY_PREFIX}${accountKey}`, 'done');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadSeenUnlockedIds(accountKey: string, seedUnlocked: string[]): string[] {
   const key = `${SEEN_UNLOCKED_KEY_PREFIX}${accountKey}`;
@@ -684,9 +702,18 @@ export default function App() {
     setSeenUnlockedIds(loadSeenUnlockedIds('guest', loaded.state.unlockedIds));
     setAuthError(null);
     setAuthMode('guest');
-    setScreen('MENU');
     if (!loaded.state.starterPackOpened) {
+      setScreen('MENU');
       setShowStarterPackModal(true);
+    } else if (!hasCompletedTutorial('guest')) {
+      tryLockLandscape();
+      setActiveAiTeam(pickAiTeamForDifficulty('comun'));
+      setOnlineSession(null);
+      setMatchSummary(null);
+      setMatchKey((k) => k + 1);
+      setScreen('TUTORIAL');
+    } else {
+      setScreen('MENU');
     }
   };
 
@@ -765,6 +792,16 @@ export default function App() {
   const handleStarterPackComplete = () => {
     setStarterPackOpened(true);
     setShowStarterPackModal(false);
+    const accountKey =
+      authMode === 'google' && firebaseUser?.uid ? firebaseUser.uid : 'guest';
+    if (!hasCompletedTutorial(accountKey)) {
+      tryLockLandscape();
+      setActiveAiTeam(pickAiTeamForDifficulty('comun'));
+      setOnlineSession(null);
+      setMatchSummary(null);
+      setMatchKey((k) => k + 1);
+      setScreen('TUTORIAL');
+    }
   };
 
   const leveledAnimals = useMemo(
@@ -1447,6 +1484,22 @@ export default function App() {
     setSettingsOpen(false);
     setMatchKey((k) => k + 1);
     setScreen('TRAINING');
+  };
+
+  const handleLaunchTutorial = () => {
+    soundEngine.playClick();
+    tryLockLandscape();
+    setSettingsOpen(false);
+    setActiveAiTeam(pickAiTeamForDifficulty('comun'));
+    setOnlineSession(null);
+    setMatchSummary(null);
+    setMatchKey((k) => k + 1);
+    setScreen('TUTORIAL');
+  };
+
+  const handleCompleteTutorial = () => {
+    markTutorialCompleted(seenAccountKey);
+    setScreen('MENU');
   };
 
   const isAuthenticatedOrGuest = authMode === 'guest' || authMode === 'google';
@@ -2260,6 +2313,23 @@ export default function App() {
           />
         )}
 
+        {screen === 'TUTORIAL' && (
+          <HockeyMatchScreen
+            key={`tutorial-${matchKey}`}
+            mode="tutorial"
+            playerTeam={playerTeam}
+            playerLineup={lineup}
+            aiTeam={activeAiTeam.length === 5 ? activeAiTeam : pickAiTeamForDifficulty('comun')}
+            difficulty="comun"
+            forcePaused={isPortrait}
+            controlsLayout={controlsLayout}
+            onSaveControlsLayout={handleSaveControlsLayout}
+            onFinishMatch={handleFinishMatch}
+            onExitToMenu={handleCompleteTutorial}
+            onCompleteTutorial={handleCompleteTutorial}
+          />
+        )}
+
         {screen === 'POST_MATCH' && matchSummary && (
           <PostMatchScreen
             summary={matchSummary}
@@ -2504,6 +2574,14 @@ export default function App() {
               >
                 <Dumbbell className="w-4 h-4" />
                 <span>ENTRENAMIENTO</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLaunchTutorial}
+                className="w-full flex items-center justify-center gap-2 py-2 px-4 font-pixel text-[10px] bg-gradient-to-r from-sky-600 via-indigo-600 to-emerald-600 hover:brightness-110 active:translate-y-0.5 text-white border-2 border-sky-200 shadow-lg cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>TUTORIAL INTERACTIVO (THOR Y DOOM)</span>
               </button>
             </div>
 
