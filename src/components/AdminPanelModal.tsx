@@ -16,6 +16,7 @@ import {
   Crown,
   Gift,
   Tag,
+  Trophy,
 } from 'lucide-react';
 import {
   ANIMALS,
@@ -26,6 +27,12 @@ import {
 } from '../data/animals';
 import { PLAYER_TITLES } from '../data/profileTitles';
 import { MAX_CHARACTER_LEVEL } from '../game/progression';
+import {
+  HERO_TROPHIES_PER_RANK,
+  getHeroRank,
+  getRankVisual,
+  getTopAvengerByTrophies,
+} from '../game/trophies';
 import {
   adminListAllUsers,
   adminUpdateUserAccount,
@@ -45,7 +52,7 @@ interface AdminPanelModalProps {
   onSavedAccount?: (updated: LoadedCloudAccount) => void;
 }
 
-type AdminTab = 'resumen' | 'vengadores' | 'perfil';
+type AdminTab = 'resumen' | 'trofeos' | 'vengadores' | 'perfil';
 
 export function AdminPanelModal({
   currentAdminUid,
@@ -64,6 +71,8 @@ export function AdminPanelModal({
   const [activeTab, setActiveTab] = useState<AdminTab>('resumen');
   const [charSearch, setCharSearch] = useState('');
   const [charRarityFilter, setCharRarityFilter] = useState<Rarity | 'todas'>('todas');
+  const [trophyHeroSearch, setTrophyHeroSearch] = useState('');
+  const [trophyHeroFilter, setTrophyHeroFilter] = useState<'todos' | 'desbloqueados' | 'con_copas'>('todos');
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -162,6 +171,34 @@ export function AdminPanelModal({
     [draftState?.unlockedIds],
   );
 
+  const filteredTrophyCharacters = useMemo(() => {
+    const q = trophyHeroSearch.trim().toLowerCase();
+    const map = draftState?.heroTrophies ?? {};
+    return ANIMALS.filter((c) => {
+      if (trophyHeroFilter === 'desbloqueados' && !unlockedSet.has(c.id)) return false;
+      if (trophyHeroFilter === 'con_copas' && (map[c.id] ?? 0) <= 0) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q) ||
+        c.role.toLowerCase().includes(q)
+      );
+    }).sort((a, b) => {
+      const ta = map[a.id] ?? 0;
+      const tb = map[b.id] ?? 0;
+      if (ta !== tb) return tb - ta;
+      const ua = unlockedSet.has(a.id) ? 1 : 0;
+      const ub = unlockedSet.has(b.id) ? 1 : 0;
+      if (ua !== ub) return ub - ua;
+      return a.name.localeCompare(b.name, 'es');
+    });
+  }, [trophyHeroSearch, trophyHeroFilter, draftState?.heroTrophies, unlockedSet]);
+
+  const draftTopAvenger = useMemo(() => {
+    if (!draftState) return null;
+    return getTopAvengerByTrophies(draftState.unlockedIds, draftState.heroTrophies);
+  }, [draftState]);
+
   // ==================== DRAFT MUTATION HELPERS ====================
   const setCoinsExact = (value: number) => {
     setDraftState((prev) =>
@@ -176,6 +213,107 @@ export function AdminPanelModal({
         ? { ...prev, coins: Math.max(0, Math.min(100_000_000, prev.coins + delta)) }
         : prev,
     );
+  };
+
+  const setGlobalTrophiesExact = (value: number) => {
+    const clamped = Math.max(0, Math.min(10_000_000, Math.floor(value || 0)));
+    setDraftState((prev) =>
+      prev
+        ? {
+            ...prev,
+            globalTrophies: clamped,
+            highestGlobalTrophies: Math.max(prev.highestGlobalTrophies, clamped),
+          }
+        : prev,
+    );
+  };
+
+  const addGlobalTrophiesDelta = (delta: number) => {
+    soundEngine.playClick();
+    setDraftState((prev) => {
+      if (!prev) return prev;
+      const next = Math.max(0, Math.min(10_000_000, prev.globalTrophies + delta));
+      return {
+        ...prev,
+        globalTrophies: next,
+        highestGlobalTrophies: Math.max(prev.highestGlobalTrophies, next),
+      };
+    });
+  };
+
+  const setHighestGlobalTrophiesExact = (value: number) => {
+    setDraftState((prev) => {
+      if (!prev) return prev;
+      const clamped = Math.max(
+        prev.globalTrophies,
+        Math.min(10_000_000, Math.floor(value || 0)),
+      );
+      return { ...prev, highestGlobalTrophies: clamped };
+    });
+  };
+
+  const setHeroTrophiesExact = (charId: string, value: number) => {
+    const clamped = Math.max(0, Math.min(10_000_000, Math.floor(value || 0)));
+    setDraftState((prev) => {
+      if (!prev) return prev;
+      const nextMap = { ...prev.heroTrophies };
+      if (clamped <= 0) {
+        delete nextMap[charId];
+      } else {
+        nextMap[charId] = clamped;
+      }
+      return { ...prev, heroTrophies: nextMap };
+    });
+  };
+
+  const addHeroTrophiesDelta = (charId: string, delta: number) => {
+    soundEngine.playClick();
+    setDraftState((prev) => {
+      if (!prev) return prev;
+      const current = prev.heroTrophies[charId] ?? 0;
+      const next = Math.max(0, Math.min(10_000_000, current + delta));
+      const nextMap = { ...prev.heroTrophies };
+      if (next <= 0) {
+        delete nextMap[charId];
+      } else {
+        nextMap[charId] = next;
+      }
+      return { ...prev, heroTrophies: nextMap };
+    });
+  };
+
+  const handleBulkHeroTrophies = (mode: 'add' | 'set', amount: number) => {
+    soundEngine.playAbility();
+    setDraftState((prev) => {
+      if (!prev) return prev;
+      const nextMap = { ...prev.heroTrophies };
+      for (const id of prev.unlockedIds) {
+        const cur = nextMap[id] ?? 0;
+        const val =
+          mode === 'set'
+            ? Math.max(0, Math.min(10_000_000, amount))
+            : Math.max(0, Math.min(10_000_000, cur + amount));
+        if (val <= 0) {
+          delete nextMap[id];
+        } else {
+          nextMap[id] = val;
+        }
+      }
+      return { ...prev, heroTrophies: nextMap };
+    });
+    setFeedback({
+      kind: 'ok',
+      text:
+        mode === 'set'
+          ? `Copas de todos los Vengadores desbloqueados fijadas en ${amount.toLocaleString('es-ES')}.`
+          : `+${amount.toLocaleString('es-ES')} copas añadidas a todos los Vengadores desbloqueados.`,
+    });
+  };
+
+  const handleResetAllHeroTrophies = () => {
+    soundEngine.playClick();
+    setDraftState((prev) => (prev ? { ...prev, heroTrophies: {} } : prev));
+    setFeedback({ kind: 'ok', text: 'Copas de todos los Vengadores puestas a 0.' });
   };
 
   const toggleCharacterUnlocked = (charId: string) => {
@@ -444,11 +582,17 @@ export function AdminPanelModal({
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center justify-between text-[9px] font-mono text-slate-300/80 mt-0.5">
+                        <div className="flex items-center justify-between gap-1 text-[9px] font-mono text-slate-300/80 mt-0.5">
                           <span className="text-amber-300">{acc.profile.playerTag}</span>
-                          <span className="tabular-nums text-emerald-300">
-                            {acc.state.coins.toLocaleString('es-ES')} m.
-                          </span>
+                          <div className="flex items-center gap-1.5 tabular-nums">
+                            <span className="inline-flex items-center gap-0.5 text-yellow-300">
+                              <Trophy className="w-2.5 h-2.5" />
+                              {acc.state.globalTrophies.toLocaleString('es-ES')}
+                            </span>
+                            <span className="text-emerald-300">
+                              {acc.state.coins.toLocaleString('es-ES')} m.
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </button>
@@ -487,16 +631,20 @@ export function AdminPanelModal({
                         </span>
                       </div>
                       <div className="text-[10px] font-mono text-slate-400 truncate">
-                        {draftProfile.email} · {draftState.unlockedIds.length}/{ANIMALS.length} Vengadores
+                        {draftProfile.email} · 🏆 {draftState.globalTrophies.toLocaleString('es-ES')} copas · {draftState.unlockedIds.length}/{ANIMALS.length} Vengadores
+                        {draftTopAvenger && draftTopAvenger.trophies > 0
+                          ? ` · Top: ${draftTopAvenger.character.name} R${draftTopAvenger.rank} (${draftTopAvenger.trophies})`
+                          : ''}
                       </div>
                     </div>
                   </div>
 
                   {/* Sub-tabs */}
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {(
                       [
                         ['resumen', 'MONEDAS Y ACCIONES'],
+                        ['trofeos', `TROFEOS (${draftState.globalTrophies.toLocaleString('es-ES')})`],
                         ['vengadores', `VENGADORES (${draftState.unlockedIds.length}/${ANIMALS.length})`],
                         ['perfil', 'PERFIL Y TÍTULOS'],
                       ] as const
@@ -684,7 +832,275 @@ export function AdminPanelModal({
                     </>
                   )}
 
-                  {/* TAB 2: INDIVIDUAL AVENGERS EDITOR (UNLOCK, LEVEL 1..10, POINTS) */}
+                  {/* TAB 1.5: GLOBAL & PER-AVENGER TROPHIES EDITOR */}
+                  {activeTab === 'trofeos' && (
+                    <div className="space-y-3">
+                      {/* Global Trophies Control */}
+                      <div className="bg-gradient-to-br from-[#1C1436] via-[#0F1733] to-[#0B1226] border-2 border-amber-400/70 rounded-sm p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 font-pixel text-[10px] sm:text-xs text-amber-300">
+                            <Trophy className="w-4 h-4" />
+                            <span>TROFEOS GLOBALES DEL JUGADOR</span>
+                          </span>
+                          <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                            <span className="text-amber-200 font-bold">
+                              Actual: {draftState.globalTrophies.toLocaleString('es-ES')}
+                            </span>
+                            <span className="text-sky-300">
+                              Récord: {draftState.highestGlobalTrophies.toLocaleString('es-ES')}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000000}
+                            value={draftState.globalTrophies}
+                            onChange={(e) => setGlobalTrophiesExact(Number(e.target.value))}
+                            className="w-36 px-3 py-1.5 bg-[#141D3C] border-2 border-amber-400/65 focus:border-white focus:outline-none font-mono font-bold text-sm text-amber-300 rounded-sm tabular-nums"
+                          />
+                          {[-500, -50, 50, 250, 1000, 10000].map((amt) => (
+                            <button
+                              key={amt}
+                              type="button"
+                              onClick={() => addGlobalTrophiesDelta(amt)}
+                              className={`px-2 py-1.5 font-mono font-bold text-xs border rounded-sm cursor-pointer tabular-nums ${
+                                amt > 0
+                                  ? 'bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border-emerald-400/60'
+                                  : 'bg-rose-950/70 hover:bg-rose-800 text-rose-200 border-rose-400/50'
+                              }`}
+                            >
+                              {amt > 0 ? `+${amt.toLocaleString('es-ES')}` : amt.toLocaleString('es-ES')}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              setDraftState((prev) =>
+                                prev ? { ...prev, globalTrophies: 0, highestGlobalTrophies: 0 } : prev,
+                              );
+                            }}
+                            className="px-2.5 py-1.5 font-mono font-bold text-xs bg-rose-950/80 hover:bg-rose-800 text-rose-200 border border-rose-400/60 rounded-sm cursor-pointer"
+                          >
+                            0
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-amber-400/20 text-[10px]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-slate-300">Récord máximo (Camino):</span>
+                            <input
+                              type="number"
+                              min={draftState.globalTrophies}
+                              max={10000000}
+                              value={draftState.highestGlobalTrophies}
+                              onChange={(e) => setHighestGlobalTrophiesExact(Number(e.target.value))}
+                              className="w-28 px-2 py-1 bg-[#0C1329] border border-sky-400/45 focus:border-amber-300 focus:outline-none font-mono text-sky-200 rounded-xs tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playClick();
+                                setDraftState((prev) =>
+                                  prev ? { ...prev, highestGlobalTrophies: prev.globalTrophies } : prev,
+                                );
+                              }}
+                              className="px-2 py-1 font-mono bg-[#162144] hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 rounded-xs cursor-pointer"
+                            >
+                              Igualar al actual
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              setDraftState((prev) =>
+                                prev ? { ...prev, claimedGlobalRewards: [] } : prev,
+                              );
+                              setFeedback({
+                                kind: 'ok',
+                                text: 'Recompensas reclamadas del Camino Global reiniciadas.',
+                              });
+                            }}
+                            className="px-2 py-1 font-mono bg-purple-500/20 hover:bg-purple-500/35 text-purple-200 border border-purple-400/50 rounded-xs cursor-pointer"
+                          >
+                            Reset reclamadas ({draftState.claimedGlobalRewards.length})
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Per-Avenger Trophies Bulk & Filter Bar */}
+                      <div className="bg-[#0B1126] border border-sky-400/35 rounded-sm p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-pixel text-[10px] text-sky-300">
+                            TROFEOS POR VENGADOR ({HERO_TROPHIES_PER_RANK} COPAS = +1 RANGO)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleBulkHeroTrophies('add', 50)}
+                              className="px-2 py-1 font-mono text-[10px] bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/50 rounded-xs cursor-pointer"
+                            >
+                              +50 a desbloqueados
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleBulkHeroTrophies('set', 1000)}
+                              className="px-2 py-1 font-mono text-[10px] bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/50 rounded-xs cursor-pointer"
+                            >
+                              Desbloqueados a 1.000 (R20)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleResetAllHeroTrophies}
+                              className="px-2 py-1 font-mono text-[10px] bg-rose-950/70 hover:bg-rose-800 text-rose-200 border border-rose-400/50 rounded-xs cursor-pointer"
+                            >
+                              Todos a 0
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="relative flex-1 min-w-[160px]">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+                            <input
+                              type="text"
+                              value={trophyHeroSearch}
+                              onChange={(e) => setTrophyHeroSearch(e.target.value)}
+                              placeholder="Buscar Vengador para editar sus copas..."
+                              className="w-full pl-8 pr-3 py-1.5 bg-[#0D142C] border border-sky-400/40 focus:border-amber-400 focus:outline-none text-xs text-white rounded-sm"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                ['todos', 'TODOS'],
+                                ['desbloqueados', 'DESBLOQUEADOS'],
+                                ['con_copas', 'CON COPAS'],
+                              ] as const
+                            ).map(([fid, flabel]) => (
+                              <button
+                                key={fid}
+                                type="button"
+                                onClick={() => setTrophyHeroFilter(fid)}
+                                className={`px-2 py-1 font-pixel text-[7px] sm:text-[8px] rounded-sm border cursor-pointer ${
+                                  trophyHeroFilter === fid
+                                    ? 'bg-amber-400 text-slate-950 border-white'
+                                    : 'bg-[#131C3A] text-slate-300 border-slate-700'
+                                }`}
+                              >
+                                {flabel}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {filteredTrophyCharacters.map((char) => {
+                            const unlocked = unlockedSet.has(char.id);
+                            const t = draftState.heroTrophies[char.id] ?? 0;
+                            const rank = getHeroRank(t);
+                            const rv = getRankVisual(rank);
+                            const claimedCount = draftState.claimedHeroRewards[char.id]?.length ?? 0;
+                            return (
+                              <div
+                                key={char.id}
+                                style={{
+                                  borderColor: t > 0 ? rv.borderColor : 'rgba(100,116,139,0.35)',
+                                }}
+                                className={`flex items-center gap-2 p-2 rounded-sm border ${
+                                  unlocked ? 'bg-[#101833]' : 'bg-[#0A0F20]/75 opacity-80'
+                                }`}
+                              >
+                                <PixelAnimalCanvas player={char} size={38} animate={false} />
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <div className="min-w-0">
+                                      <div className="font-pixel text-[9px] text-white truncate">
+                                        {char.name}
+                                      </div>
+                                      <div className="font-mono text-[8px] text-slate-400">
+                                        {unlocked ? 'Desbloqueado' : 'Bloqueado'} · {RARITY_META[char.rarity].shortLabel}
+                                      </div>
+                                    </div>
+                                    <span
+                                      style={{
+                                        borderColor: rv.borderColor,
+                                        backgroundColor: rv.bgFrom,
+                                        color: rv.textColor,
+                                      }}
+                                      className="px-1.5 py-0.5 border rounded-xs font-pixel text-[8px] shrink-0"
+                                    >
+                                      R{rank}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <Trophy className="w-3 h-3 text-amber-300 shrink-0" />
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={10000000}
+                                      value={t}
+                                      onChange={(e) =>
+                                        setHeroTrophiesExact(char.id, Number(e.target.value))
+                                      }
+                                      className="w-20 px-1.5 py-0.5 bg-[#0A1022] border border-amber-400/45 focus:border-white focus:outline-none text-[11px] font-mono font-bold text-amber-200 rounded-xs tabular-nums"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => addHeroTrophiesDelta(char.id, -50)}
+                                      className="px-1.5 py-0.5 bg-rose-950/70 hover:bg-rose-800 text-rose-200 border border-rose-400/50 rounded-xs font-mono text-[9px] cursor-pointer"
+                                    >
+                                      -50
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => addHeroTrophiesDelta(char.id, 50)}
+                                      className="px-1.5 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/50 rounded-xs font-mono text-[9px] cursor-pointer"
+                                    >
+                                      +50
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => addHeroTrophiesDelta(char.id, 250)}
+                                      className="px-1.5 py-0.5 bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/50 rounded-xs font-mono text-[9px] cursor-pointer"
+                                    >
+                                      +250
+                                    </button>
+                                    {claimedCount > 0 && (
+                                      <button
+                                        type="button"
+                                        title="Reiniciar recompensas reclamadas de este Vengador"
+                                        onClick={() => {
+                                          soundEngine.playClick();
+                                          setDraftState((prev) => {
+                                            if (!prev) return prev;
+                                            const nextClaimed = { ...prev.claimedHeroRewards };
+                                            delete nextClaimed[char.id];
+                                            return { ...prev, claimedHeroRewards: nextClaimed };
+                                          });
+                                        }}
+                                        className="px-1.5 py-0.5 bg-purple-500/20 hover:bg-purple-500/35 text-purple-200 border border-purple-400/50 rounded-xs font-mono text-[8px] cursor-pointer"
+                                      >
+                                        Reset ({claimedCount})
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 2: INDIVIDUAL AVENGERS EDITOR (UNLOCK, LEVEL 1..10, POINTS, TROPHIES) */}
                   {activeTab === 'vengadores' && (
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2">
@@ -823,6 +1239,45 @@ export function AdminPanelModal({
                                     </div>
                                   </div>
                                 )}
+
+                                {/* Per-Avenger Trophies Quick Editor */}
+                                {(() => {
+                                  const heroCopas = draftState.heroTrophies[char.id] ?? 0;
+                                  const heroRank = getHeroRank(heroCopas);
+                                  const rv = getRankVisual(heroRank);
+                                  return (
+                                    <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-700/40 text-[10px]">
+                                      <div className="flex items-center gap-1">
+                                        <Trophy className="w-3 h-3 text-amber-300 shrink-0" />
+                                        <span
+                                          style={{ color: rv.textColor }}
+                                          className="font-pixel text-[8px]"
+                                        >
+                                          R{heroRank}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1">
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={10000000}
+                                          value={heroCopas}
+                                          onChange={(e) =>
+                                            setHeroTrophiesExact(char.id, Number(e.target.value))
+                                          }
+                                          className="w-16 px-1.5 py-0.5 bg-[#0A1022] border border-amber-400/40 text-[10px] font-mono text-amber-200 rounded-xs tabular-nums"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => addHeroTrophiesDelta(char.id, 50)}
+                                          className="px-1.5 py-0.5 bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-400/40 rounded-xs font-mono text-[9px] cursor-pointer"
+                                        >
+                                          +50
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             </div>
                           );
