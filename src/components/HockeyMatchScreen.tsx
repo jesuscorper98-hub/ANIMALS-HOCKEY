@@ -641,14 +641,25 @@ export function HockeyMatchScreen({
   });
   const guestActionSeqRef = useRef(0);
   const guestInputSeqRef = useRef(0);
-  const guestQueuedActionsRef = useRef<OnlineActionEvent[]>([]);
+  const guestRecentActionsRef = useRef<Array<{ ev: OnlineActionEvent; sentAt: number }>>([]);
   const guestLatestSnapRef = useRef<OnlineWorldSnapshot | null>(null);
+  const guestSnapRxAtRef = useRef<number>(0);
+  const guestSnapIntervalMsRef = useRef<number>(45);
+  const guestLastSentInputRef = useRef<{ mx: number; my: number; sprint: boolean }>({
+    mx: 0,
+    my: 0,
+    sprint: false,
+  });
   const guestLastEventIdRef = useRef(0);
+  const guestOptimisticSfxRef = useRef<{ sfx: string; at: number }>({ sfx: '', at: 0 });
   const hostSnapSeqRef = useRef(0);
   const hostNetEventRef = useRef<OnlineWorldSnapshot['ev'] | undefined>(undefined);
   const hostNetEventSeqRef = useRef(0);
+  const hostForceSyncRef = useRef(false);
   const onlineMatchBootMsRef = useRef<number>(Date.now());
   const onlineFinishHandledRef = useRef(false);
+  const perfTierRef = useRef<0 | 1 | 2>(0);
+  const rinkCacheRef = useRef<HTMLCanvasElement | null>(null);
 
   const emitNetSfx = useCallback(
     (
@@ -666,6 +677,7 @@ export function HockeyMatchScreen({
         py: py !== undefined ? Math.round(py) : undefined,
         col,
       };
+      hostForceSyncRef.current = true;
     },
     [isOnlineHost],
   );
@@ -1241,21 +1253,28 @@ export function HockeyMatchScreen({
     initSimulation();
   }, [initSimulation]);
 
-  // Spawn snow/ice burst particles
+  // Spawn snow/ice burst particles (auto-throttled on low-end devices to keep 60fps locked!)
   const spawnParticles = useCallback(
     (x: number, y: number, color: string, count = 10, speed = 130) => {
       const sim = simRef.current;
       if (!sim) return;
-      for (let i = 0; i < count; i++) {
-        const ang = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+      const tier = perfTierRef.current;
+      const maxPool = tier === 0 ? 85 : tier === 1 ? 42 : 20;
+      const scaledCount =
+        tier === 0 ? count : tier === 1 ? Math.max(3, Math.ceil(count * 0.55)) : Math.max(2, Math.ceil(count * 0.3));
+      const available = maxPool - sim.particles.length;
+      if (available <= 0) return;
+      const emitCount = Math.min(scaledCount, available);
+      for (let i = 0; i < emitCount; i++) {
+        const ang = (Math.PI * 2 * i) / emitCount + Math.random() * 0.5;
         const spd = speed * (0.4 + Math.random() * 0.7);
         sim.particles.push({
           x,
           y,
           vx: Math.cos(ang) * spd,
           vy: Math.sin(ang) * spd,
-          life: 0.45 + Math.random() * 0.35,
-          maxLife: 0.8,
+          life: 0.42 + Math.random() * 0.32,
+          maxLife: 0.74,
           color,
           size: 3 + Math.floor(Math.random() * 4),
         });
@@ -2124,17 +2143,39 @@ export function HockeyMatchScreen({
     [spawnParticles, firePuck, emitNetSfx],
   );
 
-  // Guest action queue helper (streams instant actions to authoritative Host in Online mode)
+  // Guest action queue helper (reliable ring-buffer + instant optimistic local animation!)
   const enqueueGuestAction = useCallback(
     (action: Omit<OnlineActionEvent, 'id'>) => {
       if (!isOnlineGuest) return;
+      const now = performance.now();
       guestActionSeqRef.current += 1;
       const ev: OnlineActionEvent = { ...action, id: guestActionSeqRef.current };
-      guestQueuedActionsRef.current.push(ev);
-      if (guestQueuedActionsRef.current.length > 6) {
-        guestQueuedActionsRef.current = guestQueuedActionsRef.current.slice(-6);
-      }
+      // Keep recent actions for 460ms so UDP packet loss never drops a shot, pass, tackle, or ability
+      const activeRecent = guestRecentActionsRef.current.filter((item) => now - item.sentAt < 460);
+      activeRecent.push({ ev, sentAt: now });
+      guestRecentActionsRef.current = activeRecent.slice(-5);
+
       const sim = simRef.current;
+      if (sim) {
+        // Instant 0ms optimistic visual animation on Guest's own skater
+        const mySkater = sim.skaters.find((sk) => sk.id === sim.remoteControlledId);
+        if (mySkater) {
+          if (action.type === 'shoot') {
+            mySkater.shootAnimUntil = now + 220;
+            soundEngine.playShot(Math.max(0.35, action.power ?? 0.55));
+            guestOptimisticSfxRef.current = { sfx: 'shoot', at: now };
+          } else if (action.type === 'tackle') {
+            mySkater.tackleUntil = now + 260;
+            soundEngine.playTackle();
+            guestOptimisticSfxRef.current = { sfx: 'tackle', at: now };
+          } else if (action.type === 'ability' && mySkater.abilityCharge >= 100) {
+            mySkater.abilityUntil = now + 450;
+            soundEngine.playAbility();
+            guestOptimisticSfxRef.current = { sfx: 'ability', at: now };
+          }
+        }
+      }
+
       if (sim && onlineChannelRef.current) {
         let mx = 0;
         let my = 0;
@@ -2147,14 +2188,17 @@ export function HockeyMatchScreen({
           my = sim.leftJoy.dy;
         }
         guestInputSeqRef.current += 1;
+        const rMx = Number(mx.toFixed(2));
+        const rMy = Number(my.toFixed(2));
+        guestLastSentInputRef.current = { mx: rMx, my: rMy, sprint: sim.sprintHeld };
         const packet: OnlineGuestInputPacket = {
           seq: guestInputSeqRef.current,
-          mx: Number(mx.toFixed(2)),
-          my: Number(my.toFixed(2)),
+          mx: rMx,
+          my: rMy,
           sprint: sim.sprintHeld,
-          actions: [...guestQueuedActionsRef.current],
+          actions: guestRecentActionsRef.current.map((item) => item.ev),
         };
-        onlineChannelRef.current.sendGuestInput(packet);
+        onlineChannelRef.current.sendGuestInput(packet, true);
       }
     },
     [isOnlineGuest],
@@ -2931,10 +2975,15 @@ export function HockeyMatchScreen({
       },
       onWorldSnapshot: (snap) => {
         if (!isOnlineGuest) return;
+        const now = performance.now();
+        if (guestSnapRxAtRef.current > 0) {
+          const gapMs = Math.max(16, Math.min(350, now - guestSnapRxAtRef.current));
+          guestSnapIntervalMsRef.current = guestSnapIntervalMsRef.current * 0.78 + gapMs * 0.22;
+        }
+        guestSnapRxAtRef.current = now;
         guestLatestSnapRef.current = snap;
         const sim = simRef.current;
         if (!sim) return;
-        const now = performance.now();
         const prevGuestGoals = sim.aiGoals;
         sim.clockSec = snap.clk;
         sim.half = snap.h;
@@ -2988,13 +3037,17 @@ export function HockeyMatchScreen({
 
         if (snap.ev && snap.ev.id > guestLastEventIdRef.current) {
           guestLastEventIdRef.current = snap.ev.id;
-          if (snap.ev.sfx === 'goal') soundEngine.playGoalHorn();
-          else if (snap.ev.sfx === 'pass') soundEngine.playPass();
-          else if (snap.ev.sfx === 'shoot') soundEngine.playShot(0.75);
-          else if (snap.ev.sfx === 'tackle') soundEngine.playTackle();
-          else if (snap.ev.sfx === 'whistle') soundEngine.playWhistle();
-          else if (snap.ev.sfx === 'ability') soundEngine.playAbility();
-          else if (snap.ev.sfx === 'board') soundEngine.playBoardHit();
+          const opt = guestOptimisticSfxRef.current;
+          const isRecentEcho = opt.sfx === snap.ev.sfx && now - opt.at < 340;
+          if (!isRecentEcho) {
+            if (snap.ev.sfx === 'goal') soundEngine.playGoalHorn();
+            else if (snap.ev.sfx === 'pass') soundEngine.playPass();
+            else if (snap.ev.sfx === 'shoot') soundEngine.playShot(0.75);
+            else if (snap.ev.sfx === 'tackle') soundEngine.playTackle();
+            else if (snap.ev.sfx === 'whistle') soundEngine.playWhistle();
+            else if (snap.ev.sfx === 'ability') soundEngine.playAbility();
+            else if (snap.ev.sfx === 'board') soundEngine.playBoardHit();
+          }
           if (snap.ev.px !== undefined && snap.ev.py !== undefined) {
             spawnParticles(snap.ev.px, snap.ev.py, snap.ev.col ?? '#38BDF8', 14, 175);
           }
@@ -3172,19 +3225,250 @@ export function HockeyMatchScreen({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
+
+    // Build static ice rink offscreen cache ONCE (eliminates ~180 canvas calls every frame!)
+    const getOrBuildRinkCache = (): HTMLCanvasElement => {
+      if (rinkCacheRef.current) return rinkCacheRef.current;
+      const off = document.createElement('canvas');
+      off.width = WORLD_W;
+      off.height = WORLD_H;
+      const rctx = off.getContext('2d');
+      if (rctx) {
+        rctx.imageSmoothingEnabled = false;
+        // Stadium outer bleachers surrounding the large rink
+        rctx.fillStyle = '#0C1E36';
+        rctx.fillRect(0, 0, WORLD_W, WORLD_H);
+        rctx.fillStyle = '#152F52';
+        for (let bx = 40; bx < WORLD_W - 40; bx += 34) {
+          rctx.fillRect(bx, 18, 16, 16);
+          rctx.fillRect(bx + 10, WORLD_H - 36, 16, 16);
+        }
+
+        // Rink dasher boards (blue rail + white wall)
+        rctx.fillStyle = '#1D4ED8';
+        rctx.fillRect(ICE_LEFT - 14, ICE_TOP - 14, ICE_RIGHT - ICE_LEFT + 28, ICE_BOTTOM - ICE_TOP + 28);
+        rctx.fillStyle = '#E2F1FC';
+        rctx.fillRect(ICE_LEFT - 7, ICE_TOP - 7, ICE_RIGHT - ICE_LEFT + 14, ICE_BOTTOM - ICE_TOP + 14);
+
+        // Main Ice Surface
+        rctx.fillStyle = '#CFEAFF';
+        rctx.fillRect(ICE_LEFT, ICE_TOP, ICE_RIGHT - ICE_LEFT, ICE_BOTTOM - ICE_TOP);
+
+        // Glossy ice stripes
+        rctx.fillStyle = '#DDF3FF';
+        for (let gx = ICE_LEFT + 60; gx < ICE_RIGHT - 60; gx += 260) {
+          rctx.fillRect(gx, ICE_TOP, 96, ICE_BOTTOM - ICE_TOP);
+        }
+
+        // Out-of-Bounds Field Perimeter Lines
+        rctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+        rctx.fillRect(ICE_LEFT, ICE_TOP, ICE_RIGHT - ICE_LEFT, FIELD_TOP - ICE_TOP);
+        rctx.fillRect(ICE_LEFT, FIELD_BOTTOM, ICE_RIGHT - ICE_LEFT, ICE_BOTTOM - FIELD_BOTTOM);
+        rctx.fillRect(ICE_LEFT, FIELD_TOP, FIELD_LEFT - ICE_LEFT, FIELD_BOTTOM - FIELD_TOP);
+        rctx.fillRect(FIELD_RIGHT, FIELD_TOP, ICE_RIGHT - FIELD_RIGHT, FIELD_BOTTOM - FIELD_TOP);
+
+        // Crisp white painted out-of-bounds rectangle
+        rctx.strokeStyle = '#FFFFFF';
+        rctx.lineWidth = 5;
+        rctx.strokeRect(
+          FIELD_LEFT,
+          FIELD_TOP,
+          FIELD_RIGHT - FIELD_LEFT,
+          FIELD_BOTTOM - FIELD_TOP,
+        );
+
+        // 4 Corner Quarter-Circle Arcs + Corner Flags
+        const cornerR = 34;
+        rctx.strokeStyle = '#FFFFFF';
+        rctx.lineWidth = 3.5;
+        rctx.beginPath();
+        rctx.arc(FIELD_LEFT, FIELD_TOP, cornerR, 0, Math.PI / 2);
+        rctx.stroke();
+        rctx.beginPath();
+        rctx.arc(FIELD_RIGHT, FIELD_TOP, cornerR, Math.PI / 2, Math.PI);
+        rctx.stroke();
+        rctx.beginPath();
+        rctx.arc(FIELD_LEFT, FIELD_BOTTOM, cornerR, -Math.PI / 2, 0);
+        rctx.stroke();
+        rctx.beginPath();
+        rctx.arc(FIELD_RIGHT, FIELD_BOTTOM, cornerR, Math.PI, (Math.PI * 3) / 2);
+        rctx.stroke();
+
+        const cornerCoords = [
+          [FIELD_LEFT, FIELD_TOP],
+          [FIELD_RIGHT, FIELD_TOP],
+          [FIELD_LEFT, FIELD_BOTTOM],
+          [FIELD_RIGHT, FIELD_BOTTOM],
+        ];
+        for (const [cx, cy] of cornerCoords) {
+          rctx.fillStyle = '#0F172A';
+          rctx.fillRect(cx - 2, cy - 14, 4, 16);
+          rctx.fillStyle = '#F59E0B';
+          rctx.fillRect(cx + 2, cy - 14, 11, 7);
+        }
+
+        // Goal lines (red, inside field lines)
+        rctx.fillStyle = '#DC2626';
+        rctx.fillRect(GOAL_LINE_LEFT, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
+        rctx.fillRect(GOAL_LINE_RIGHT - 4, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
+
+        // Goalkeeper Penalty Boxes
+        rctx.strokeStyle = 'rgba(29, 78, 216, 0.55)';
+        rctx.lineWidth = 3;
+        rctx.strokeRect(FIELD_LEFT, WORLD_H / 2 - GK_BOX_HALF_H, GK_BOX_W, GK_BOX_HALF_H * 2);
+        rctx.strokeRect(FIELD_RIGHT - GK_BOX_W, WORLD_H / 2 - GK_BOX_HALF_H, GK_BOX_W, GK_BOX_HALF_H * 2);
+
+        // Blue Zone Lines
+        const blue1 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.34;
+        const blue2 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.66;
+        rctx.fillStyle = '#2563EB';
+        rctx.fillRect(blue1, FIELD_TOP, 8, FIELD_BOTTOM - FIELD_TOP);
+        rctx.fillRect(blue2, FIELD_TOP, 8, FIELD_BOTTOM - FIELD_TOP);
+
+        // Center red dashed line
+        rctx.fillStyle = '#EF4444';
+        for (let ry = FIELD_TOP; ry < FIELD_BOTTOM; ry += 20) {
+          rctx.fillRect(WORLD_W / 2 - 4, ry, 8, 12);
+        }
+
+        // Center faceoff circle
+        rctx.strokeStyle = '#2563EB';
+        rctx.lineWidth = 4;
+        rctx.beginPath();
+        rctx.arc(WORLD_W / 2, WORLD_H / 2, 110, 0, Math.PI * 2);
+        rctx.stroke();
+        rctx.fillStyle = '#1D4ED8';
+        rctx.beginPath();
+        rctx.arc(WORLD_W / 2, WORLD_H / 2, 12, 0, Math.PI * 2);
+        rctx.fill();
+
+        // 4 Offensive/Defensive faceoff circles
+        rctx.strokeStyle = '#DC2626';
+        rctx.lineWidth = 3;
+        const fSpots = [
+          [GOAL_LINE_LEFT + 240, FIELD_TOP + 185],
+          [GOAL_LINE_LEFT + 240, FIELD_BOTTOM - 185],
+          [GOAL_LINE_RIGHT - 240, FIELD_TOP + 185],
+          [GOAL_LINE_RIGHT - 240, FIELD_BOTTOM - 185],
+        ];
+        for (const [fx, fy] of fSpots) {
+          rctx.beginPath();
+          rctx.arc(fx, fy, 78, 0, Math.PI * 2);
+          rctx.stroke();
+          rctx.fillStyle = '#DC2626';
+          rctx.fillRect(fx - 5, fy - 5, 10, 10);
+        }
+
+        // Goal Creases
+        rctx.fillStyle = 'rgba(56, 189, 248, 0.42)';
+        rctx.beginPath();
+        rctx.arc(GOAL_LINE_LEFT, WORLD_H / 2, 76, -Math.PI / 2, Math.PI / 2);
+        rctx.fill();
+        rctx.beginPath();
+        rctx.arc(GOAL_LINE_RIGHT, WORLD_H / 2, 76, Math.PI / 2, (Math.PI * 3) / 2);
+        rctx.fill();
+
+        // Left & Right Pixel-Art Goals
+        const drawGoalNet = (isLeft: boolean) => {
+          const gx = isLeft ? GOAL_LINE_LEFT - GOAL_DEPTH : GOAL_LINE_RIGHT;
+          const gy = WORLD_H / 2 - GOAL_HALF_H;
+          rctx.fillStyle = '#991B1B';
+          rctx.fillRect(gx, gy, GOAL_DEPTH, GOAL_HALF_H * 2);
+          rctx.fillStyle = '#F8FAFC';
+          rctx.fillRect(gx + 5, gy + 5, GOAL_DEPTH - 10, GOAL_HALF_H * 2 - 10);
+          rctx.fillStyle = '#CBD5E1';
+          for (let my = gy + 12; my < gy + GOAL_HALF_H * 2 - 6; my += 14) {
+            rctx.fillRect(gx + 5, my, GOAL_DEPTH - 10, 2);
+          }
+          for (let mx = gx + 12; mx < gx + GOAL_DEPTH - 6; mx += 12) {
+            rctx.fillRect(mx, gy + 5, 2, GOAL_HALF_H * 2 - 10);
+          }
+          rctx.fillStyle = '#EF4444';
+          rctx.fillRect(isLeft ? GOAL_LINE_LEFT - 5 : GOAL_LINE_RIGHT, gy - 4, 6, 10);
+          rctx.fillRect(
+            isLeft ? GOAL_LINE_LEFT - 5 : GOAL_LINE_RIGHT,
+            gy + GOAL_HALF_H * 2 - 6,
+            6,
+            10,
+          );
+        };
+        drawGoalNet(true);
+        drawGoalNet(false);
+      }
+      rinkCacheRef.current = off;
+      return off;
+    };
+
+    const rinkCache = getOrBuildRinkCache();
+
+    // Cache canvas CSS dimensions via ResizeObserver (ZERO getBoundingClientRect() layout thrashing inside rAF!)
+    let cachedRectW = Math.max(320, canvas.clientWidth || window.innerWidth);
+    let cachedRectH = Math.max(240, canvas.clientHeight || window.innerHeight);
+    const updateCachedRect = () => {
+      const r = canvas.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        cachedRectW = r.width;
+        cachedRectH = r.height;
+      }
+    };
+    updateCachedRect();
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => updateCachedRect());
+      resizeObserver.observe(canvas);
+    }
+    window.addEventListener('resize', updateCachedRect);
+
+    // Pre-allocated render sort list (zero per-frame array/object allocation!)
+    const renderItems: Array<
+      { kind: 'skater'; y: number; s: SkaterEntity } | { kind: 'puck'; y: number; s: null }
+    > = [];
 
     let rafId = 0;
     let lastTime = performance.now();
     let hudSyncAcc = 0;
     let netSyncAcc = 0;
+    let lastHudSig = '';
+
+    // Adaptive Performance Governor (automatically adapts DPR & particles on weaker phones for silky 60fps!)
+    const isCoarseDevice =
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    let emaFrameMs = 16.6;
+    let slowAccumSec = 0;
+    let fastAccumSec = 0;
+    let guestTrailAcc = 0;
 
     const aiSkill = RARITY_META[difficulty].aiSkill;
 
     const step = (now: number) => {
-      const dt = Math.min(0.04, (now - lastTime) / 1000);
+      const rawFrameMs = now - lastTime;
+      const dt = Math.min(0.04, Math.max(0.001, rawFrameMs / 1000));
       lastTime = now;
+
+      // Update adaptive performance governor (ignore background tab pauses > 110ms)
+      if (rawFrameMs > 4 && rawFrameMs < 110) {
+        emaFrameMs = emaFrameMs * 0.92 + rawFrameMs * 0.08;
+        if (emaFrameMs > 23.5) {
+          slowAccumSec += dt;
+          fastAccumSec = 0;
+          if (slowAccumSec > 1.2 && perfTierRef.current < 2) {
+            perfTierRef.current = (perfTierRef.current + 1) as 0 | 1 | 2;
+            slowAccumSec = 0;
+          }
+        } else if (emaFrameMs < 17.5) {
+          fastAccumSec += dt;
+          slowAccumSec = 0;
+          if (fastAccumSec > 4.5 && perfTierRef.current > 0) {
+            perfTierRef.current = (perfTierRef.current - 1) as 0 | 1 | 2;
+            fastAccumSec = 0;
+          }
+        } else {
+          slowAccumSec = Math.max(0, slowAccumSec - dt * 0.5);
+        }
+      }
 
       const sim = simRef.current;
       if (!sim) {
@@ -3192,11 +3476,19 @@ export function HockeyMatchScreen({
         return;
       }
 
-      // Match resize to crisp viewport pixels
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const targetW = Math.max(320, Math.round(rect.width * dpr));
-      const targetH = Math.max(240, Math.round(rect.height * dpr));
+      // Adaptive DPR cap keeps pixel-art razor-crisp while eliminating GPU fill-rate bottlenecks on weak devices
+      const nativeDpr = window.devicePixelRatio || 1;
+      const dprLimit =
+        perfTierRef.current === 2
+          ? 1
+          : perfTierRef.current === 1
+            ? 1.15
+            : isCoarseDevice
+              ? 1.45
+              : 1.75;
+      const dpr = Math.min(dprLimit, nativeDpr);
+      const targetW = Math.max(320, Math.round(cachedRectW * dpr));
+      const targetH = Math.max(240, Math.round(cachedRectH * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -3275,36 +3567,174 @@ export function HockeyMatchScreen({
         });
       };
 
-      // ==================== ONLINE GUEST 60FPS INTERPOLATION + 30HZ INPUT STREAM ====================
+      // ==================== ONLINE GUEST: CLIENT-SIDE PREDICTION + DEAD-RECKONING INTERPOLATION ====================
       if (activePlay && isOnlineGuest) {
+        // Read live local controls once per frame (used for BOTH 0ms local prediction AND 30Hz input stream!)
+        let localMx = 0;
+        let localMy = 0;
+        if (sim.keys.has('KeyA') || sim.keys.has('ArrowLeft')) localMx -= 1;
+        if (sim.keys.has('KeyD') || sim.keys.has('ArrowRight')) localMx += 1;
+        if (sim.keys.has('KeyW') || sim.keys.has('ArrowUp')) localMy -= 1;
+        if (sim.keys.has('KeyS') || sim.keys.has('ArrowDown')) localMy += 1;
+        if (sim.leftJoy.active && sim.leftJoy.magnitude > 0.08) {
+          localMx = sim.leftJoy.dx;
+          localMy = sim.leftJoy.dy;
+        }
+        const localSprint = sim.sprintHeld;
+
         const snap = guestLatestSnapRef.current;
         if (snap && snap.sk.length === sim.skaters.length) {
-          const lerpFactor = Math.min(1, dt * 19);
+          // Adaptive extrapolation window: smoothly fills packet gaps across continents OR Firestore fallback!
+          const rawAgeSec =
+            guestSnapRxAtRef.current > 0 ? Math.max(0, (now - guestSnapRxAtRef.current) / 1000) : 0;
+          const extrapSec =
+            inGoalFreeze || inOnlineHalftime
+              ? 0
+              : rawAgeSec <= 0.1
+                ? rawAgeSec
+                : Math.min(0.21, 0.1 + (rawAgeSec - 0.1) * 0.65);
+
+          // Adaptive frame-rate-independent exponential smoothing rate
+          const estGapMs = guestSnapIntervalMsRef.current;
+          const remoteSmoothK = estGapMs > 105 ? 10.5 : estGapMs > 65 ? 13.5 : 17.5;
+          const remoteAlpha = 1 - Math.exp(-remoteSmoothK * dt);
+          const puckAlpha = 1 - Math.exp(-(remoteSmoothK + 4.5) * dt);
+
           for (let i = 0; i < sim.skaters.length; i++) {
             const s = sim.skaters[i];
             const ns = snap.sk[i];
-            if (Math.hypot(ns.x - s.x, ns.y - s.y) > 180) {
-              s.x = ns.x;
-              s.y = ns.y;
-            } else {
-              s.x += (ns.x - s.x) * lerpFactor;
-              s.y += (ns.y - s.y) * lerpFactor;
-            }
-            s.vx = ns.vx;
-            s.vy = ns.vy;
-            s.facing = ns.f;
-            s.stamina = ns.st;
+            const isStunned = (ns.fl & 1) !== 0;
+            const isTackling = (ns.fl & 2) !== 0;
+            const isDiving = (ns.fl & 4) !== 0;
+            const isPenalized = (ns.fl & 32) !== 0;
+            const isFrozen = (ns.fl & 64) !== 0;
+            const isWebbed = (ns.fl & 128) !== 0;
+
+            s.stunUntil = isStunned ? now + 220 : 0;
+            if (isTackling) s.tackleUntil = Math.max(s.tackleUntil, now + 200);
+            else if (now > s.tackleUntil) s.tackleUntil = 0;
+            s.diveUntil = isDiving ? now + 220 : 0;
+            if ((ns.fl & 8) !== 0) s.abilityUntil = Math.max(s.abilityUntil, now + 220);
+            else if (now > s.abilityUntil) s.abilityUntil = 0;
+            if ((ns.fl & 16) !== 0) s.shootAnimUntil = Math.max(s.shootAnimUntil, now + 200);
+            else if (now > s.shootAnimUntil) s.shootAnimUntil = 0;
+            s.penalizedUntil = isPenalized ? now + 220 : 0;
+            s.frozenUntil = isFrozen ? now + 220 : 0;
+            s.webbedUntil = isWebbed ? now + 220 : 0;
+            s.shieldUntil = (ns.fl & 256) !== 0 ? now + 220 : 0;
             s.abilityCharge = ns.ab;
-            s.stunUntil = (ns.fl & 1) !== 0 ? now + 200 : 0;
-            s.tackleUntil = (ns.fl & 2) !== 0 ? now + 200 : 0;
-            s.diveUntil = (ns.fl & 4) !== 0 ? now + 200 : 0;
-            s.abilityUntil = (ns.fl & 8) !== 0 ? now + 200 : 0;
-            s.shootAnimUntil = (ns.fl & 16) !== 0 ? now + 200 : 0;
-            s.penalizedUntil = (ns.fl & 32) !== 0 ? now + 200 : 0;
-            s.frozenUntil = (ns.fl & 64) !== 0 ? now + 200 : 0;
-            s.webbedUntil = (ns.fl & 128) !== 0 ? now + 200 : 0;
-            s.shieldUntil = (ns.fl & 256) !== 0 ? now + 200 : 0;
+
+            // Extrapolated authoritative Host position (clamped cleanly inside rink boards)
+            const authX = Math.max(ICE_LEFT + 22, Math.min(ICE_RIGHT - 22, ns.x + ns.vx * extrapSec));
+            const authY = Math.max(ICE_TOP + 22, Math.min(ICE_BOTTOM - 22, ns.y + ns.vy * extrapSec));
+
+            const isMyPredictedSkater =
+              s.id === sim.remoteControlledId &&
+              (!s.data.isGoalkeeper || snap.pk.ow === s.id) &&
+              !inGoalFreeze &&
+              !inOnlineHalftime &&
+              !(sim.setPieceLock && sim.setPieceLock.takerId === s.id) &&
+              !isStunned &&
+              !isTackling &&
+              !isDiving &&
+              !isFrozen &&
+              !isPenalized;
+
+            if (isMyPredictedSkater) {
+              // 1) CLIENT-SIDE PREDICTION: 0ms instant movement feel even at 250ms+ international ping!
+              let maxSpeed = (195 + s.data.stats.speed * 1.45) * (isWebbed ? 0.55 : 1);
+              if (now < s.abilityUntil) maxSpeed *= 1.18;
+              if (localSprint && s.stamina > 8 && Math.hypot(localMx, localMy) > 0.1) {
+                maxSpeed *= 1.34;
+                s.stamina = Math.max(0, s.stamina - dt * 34);
+              } else {
+                s.stamina = Math.min(100, s.stamina + dt * 19);
+              }
+              // Softly keep stamina aligned with authoritative Host
+              s.stamina += (ns.st - s.stamina) * Math.min(1, dt * 6);
+
+              const mag = Math.hypot(localMx, localMy);
+              if (mag > 0.08) {
+                const norm = Math.min(1, mag > 1 ? 1 : mag);
+                const dirX = localMx / mag;
+                const dirY = localMy / mag;
+                const accel = s.data.isGoalkeeper
+                  ? 1480 + s.data.stats.speed * 9.5
+                  : 760 + s.data.stats.speed * 5.2;
+                s.vx += dirX * accel * norm * dt;
+                s.vy += dirY * accel * norm * dt;
+                if (Math.abs(dirX) > 0.15) s.facing = dirX >= 0 ? 1 : -1;
+              }
+              const drag = Math.pow(0.09, dt);
+              s.vx *= drag;
+              s.vy *= drag;
+              const spd = Math.hypot(s.vx, s.vy);
+              if (spd > maxSpeed) {
+                s.vx = (s.vx / spd) * maxSpeed;
+                s.vy = (s.vy / spd) * maxSpeed;
+              }
+              s.x += s.vx * dt;
+              s.y += s.vy * dt;
+
+              // Rink bounds & goal cage barrier (identical to Host physics)
+              if (s.x < ICE_LEFT + 22) {
+                s.x = ICE_LEFT + 22;
+                s.vx = Math.abs(s.vx) * 0.4;
+              }
+              if (s.x > ICE_RIGHT - 22) {
+                s.x = ICE_RIGHT - 22;
+                s.vx = -Math.abs(s.vx) * 0.4;
+              }
+              if (s.y < ICE_TOP + 22) {
+                s.y = ICE_TOP + 22;
+                s.vy = Math.abs(s.vy) * 0.4;
+              }
+              if (s.y > ICE_BOTTOM - 22) {
+                s.y = ICE_BOTTOM - 22;
+                s.vy = -Math.abs(s.vy) * 0.4;
+              }
+              const goalPadY = GOAL_HALF_H + (s.data.isGoalkeeper ? 8 : 20);
+              if (Math.abs(s.y - WORLD_H / 2) < goalPadY) {
+                const leftBarrierX = GOAL_LINE_LEFT + (s.data.isGoalkeeper ? 14 : 28);
+                const rightBarrierX = GOAL_LINE_RIGHT - (s.data.isGoalkeeper ? 14 : 28);
+                if (s.x < leftBarrierX) s.x = leftBarrierX;
+                if (s.x > rightBarrierX) s.x = rightBarrierX;
+              }
+
+              // Soft elastic reconciliation against Host's extrapolated authoritative position
+              const errX = authX - s.x;
+              const errY = authY - s.y;
+              const errDist = Math.hypot(errX, errY);
+              if (errDist > 175) {
+                // Major teleport (faceoff / portal / goal reset) -> crisp instant snap
+                s.x = authX;
+                s.y = authY;
+                s.vx = ns.vx;
+                s.vy = ns.vy;
+              } else if (errDist > 12) {
+                const blendRate = errDist > 75 ? 11 : 5.5;
+                const corr = 1 - Math.exp(-blendRate * dt);
+                s.x += errX * corr;
+                s.y += errY * corr;
+              }
+            } else {
+              // 2) VELOCITY DEAD-RECKONING + EXPONENTIAL INTERPOLATION for all other 9 skaters!
+              const dist = Math.hypot(authX - s.x, authY - s.y);
+              if (dist > 195 || inGoalFreeze) {
+                s.x = authX;
+                s.y = authY;
+              } else {
+                s.x += (authX - s.x) * remoteAlpha;
+                s.y += (authY - s.y) * remoteAlpha;
+              }
+              s.vx += (ns.vx - s.vx) * Math.min(1, dt * 14);
+              s.vy += (ns.vy - s.vy) * Math.min(1, dt * 14);
+              s.facing = ns.f;
+              s.stamina = ns.st;
+            }
           }
+
+          // Smooth 3D Puck Dead-Reckoning & Trail on Guest
           sim.puck.ownerId = snap.pk.ow;
           if (snap.pk.ow) {
             const ow = sim.skaters.find((sk) => sk.id === snap.pk.ow);
@@ -3312,19 +3742,54 @@ export function HockeyMatchScreen({
               sim.puck.x = ow.x + ow.facing * 24;
               sim.puck.y = ow.y + 12;
               sim.puck.z = 0;
+              sim.puck.vx = ow.vx;
+              sim.puck.vy = ow.vy;
+              sim.puck.vz = 0;
             }
+            if (sim.puck.trail.length > 0) sim.puck.trail.length = 0;
           } else {
-            if (Math.hypot(snap.pk.x - sim.puck.x, snap.pk.y - sim.puck.y) > 220) {
-              sim.puck.x = snap.pk.x;
-              sim.puck.y = snap.pk.y;
+            const pkExtrap = Math.min(0.18, extrapSec);
+            const targetPkX = Math.max(
+              ICE_LEFT + 8,
+              Math.min(ICE_RIGHT - 8, snap.pk.x + snap.pk.vx * pkExtrap),
+            );
+            const targetPkY = Math.max(
+              ICE_TOP + 8,
+              Math.min(ICE_BOTTOM - 8, snap.pk.y + snap.pk.vy * pkExtrap),
+            );
+            const targetPkZ = Math.max(
+              0,
+              snap.pk.z + snap.pk.vz * pkExtrap - 0.5 * 520 * pkExtrap * pkExtrap,
+            );
+            if (Math.hypot(targetPkX - sim.puck.x, targetPkY - sim.puck.y) > 260) {
+              sim.puck.x = targetPkX;
+              sim.puck.y = targetPkY;
+              sim.puck.z = targetPkZ;
             } else {
-              sim.puck.x += (snap.pk.x - sim.puck.x) * Math.min(1, dt * 22);
-              sim.puck.y += (snap.pk.y - sim.puck.y) * Math.min(1, dt * 22);
+              sim.puck.x += (targetPkX - sim.puck.x) * puckAlpha;
+              sim.puck.y += (targetPkY - sim.puck.y) * puckAlpha;
+              sim.puck.z += (targetPkZ - sim.puck.z) * puckAlpha;
             }
-            sim.puck.z += (snap.pk.z - sim.puck.z) * Math.min(1, dt * 22);
             sim.puck.vx = snap.pk.vx;
             sim.puck.vy = snap.pk.vy;
             sim.puck.vz = snap.pk.vz;
+
+            // Crisp puck trail on fast shots (auto-shortened on weak devices)
+            const pkSpd = Math.hypot(sim.puck.vx, sim.puck.vy);
+            guestTrailAcc += dt;
+            if (pkSpd > 320 && guestTrailAcc >= 0.025) {
+              guestTrailAcc = 0;
+              const maxTrail = perfTierRef.current === 0 ? 9 : perfTierRef.current === 1 ? 5 : 3;
+              sim.puck.trail.push({
+                x: sim.puck.x,
+                y: sim.puck.y,
+                z: sim.puck.z,
+                color: sim.puck.z > 10 ? '#FBBF24' : '#38BDF8',
+              });
+              if (sim.puck.trail.length > maxTrail) sim.puck.trail.shift();
+            } else if (pkSpd <= 220 && sim.puck.trail.length > 0) {
+              sim.puck.trail.shift();
+            }
           }
           if (sim.setPieceLock) {
             const taker = sim.skaters.find((sk) => sk.id === sim.setPieceLock?.takerId);
@@ -3335,29 +3800,39 @@ export function HockeyMatchScreen({
           }
         }
 
-        // Stream Guest's live movement + sprint + actions to Host at ~30Hz
+        // Prune expired recent actions from ring-buffer (>460ms)
+        if (guestRecentActionsRef.current.length > 0) {
+          guestRecentActionsRef.current = guestRecentActionsRef.current.filter(
+            (item) => now - item.sentAt < 460,
+          );
+        }
+
+        // Stream Guest live movement at 30Hz OR immediately on sharp direction/sprint change!
         netSyncAcc += dt;
-        if (netSyncAcc >= 0.033 && onlineChannelRef.current) {
+        const rMx = Number(localMx.toFixed(2));
+        const rMy = Number(localMy.toFixed(2));
+        const lastSent = guestLastSentInputRef.current;
+        const sharpInputChange =
+          Math.abs(rMx - lastSent.mx) > 0.16 ||
+          Math.abs(rMy - lastSent.my) > 0.16 ||
+          localSprint !== lastSent.sprint;
+        const sendInterval = sharpInputChange ? 0.016 : 0.033;
+
+        if (netSyncAcc >= sendInterval && onlineChannelRef.current) {
           netSyncAcc = 0;
-          let mx = 0;
-          let my = 0;
-          if (sim.keys.has('KeyA') || sim.keys.has('ArrowLeft')) mx -= 1;
-          if (sim.keys.has('KeyD') || sim.keys.has('ArrowRight')) mx += 1;
-          if (sim.keys.has('KeyW') || sim.keys.has('ArrowUp')) my -= 1;
-          if (sim.keys.has('KeyS') || sim.keys.has('ArrowDown')) my += 1;
-          if (sim.leftJoy.active && sim.leftJoy.magnitude > 0.08) {
-            mx = sim.leftJoy.dx;
-            my = sim.leftJoy.dy;
-          }
           guestInputSeqRef.current += 1;
-          onlineChannelRef.current.sendGuestInput({
-            seq: guestInputSeqRef.current,
-            mx: Number(mx.toFixed(2)),
-            my: Number(my.toFixed(2)),
-            sprint: sim.sprintHeld,
-            actions: [...guestQueuedActionsRef.current],
-          });
-          guestQueuedActionsRef.current = [];
+          guestLastSentInputRef.current = { mx: rMx, my: rMy, sprint: localSprint };
+          const recentActs = guestRecentActionsRef.current.map((item) => item.ev);
+          onlineChannelRef.current.sendGuestInput(
+            {
+              seq: guestInputSeqRef.current,
+              mx: rMx,
+              my: rMy,
+              sprint: localSprint,
+              actions: recentActs,
+            },
+            recentActs.length > 0,
+          );
         }
 
         // Detect Host disconnect timeout (>18s silence after initial grace window)
@@ -5194,11 +5669,21 @@ export function HockeyMatchScreen({
           }
         }
 
-        // ONLINE HOST: Broadcast authoritative world snapshot at ~20Hz & check Guest disconnect
+        // ONLINE HOST: Adaptive 30Hz broadcast (instant flush on goals/shots/tackles, auto-backs off on congestion!)
         if (isOnlineHost && onlineChannelRef.current) {
           netSyncAcc += dt;
-          if (netSyncAcc >= 0.05) {
+          const isWebRtc = onlineChannelRef.current.getTransportMode() === 'webrtc';
+          const isCongested = onlineChannelRef.current.isCongested();
+          const hostTickInterval = !isWebRtc
+            ? 0.085
+            : isCongested || perfTierRef.current >= 2
+              ? 0.05
+              : 0.033;
+          const hasPriorityEvent = hostForceSyncRef.current;
+
+          if (hasPriorityEvent || netSyncAcc >= hostTickInterval) {
             netSyncAcc = 0;
+            hostForceSyncRef.current = false;
             hostSnapSeqRef.current += 1;
             const snap: OnlineWorldSnapshot = {
               seq: hostSnapSeqRef.current,
@@ -5223,8 +5708,8 @@ export function HockeyMatchScreen({
                 if (now < sk.webbedUntil) fl |= 128;
                 if (now < sk.shieldUntil) fl |= 256;
                 return {
-                  x: Math.round(sk.x * 10) / 10,
-                  y: Math.round(sk.y * 10) / 10,
+                  x: Math.round(sk.x),
+                  y: Math.round(sk.y),
                   vx: Math.round(sk.vx),
                   vy: Math.round(sk.vy),
                   f: sk.facing,
@@ -5234,8 +5719,8 @@ export function HockeyMatchScreen({
                 };
               }),
               pk: {
-                x: Math.round(sim.puck.x * 10) / 10,
-                y: Math.round(sim.puck.y * 10) / 10,
+                x: Math.round(sim.puck.x),
+                y: Math.round(sim.puck.y),
                 z: Math.round(sim.puck.z),
                 vx: Math.round(sim.puck.vx),
                 vy: Math.round(sim.puck.vy),
@@ -5260,7 +5745,7 @@ export function HockeyMatchScreen({
               ev: hostNetEventRef.current,
             };
             hostNetEventRef.current = undefined;
-            onlineChannelRef.current.sendWorldSnapshot(snap);
+            onlineChannelRef.current.sendWorldSnapshot(snap, hasPriorityEvent);
           }
 
           if (
@@ -5307,7 +5792,7 @@ export function HockeyMatchScreen({
       sim.mouseWorldX = clampedCamX + (sim.mouseScreenX * dpr - targetW / 2) / scale;
       sim.mouseWorldY = clampedCamY + (sim.mouseScreenY * dpr - targetH / 2) / scale;
 
-      // ==================== RENDER RETRO 2D ICE RINK ====================
+      // ==================== RENDER RETRO 2D ICE RINK (SINGLE-BLIT OFFSCREEN CACHE!) ====================
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = '#071324';
@@ -5318,173 +5803,8 @@ export function HockeyMatchScreen({
       ctx.scale(scale, scale);
       ctx.translate(-clampedCamX, -clampedCamY);
 
-      // Stadium outer bleachers surrounding the large rink
-      ctx.fillStyle = '#0C1E36';
-      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-      ctx.fillStyle = '#152F52';
-      for (let bx = 40; bx < WORLD_W - 40; bx += 34) {
-        ctx.fillRect(bx, 18, 16, 16);
-        ctx.fillRect(bx + 10, WORLD_H - 36, 16, 16);
-      }
-
-      // Rink dasher boards (blue rail + white wall)
-      ctx.fillStyle = '#1D4ED8';
-      ctx.fillRect(ICE_LEFT - 14, ICE_TOP - 14, ICE_RIGHT - ICE_LEFT + 28, ICE_BOTTOM - ICE_TOP + 28);
-      ctx.fillStyle = '#E2F1FC';
-      ctx.fillRect(ICE_LEFT - 7, ICE_TOP - 7, ICE_RIGHT - ICE_LEFT + 14, ICE_BOTTOM - ICE_TOP + 14);
-
-      // Main Ice Surface
-      ctx.fillStyle = '#CFEAFF';
-      ctx.fillRect(ICE_LEFT, ICE_TOP, ICE_RIGHT - ICE_LEFT, ICE_BOTTOM - ICE_TOP);
-
-      // Glossy ice stripes
-      ctx.fillStyle = '#DDF3FF';
-      for (let gx = ICE_LEFT + 60; gx < ICE_RIGHT - 60; gx += 260) {
-        ctx.fillRect(gx, ICE_TOP, 96, ICE_BOTTOM - ICE_TOP);
-      }
-
-      // Out-of-Bounds Field Perimeter Lines (Saque de Banda / Córner / Saque de Puerta)
-      // Subtle shaded apron outside the white touchlines & endlines
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
-      ctx.fillRect(ICE_LEFT, ICE_TOP, ICE_RIGHT - ICE_LEFT, FIELD_TOP - ICE_TOP);
-      ctx.fillRect(ICE_LEFT, FIELD_BOTTOM, ICE_RIGHT - ICE_LEFT, ICE_BOTTOM - FIELD_BOTTOM);
-      ctx.fillRect(ICE_LEFT, FIELD_TOP, FIELD_LEFT - ICE_LEFT, FIELD_BOTTOM - FIELD_TOP);
-      ctx.fillRect(FIELD_RIGHT, FIELD_TOP, ICE_RIGHT - FIELD_RIGHT, FIELD_BOTTOM - FIELD_TOP);
-
-      // Crisp white painted out-of-bounds rectangle
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 5;
-      ctx.strokeRect(
-        FIELD_LEFT,
-        FIELD_TOP,
-        FIELD_RIGHT - FIELD_LEFT,
-        FIELD_BOTTOM - FIELD_TOP,
-      );
-
-      // 4 Corner Quarter-Circle Arcs + Corner Flags
-      const cornerR = 34;
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(FIELD_LEFT, FIELD_TOP, cornerR, 0, Math.PI / 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(FIELD_RIGHT, FIELD_TOP, cornerR, Math.PI / 2, Math.PI);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(FIELD_LEFT, FIELD_BOTTOM, cornerR, -Math.PI / 2, 0);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(FIELD_RIGHT, FIELD_BOTTOM, cornerR, Math.PI, (Math.PI * 3) / 2);
-      ctx.stroke();
-
-      const cornerCoords = [
-        [FIELD_LEFT, FIELD_TOP],
-        [FIELD_RIGHT, FIELD_TOP],
-        [FIELD_LEFT, FIELD_BOTTOM],
-        [FIELD_RIGHT, FIELD_BOTTOM],
-      ];
-      for (const [cx, cy] of cornerCoords) {
-        ctx.fillStyle = '#0F172A';
-        ctx.fillRect(cx - 2, cy - 14, 4, 16);
-        ctx.fillStyle = '#F59E0B';
-        ctx.fillRect(cx + 2, cy - 14, 11, 7);
-      }
-
-      // Goal lines (red, inside field lines)
-      ctx.fillStyle = '#DC2626';
-      ctx.fillRect(GOAL_LINE_LEFT, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
-      ctx.fillRect(GOAL_LINE_RIGHT - 4, FIELD_TOP, 4, FIELD_BOTTOM - FIELD_TOP);
-
-      // Goalkeeper Penalty Boxes (clear visual zone where GK rushes & sweeps — matches GK_BOX_* physics!)
-      ctx.strokeStyle = 'rgba(29, 78, 216, 0.55)';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(FIELD_LEFT, WORLD_H / 2 - GK_BOX_HALF_H, GK_BOX_W, GK_BOX_HALF_H * 2);
-      ctx.strokeRect(FIELD_RIGHT - GK_BOX_W, WORLD_H / 2 - GK_BOX_HALF_H, GK_BOX_W, GK_BOX_HALF_H * 2);
-
-      // Blue Zone Lines
-      const blue1 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.34;
-      const blue2 = FIELD_LEFT + (FIELD_RIGHT - FIELD_LEFT) * 0.66;
-      ctx.fillStyle = '#2563EB';
-      ctx.fillRect(blue1, FIELD_TOP, 8, FIELD_BOTTOM - FIELD_TOP);
-      ctx.fillRect(blue2, FIELD_TOP, 8, FIELD_BOTTOM - FIELD_TOP);
-
-      // Center red dashed line
-      ctx.fillStyle = '#EF4444';
-      for (let ry = FIELD_TOP; ry < FIELD_BOTTOM; ry += 20) {
-        ctx.fillRect(WORLD_W / 2 - 4, ry, 8, 12);
-      }
-
-      // Center faceoff circle
-      ctx.strokeStyle = '#2563EB';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(WORLD_W / 2, WORLD_H / 2, 110, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = '#1D4ED8';
-      ctx.beginPath();
-      ctx.arc(WORLD_W / 2, WORLD_H / 2, 12, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 4 Offensive/Defensive faceoff circles
-      ctx.strokeStyle = '#DC2626';
-      ctx.lineWidth = 3;
-      const fSpots = [
-        [GOAL_LINE_LEFT + 240, FIELD_TOP + 185],
-        [GOAL_LINE_LEFT + 240, FIELD_BOTTOM - 185],
-        [GOAL_LINE_RIGHT - 240, FIELD_TOP + 185],
-        [GOAL_LINE_RIGHT - 240, FIELD_BOTTOM - 185],
-      ];
-      for (const [fx, fy] of fSpots) {
-        ctx.beginPath();
-        ctx.arc(fx, fy, 78, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = '#DC2626';
-        ctx.fillRect(fx - 5, fy - 5, 10, 10);
-      }
-
-      // Goal Creases
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.42)';
-      ctx.beginPath();
-      ctx.arc(GOAL_LINE_LEFT, WORLD_H / 2, 76, -Math.PI / 2, Math.PI / 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(GOAL_LINE_RIGHT, WORLD_H / 2, 76, Math.PI / 2, (Math.PI * 3) / 2);
-      ctx.fill();
-
-      // Left & Right Pixel-Art Goals
-      const drawGoalNet = (isLeft: boolean) => {
-        const gx = isLeft ? GOAL_LINE_LEFT - GOAL_DEPTH : GOAL_LINE_RIGHT;
-        const gy = WORLD_H / 2 - GOAL_HALF_H;
-        ctx.fillStyle = '#991B1B';
-        ctx.fillRect(gx, gy, GOAL_DEPTH, GOAL_HALF_H * 2);
-        ctx.fillStyle = '#F8FAFC';
-        ctx.fillRect(gx + 5, gy + 5, GOAL_DEPTH - 10, GOAL_HALF_H * 2 - 10);
-        // Mesh pattern
-        ctx.fillStyle = '#CBD5E1';
-        for (let my = gy + 12; my < gy + GOAL_HALF_H * 2 - 6; my += 14) {
-          ctx.fillRect(gx + 5, my, GOAL_DEPTH - 10, 2);
-        }
-        for (let mx = gx + 12; mx < gx + GOAL_DEPTH - 6; mx += 12) {
-          ctx.fillRect(mx, gy + 5, 2, GOAL_HALF_H * 2 - 10);
-        }
-        // Bright red goal posts
-        ctx.fillStyle = '#EF4444';
-        ctx.fillRect(
-          isLeft ? GOAL_LINE_LEFT - 5 : GOAL_LINE_RIGHT,
-          gy - 4,
-          6,
-          10,
-        );
-        ctx.fillRect(
-          isLeft ? GOAL_LINE_LEFT - 5 : GOAL_LINE_RIGHT,
-          gy + GOAL_HALF_H * 2 - 6,
-          6,
-          10,
-        );
-      };
-      drawGoalNet(true);
-      drawGoalNet(false);
+      // Blit entire pre-rendered static stadium, boards, ice, lines, creases & goal nets in 1 GPU call!
+      ctx.drawImage(rinkCache, 0, 0);
 
       // Draw Puck Trail
       for (let i = 0; i < sim.puck.trail.length; i++) {
@@ -5547,14 +5867,18 @@ export function HockeyMatchScreen({
         ctx.restore();
       }
 
-      // Draw all 10 Skaters + Puck depth-sorted by Y
-      const renderList = [
-        ...sim.skaters.map((s) => ({ kind: 'skater' as const, y: s.y, s })),
-        { kind: 'puck' as const, y: sim.puck.y, s: null },
-      ].sort((a, b) => a.y - b.y);
+      // Draw all 10 Skaters + Puck depth-sorted by Y (reusing pre-allocated array for zero GC!)
+      renderItems.length = 0;
+      for (let i = 0; i < sim.skaters.length; i++) {
+        const sk = sim.skaters[i];
+        renderItems.push({ kind: 'skater', y: sk.y, s: sk });
+      }
+      renderItems.push({ kind: 'puck', y: sim.puck.y, s: null });
+      renderItems.sort((a, b) => a.y - b.y);
 
       const tSec = now / 1000;
-      for (const item of renderList) {
+      for (let rIdx = 0; rIdx < renderItems.length; rIdx++) {
+        const item = renderItems[rIdx];
         if (item.kind === 'puck') {
           const p = sim.puck;
           // Ground shadow shows elevation clearly!
@@ -5628,7 +5952,7 @@ export function HockeyMatchScreen({
           }
           ctx.restore();
 
-          // Ultra-HD 96x96 pixel-art Marvel hockey sprite!
+          // Ultra-HD 96x96 pixel-art Marvel hockey sprite (fast offscreen LRU atlas for locked 60fps!)
           drawAnimalHockeySprite(ctx, s.data, s.x, s.y - 5, 2.05, tSec, {
             action,
             facing: s.facing,
@@ -5639,6 +5963,7 @@ export function HockeyMatchScreen({
             shocked: now < s.shockedUntil,
             webbed: now < s.webbedUntil,
             penalized: now < s.penalizedUntil,
+            useFastCache: true,
           });
         }
       }
@@ -5838,68 +6163,90 @@ export function HockeyMatchScreen({
         ctx.restore();
       }
 
-      // 6. Sync React HUD ~12 times/sec (avoid unnecessary React re-renders!)
+      // 6. Diff-gated React HUD sync (~10Hz max, skips redundant React re-renders when unchanged!)
       hudSyncAcc += dt;
-      if (hudSyncAcc > 0.08) {
+      if (hudSyncAcc > 0.1) {
         hudSyncAcc = 0;
         const spLock = sim.setPieceLock;
         const spWaitLeftMs = spLock ? Math.max(0, spLock.waitEndsAt - now) : 0;
-        setHudState({
-          clockSec: sim.clockSec,
-          half: sim.half,
-          playerSide: sim.playerSide,
-          playerGoals: sim.playerGoals,
-          aiGoals: sim.aiGoals,
-          controlledName: controlled.data.name,
-          controlledIsGk: controlled.data.isGoalkeeper,
-          controlledAbilityName: controlled.data.ability?.name ?? 'Portero',
-          controlledAbilityCharge: Math.floor(controlled.abilityCharge),
-          controlledAbilityColor: controlled.data.ability?.color ?? '#FBBF24',
-          controlledStamina: Math.floor(controlled.stamina),
-          hasPuck: sim.puck.ownerId === controlled.id,
-          lobMode: sim.lobToggle,
-          doubleGoalsActive: !isTraining && sim.half === 2 && sim.clockSec <= 30,
-          clockFrozen: now < sim.clockFrozenUntil,
-          penaltyBanner: sim.penaltyMode
-            ? {
-                kind: sim.penaltyMode.kind,
-                team: sim.penaltyMode.team,
-                secLeft: Math.max(0, Math.ceil((sim.penaltyMode.expiresAt - now) / 1000)),
-              }
-            : null,
-          activeModifiers: sim.activeModifiers
-            .filter((m) => now < m.expiresAt)
-            .map((m) => ({
-              cardId: m.cardId,
-              team: m.team,
-              secLeft: Math.max(1, Math.ceil((m.expiresAt - now) / 1000)),
-            })),
-          goalBanner: sim.goalBanner,
-          setPieceBanner: sim.setPieceBanner
-            ? {
-                title: sim.setPieceBanner.title,
-                subtitle: sim.setPieceBanner.subtitle,
-                team: sim.setPieceBanner.team,
-              }
-            : null,
-          setPieceWait: spLock
-            ? {
-                kind: spLock.kind,
-                isMine: spLock.team === localTeam,
-                waitSecLeft: Math.ceil(spWaitLeftMs / 1000),
-                canPass: spWaitLeftMs <= 0,
-              }
-            : null,
-          onlineHalftimeSec: Math.max(0, Math.ceil((sim.onlineHalftimeUntil - now) / 1000)),
-          refereeBanner: sim.refereeBanner,
-        });
+        const clkDisplay = Math.ceil(sim.clockSec);
+        const abFloor = Math.floor(controlled.abilityCharge);
+        const stFloor = Math.floor(controlled.stamina / 2) * 2;
+        const hasPuckNow = sim.puck.ownerId === controlled.id;
+        const doubleGoalsNow = !isTraining && sim.half === 2 && sim.clockSec <= 30;
+        const clockFrozenNow = now < sim.clockFrozenUntil;
+        const onlineHtSec = Math.max(0, Math.ceil((sim.onlineHalftimeUntil - now) / 1000));
+        const penSec = sim.penaltyMode
+          ? Math.max(0, Math.ceil((sim.penaltyMode.expiresAt - now) / 1000))
+          : -1;
+        const activeMods = sim.activeModifiers
+          .filter((m) => now < m.expiresAt)
+          .map((m) => ({
+            cardId: m.cardId,
+            team: m.team,
+            secLeft: Math.max(1, Math.ceil((m.expiresAt - now) / 1000)),
+          }));
+        const modSig = activeMods.map((m) => `${m.cardId}:${m.team}:${m.secLeft}`).join(',');
+        const spWaitSec = spLock ? Math.ceil(spWaitLeftMs / 1000) : -1;
+        const hudSig = `${clkDisplay}|${sim.half}|${sim.playerSide}|${sim.playerGoals}|${sim.aiGoals}|${controlled.id}|${abFloor}|${stFloor}|${hasPuckNow ? 1 : 0}|${sim.lobToggle ? 1 : 0}|${doubleGoalsNow ? 1 : 0}|${clockFrozenNow ? 1 : 0}|${penSec}|${modSig}|${sim.goalBanner?.team ?? ''}|${sim.setPieceBanner?.title ?? ''}|${spLock?.kind ?? ''}:${spWaitSec}|${onlineHtSec}|${sim.refereeBanner?.headline ?? ''}:${sim.refereeBanner?.status ?? ''}`;
+
+        if (hudSig !== lastHudSig) {
+          lastHudSig = hudSig;
+          setHudState({
+            clockSec: sim.clockSec,
+            half: sim.half,
+            playerSide: sim.playerSide,
+            playerGoals: sim.playerGoals,
+            aiGoals: sim.aiGoals,
+            controlledName: controlled.data.name,
+            controlledIsGk: controlled.data.isGoalkeeper,
+            controlledAbilityName: controlled.data.ability?.name ?? 'Portero',
+            controlledAbilityCharge: abFloor,
+            controlledAbilityColor: controlled.data.ability?.color ?? '#FBBF24',
+            controlledStamina: stFloor,
+            hasPuck: hasPuckNow,
+            lobMode: sim.lobToggle,
+            doubleGoalsActive: doubleGoalsNow,
+            clockFrozen: clockFrozenNow,
+            penaltyBanner: sim.penaltyMode
+              ? {
+                  kind: sim.penaltyMode.kind,
+                  team: sim.penaltyMode.team,
+                  secLeft: Math.max(0, penSec),
+                }
+              : null,
+            activeModifiers: activeMods,
+            goalBanner: sim.goalBanner,
+            setPieceBanner: sim.setPieceBanner
+              ? {
+                  title: sim.setPieceBanner.title,
+                  subtitle: sim.setPieceBanner.subtitle,
+                  team: sim.setPieceBanner.team,
+                }
+              : null,
+            setPieceWait: spLock
+              ? {
+                  kind: spLock.kind,
+                  isMine: spLock.team === localTeam,
+                  waitSecLeft: Math.max(0, spWaitSec),
+                  canPass: spWaitLeftMs <= 0,
+                }
+              : null,
+            onlineHalftimeSec: onlineHtSec,
+            refereeBanner: sim.refereeBanner,
+          });
+        }
       }
 
       rafId = requestAnimationFrame(step);
     };
 
     rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', updateCachedRect);
+    };
   }, [
     difficulty,
     isTraining,

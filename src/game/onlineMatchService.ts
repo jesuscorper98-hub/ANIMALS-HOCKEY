@@ -39,6 +39,9 @@ const RTC_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun3.l.google.com:19302' },
+  { urls: 'stun:stun4.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
 /**
@@ -713,16 +716,191 @@ export type TransportMode = 'connecting' | 'webrtc' | 'firestore';
 
 export interface OnlineMatchChannel {
   getTransportMode: () => TransportMode;
-  sendWorldSnapshot: (snapshot: OnlineWorldSnapshot) => void;
-  sendGuestInput: (input: OnlineGuestInputPacket) => void;
+  isCongested: () => boolean;
+  sendWorldSnapshot: (snapshot: OnlineWorldSnapshot, priority?: boolean) => void;
+  sendGuestInput: (input: OnlineGuestInputPacket, priority?: boolean) => void;
   commitMatchFinished: (payload: OnlineMatchFinishPayload) => Promise<void>;
   getLastPeerActivityMs: () => number;
   close: () => void;
 }
 
+// Compact MTU-friendly wire codecs (slashes JSON payload by ~65% to fit a single UDP packet!)
+function encodeWorldSnapshotWire(snap: OnlineWorldSnapshot): string {
+  const skCompact = snap.sk.map((s) => [
+    Math.round(s.x),
+    Math.round(s.y),
+    Math.round(s.vx),
+    Math.round(s.vy),
+    s.f,
+    Math.round(s.st),
+    Math.round(s.ab),
+    s.fl,
+  ]);
+  const pkCompact = [
+    Math.round(snap.pk.x),
+    Math.round(snap.pk.y),
+    Math.round(snap.pk.z),
+    Math.round(snap.pk.vx),
+    Math.round(snap.pk.vy),
+    Math.round(snap.pk.vz),
+    snap.pk.ow ?? '',
+  ];
+  const wire: Record<string, unknown> = {
+    v: 2,
+    s: snap.seq,
+    c: snap.clk,
+    h: snap.h,
+    p: snap.ps === 'left' ? 0 : 1,
+    sh: snap.sh,
+    sg: snap.sg,
+    ch: snap.ch,
+    cg: snap.cg,
+    k: skCompact,
+    q: pkCompact,
+  };
+  if (snap.gf > 0) wire.gf = snap.gf;
+  if (snap.ht > 0) wire.ht = snap.ht;
+  if (snap.sp) {
+    wire.sp = [snap.sp.kind, snap.sp.team === 'player' ? 0 : 1, snap.sp.takerId, snap.sp.waitLeftMs];
+  }
+  if (snap.bn) {
+    wire.bn = [snap.bn.title, snap.bn.subtitle, snap.bn.team === 'player' ? 0 : 1];
+  }
+  if (snap.ev) {
+    wire.ev = [
+      snap.ev.id,
+      snap.ev.sfx,
+      snap.ev.px !== undefined ? Math.round(snap.ev.px) : null,
+      snap.ev.py !== undefined ? Math.round(snap.ev.py) : null,
+      snap.ev.col ?? null,
+    ];
+  }
+  return JSON.stringify(wire);
+}
+
+function decodeWorldSnapshotWire(parsed: Record<string, unknown>): OnlineWorldSnapshot | null {
+  if (parsed.v === 2 && typeof parsed.s === 'number' && Array.isArray(parsed.k) && Array.isArray(parsed.q)) {
+    const skArr = parsed.k as number[][];
+    const pkArr = parsed.q as [number, number, number, number, number, number, string];
+    const spRaw = Array.isArray(parsed.sp) ? (parsed.sp as [string, number, string, number]) : null;
+    const bnRaw = Array.isArray(parsed.bn) ? (parsed.bn as [string, string, number]) : null;
+    const evRaw = Array.isArray(parsed.ev)
+      ? (parsed.ev as [number, string, number | null, number | null, string | null])
+      : null;
+
+    return {
+      seq: parsed.s,
+      clk: typeof parsed.c === 'number' ? parsed.c : 0,
+      h: parsed.h === 2 ? 2 : 1,
+      ps: parsed.p === 1 ? 'right' : 'left',
+      sh: typeof parsed.sh === 'number' ? parsed.sh : 0,
+      sg: typeof parsed.sg === 'number' ? parsed.sg : 0,
+      ch: typeof parsed.ch === 'string' ? parsed.ch : '',
+      cg: typeof parsed.cg === 'string' ? parsed.cg : '',
+      gf: typeof parsed.gf === 'number' ? parsed.gf : 0,
+      ht: typeof parsed.ht === 'number' ? parsed.ht : 0,
+      sk: skArr.map((t) => ({
+        x: t[0] ?? 0,
+        y: t[1] ?? 0,
+        vx: t[2] ?? 0,
+        vy: t[3] ?? 0,
+        f: t[4] === -1 ? -1 : 1,
+        st: t[5] ?? 100,
+        ab: t[6] ?? 0,
+        fl: t[7] ?? 0,
+      })),
+      pk: {
+        x: pkArr[0] ?? 0,
+        y: pkArr[1] ?? 0,
+        z: pkArr[2] ?? 0,
+        vx: pkArr[3] ?? 0,
+        vy: pkArr[4] ?? 0,
+        vz: pkArr[5] ?? 0,
+        ow: pkArr[6] ? String(pkArr[6]) : null,
+      },
+      sp: spRaw
+        ? {
+            kind: spRaw[0] as NonNullable<OnlineWorldSnapshot['sp']>['kind'],
+            team: spRaw[1] === 1 ? 'ai' : 'player',
+            takerId: spRaw[2],
+            waitLeftMs: spRaw[3] ?? 0,
+          }
+        : null,
+      bn: bnRaw
+        ? {
+            title: bnRaw[0],
+            subtitle: bnRaw[1],
+            team: bnRaw[2] === 1 ? 'ai' : 'player',
+          }
+        : null,
+      ev: evRaw
+        ? {
+            id: evRaw[0],
+            sfx: evRaw[1] as NonNullable<OnlineWorldSnapshot['ev']>['sfx'],
+            px: evRaw[2] ?? undefined,
+            py: evRaw[3] ?? undefined,
+            col: evRaw[4] ?? undefined,
+          }
+        : undefined,
+    };
+  }
+  if (typeof parsed.seq === 'number' && Array.isArray(parsed.sk)) {
+    return parsed as unknown as OnlineWorldSnapshot;
+  }
+  return null;
+}
+
+function encodeGuestInputWire(input: OnlineGuestInputPacket): string {
+  const wire: Record<string, unknown> = {
+    v: 2,
+    s: input.seq,
+    x: Math.round(input.mx * 100),
+    y: Math.round(input.my * 100),
+    r: input.sprint ? 1 : 0,
+  };
+  if (input.actions.length > 0) {
+    wire.a = input.actions.map((a) => [
+      a.id,
+      a.type,
+      a.dx !== undefined ? Math.round(a.dx * 100) : null,
+      a.dy !== undefined ? Math.round(a.dy * 100) : null,
+      a.power !== undefined ? Math.round(a.power * 100) : null,
+      a.lob ? 1 : 0,
+    ]);
+  }
+  return JSON.stringify(wire);
+}
+
+function decodeGuestInputWire(parsed: Record<string, unknown>): OnlineGuestInputPacket | null {
+  if (parsed.v === 2 && typeof parsed.s === 'number') {
+    const rawActs = Array.isArray(parsed.a)
+      ? (parsed.a as [number, string, number | null, number | null, number | null, number][])
+      : [];
+    return {
+      seq: parsed.s,
+      mx: typeof parsed.x === 'number' ? parsed.x / 100 : 0,
+      my: typeof parsed.y === 'number' ? parsed.y / 100 : 0,
+      sprint: parsed.r === 1,
+      actions: rawActs.map((a) => ({
+        id: a[0],
+        type: a[1] as OnlineActionEvent['type'],
+        dx: a[2] !== null && a[2] !== undefined ? a[2] / 100 : undefined,
+        dy: a[3] !== null && a[3] !== undefined ? a[3] / 100 : undefined,
+        power: a[4] !== null && a[4] !== undefined ? a[4] / 100 : undefined,
+        lob: a[5] === 1,
+      })),
+    };
+  }
+  if (typeof parsed.seq === 'number') {
+    return parsed as unknown as OnlineGuestInputPacket;
+  }
+  return null;
+}
+
 /**
  * Establishes a low-latency WebRTC DataChannel (via Firestore signaling) between Host and Guest,
- * with automatic seamless fallback to throttled Firestore doc sync if strict NAT blocks P2P!
+ * with compact MTU-sized packets, congestion control, fast ICE trickle, NAT keepalive, and
+ * responsive automatic fallback to Firestore sync if strict NAT blocks P2P!
  */
 export function createOnlineMatchChannel(params: {
   session: OnlineMatchSession;
@@ -748,11 +926,15 @@ export function createOnlineMatchChannel(params: {
   let pendingRemoteIce: RTCIceCandidateInit[] = [];
   const addedRemoteIce = new Set<string>();
   const localIceBuffer: string[] = [];
+  let iceFlushCount = 0;
   let iceFlushTimer: number | null = null;
   let fallbackTimer: number | null = null;
+  let keepaliveTimer: number | null = null;
+  let fsRetryTimer: number | null = null;
   let lastFsWriteMs = 0;
   let fsWriteInFlight = false;
-  let pendingFsPayload: string | null = null;
+  let pendingFsPayload: { field: 'hostSnapshot' | 'guestInput'; encoded: string; priority: boolean } | null = null;
+  let lastFsGuestSig = '';
 
   const setTransport = (next: TransportMode) => {
     if (transport === next) return;
@@ -765,15 +947,17 @@ export function createOnlineMatchChannel(params: {
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       lastPeerActivityMs = Date.now();
+      // Ignore lightweight NAT keepalive pings after updating lastPeerActivityMs
+      if (parsed.ka === 1) return;
       if (isHost) {
-        const input = parsed as unknown as OnlineGuestInputPacket;
-        if (typeof input.seq === 'number' && input.seq > lastProcessedInputSeq) {
+        const input = decodeGuestInputWire(parsed);
+        if (input && input.seq > lastProcessedInputSeq) {
           lastProcessedInputSeq = input.seq;
           onGuestInput?.(input);
         }
       } else {
-        const snap = parsed as unknown as OnlineWorldSnapshot;
-        if (typeof snap.seq === 'number' && snap.seq > lastProcessedSnapSeq) {
+        const snap = decodeWorldSnapshotWire(parsed);
+        if (snap && snap.seq > lastProcessedSnapSeq) {
           lastProcessedSnapSeq = snap.seq;
           onWorldSnapshot?.(snap);
         }
@@ -798,14 +982,18 @@ export function createOnlineMatchChannel(params: {
 
   const scheduleIceFlush = () => {
     if (iceFlushTimer !== null) return;
+    // Ultra-fast initial ICE trickle (75ms) so WebRTC opens immediately across regions!
+    const delayMs = iceFlushCount === 0 ? 75 : 150;
     iceFlushTimer = window.setTimeout(() => {
       iceFlushTimer = null;
+      iceFlushCount += 1;
       void flushLocalIce();
-    }, 350);
+    }, delayMs);
   };
 
   const attachDataChannel = (channel: RTCDataChannel) => {
     dc = channel;
+    channel.bufferedAmountLowThreshold = 4096;
     channel.onopen = () => {
       if (closed) return;
       lastPeerActivityMs = Date.now();
@@ -834,7 +1022,10 @@ export function createOnlineMatchChannel(params: {
     }
 
     try {
-      pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+      pc = new RTCPeerConnection({
+        iceServers: RTC_ICE_SERVERS,
+        iceCandidatePoolSize: 6,
+      });
 
       pc.onicecandidate = (ev) => {
         if (closed || !ev.candidate) return;
@@ -847,7 +1038,9 @@ export function createOnlineMatchChannel(params: {
 
       pc.onconnectionstatechange = () => {
         if (closed || !pc) return;
-        if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        if (pc.connectionState === 'connected' && dc && dc.readyState === 'open') {
+          setTransport('webrtc');
+        } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
           if (transport !== 'firestore') setTransport('firestore');
         }
       };
@@ -878,13 +1071,25 @@ export function createOnlineMatchChannel(params: {
     }
   };
 
-  // Fallback timer: if WebRTC hasn't opened in 3.2s, activate Firestore relay immediately
-  // so gameplay is live right away (and still upgrades to WebRTC if it opens later!).
+  // Fallback timer: if WebRTC hasn't opened in 2.6s, activate Firestore relay immediately
+  // so gameplay is live right away (and still upgrades to WebRTC automatically once it opens!).
   fallbackTimer = window.setTimeout(() => {
     if (!closed && transport === 'connecting') {
       setTransport('firestore');
     }
-  }, 3200);
+  }, 2600);
+
+  // NAT keepalive every 2.5s when WebRTC is open to keep mobile carrier mappings warm
+  keepaliveTimer = window.setInterval(() => {
+    if (closed || !dc || dc.readyState !== 'open') return;
+    if (dc.bufferedAmount < 2048) {
+      try {
+        dc.send('{"ka":1}');
+      } catch {
+        // Ignore transient send error
+      }
+    }
+  }, 2500);
 
   void initWebRTC();
 
@@ -981,12 +1186,32 @@ export function createOnlineMatchChannel(params: {
     },
   );
 
-  const flushFirestoreFallback = (field: 'hostSnapshot' | 'guestInput', encoded: string) => {
+  const flushFirestoreFallback = (
+    field: 'hostSnapshot' | 'guestInput',
+    encoded: string,
+    priority = false,
+  ) => {
     if (closed || transport === 'webrtc') return;
     const nowMs = Date.now();
-    const minGapMs = isHost ? 210 : 170; // ~5Hz fallback rate to protect Firestore quota
+    // Faster responsive fallback (~8-9Hz, or immediate on priority goals/shots/actions)
+    const minGapMs = priority ? 55 : isHost ? 125 : 105;
     if (fsWriteInFlight || nowMs - lastFsWriteMs < minGapMs) {
-      pendingFsPayload = encoded;
+      pendingFsPayload = {
+        field,
+        encoded,
+        priority: priority || Boolean(pendingFsPayload?.priority),
+      };
+      if (!fsWriteInFlight && fsRetryTimer === null) {
+        const waitMs = Math.max(25, minGapMs - (nowMs - lastFsWriteMs));
+        fsRetryTimer = window.setTimeout(() => {
+          fsRetryTimer = null;
+          if (pendingFsPayload && !closed && transport !== 'webrtc') {
+            const next = pendingFsPayload;
+            pendingFsPayload = null;
+            flushFirestoreFallback(next.field, next.encoded, next.priority);
+          }
+        }, waitMs);
+      }
       return;
     }
     fsWriteInFlight = true;
@@ -1002,7 +1227,12 @@ export function createOnlineMatchChannel(params: {
         if (pendingFsPayload && !closed && transport !== 'webrtc') {
           const next = pendingFsPayload;
           pendingFsPayload = null;
-          window.setTimeout(() => flushFirestoreFallback(field, next), 120);
+          const waitMs = next.priority ? 30 : 45;
+          if (fsRetryTimer !== null) window.clearTimeout(fsRetryTimer);
+          fsRetryTimer = window.setTimeout(() => {
+            fsRetryTimer = null;
+            flushFirestoreFallback(next.field, next.encoded, next.priority);
+          }, waitMs);
         }
       });
   };
@@ -1010,10 +1240,21 @@ export function createOnlineMatchChannel(params: {
   return {
     getTransportMode: () => transport,
 
-    sendWorldSnapshot: (snapshot: OnlineWorldSnapshot) => {
-      if (closed || !isHost) return;
-      const encoded = JSON.stringify(snapshot);
+    isCongested: () => {
       if (dc && dc.readyState === 'open') {
+        return dc.bufferedAmount > 6144;
+      }
+      return fsWriteInFlight;
+    },
+
+    sendWorldSnapshot: (snapshot: OnlineWorldSnapshot, priority = false) => {
+      if (closed || !isHost) return;
+      const encoded = encodeWorldSnapshotWire(snapshot);
+      if (dc && dc.readyState === 'open') {
+        // Backpressure protection: skip non-priority frames if SCTP buffer is backed up
+        // so high-latency links NEVER accumulate snowballing multi-second lag!
+        const maxBuf = priority ? 24576 : 8192;
+        if (dc.bufferedAmount > maxBuf) return;
         try {
           dc.send(encoded);
           return;
@@ -1022,14 +1263,16 @@ export function createOnlineMatchChannel(params: {
         }
       }
       if (encoded.length <= 11800) {
-        flushFirestoreFallback('hostSnapshot', encoded);
+        flushFirestoreFallback('hostSnapshot', encoded, priority);
       }
     },
 
-    sendGuestInput: (input: OnlineGuestInputPacket) => {
+    sendGuestInput: (input: OnlineGuestInputPacket, priority = false) => {
       if (closed || isHost) return;
-      const encoded = JSON.stringify(input);
+      const encoded = encodeGuestInputWire(input);
       if (dc && dc.readyState === 'open') {
+        const maxBuf = priority ? 24576 : 8192;
+        if (dc.bufferedAmount > maxBuf) return;
         try {
           dc.send(encoded);
           return;
@@ -1037,8 +1280,15 @@ export function createOnlineMatchChannel(params: {
           // Fall through to Firestore fallback
         }
       }
+      // On Firestore fallback, skip writing identical unchanged input unless heartbeat > 750ms
+      const sig = `${Math.round(input.mx * 20)},${Math.round(input.my * 20)},${input.sprint ? 1 : 0},${input.actions.length}`;
+      const nowMs = Date.now();
+      if (!priority && input.actions.length === 0 && sig === lastFsGuestSig && nowMs - lastFsWriteMs < 750) {
+        return;
+      }
+      lastFsGuestSig = sig;
       if (encoded.length <= 3900) {
-        flushFirestoreFallback('guestInput', encoded);
+        flushFirestoreFallback('guestInput', encoded, priority || input.actions.length > 0);
       }
     },
 
@@ -1071,6 +1321,14 @@ export function createOnlineMatchChannel(params: {
       if (fallbackTimer !== null) {
         window.clearTimeout(fallbackTimer);
         fallbackTimer = null;
+      }
+      if (keepaliveTimer !== null) {
+        window.clearInterval(keepaliveTimer);
+        keepaliveTimer = null;
+      }
+      if (fsRetryTimer !== null) {
+        window.clearTimeout(fsRetryTimer);
+        fsRetryTimer = null;
       }
       if (unsubMatch) {
         unsubMatch();

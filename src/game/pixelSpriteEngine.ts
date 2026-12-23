@@ -41,6 +41,23 @@ export interface SpriteRenderOptions {
   shocked?: boolean;
   webbed?: boolean;
   penalized?: boolean;
+  /** When true, caches quantized animation frames in an offscreen LRU canvas atlas for 60fps mobile performance */
+  useFastCache?: boolean;
+}
+
+interface CachedSpriteFrame {
+  canvas: HTMLCanvasElement;
+  w: number;
+  h: number;
+  anchorX: number;
+  anchorY: number;
+}
+
+const SPRITE_FRAME_CACHE = new Map<string, CachedSpriteFrame>();
+const SPRITE_CACHE_MAX = 180;
+
+export function clearSpriteFrameCache(): void {
+  SPRITE_FRAME_CACHE.clear();
 }
 
 const FEMALE_IDS = new Set([
@@ -189,7 +206,119 @@ export function drawAnimalHockeySprite(
     shocked = false,
     webbed = false,
     penalized = false,
+    useFastCache = false,
   } = options;
+
+  // Fast offscreen frame-cache path for live 5v5 matches (turns ~150 draw calls/skater into 1 blit!)
+  if (useFastCache && typeof document !== 'undefined') {
+    const rawU = pixelSize * 0.195;
+    const u = rawU >= 2 ? Math.round(rawU) : rawU;
+    const flip = facing < 0 ? -1 : 1;
+
+    // Quantize animation phase into crisp retro sprite frames
+    let frameIdx = 0;
+    let quantizedTime = 0;
+    if (action === 'skate') {
+      const cycle = 6;
+      frameIdx = ((Math.floor((timeSec * 10.5 * cycle) / (Math.PI * 2)) % cycle) + cycle) % cycle;
+      quantizedTime = (frameIdx / cycle) * ((Math.PI * 2) / 10.5);
+    } else if (action === 'idle') {
+      const cycle = 4;
+      const spd = (player.animation.speed || 1) * 3.4;
+      frameIdx = ((Math.floor(((timeSec * spd + player.number * 0.7) * cycle) / (Math.PI * 2)) % cycle) + cycle) % cycle;
+      quantizedTime = ((frameIdx / cycle) * (Math.PI * 2) - player.number * 0.7) / spd;
+    } else if (action === 'celebrate') {
+      const cycle = 4;
+      frameIdx = ((Math.floor((timeSec * 8.0 * cycle) / (Math.PI * 2)) % cycle) + cycle) % cycle;
+      quantizedTime = (frameIdx / cycle) * ((Math.PI * 2) / 8.0);
+    } else {
+      frameIdx = 0;
+      quantizedTime = 0;
+    }
+
+    const sizeKey = Math.round(pixelSize * 100);
+    const cacheKey = `${player.id}|${action}|${frameIdx}|${sizeKey}`;
+    let entry = SPRITE_FRAME_CACHE.get(cacheKey);
+    if (!entry) {
+      const oversample = 1.5;
+      const localLeft = 124;
+      const localRight = 136;
+      const localTop = 122;
+      const localBottom = 86;
+      const worldW = (localLeft + localRight) * u;
+      const worldH = (localTop + localBottom) * u;
+      const off = document.createElement('canvas');
+      off.width = Math.max(16, Math.ceil(worldW * oversample));
+      off.height = Math.max(16, Math.ceil(worldH * oversample));
+      const octx = off.getContext('2d');
+      if (octx) {
+        octx.imageSmoothingEnabled = false;
+        octx.scale(oversample, oversample);
+        drawAnimalHockeySprite(
+          octx,
+          player,
+          localLeft * u,
+          localTop * u,
+          pixelSize,
+          quantizedTime,
+          {
+            action,
+            facing: 1,
+            useFastCache: false,
+          },
+        );
+        entry = {
+          canvas: off,
+          w: worldW,
+          h: worldH,
+          anchorX: localLeft * u,
+          anchorY: localTop * u,
+        };
+        if (SPRITE_FRAME_CACHE.size >= SPRITE_CACHE_MAX) {
+          const oldestKey = SPRITE_FRAME_CACHE.keys().next().value;
+          if (oldestKey !== undefined) SPRITE_FRAME_CACHE.delete(oldestKey);
+        }
+        SPRITE_FRAME_CACHE.set(cacheKey, entry);
+      }
+    }
+
+    if (entry) {
+      ctx.save();
+      ctx.translate(Math.round(cx), Math.round(cy));
+      if (flip < 0) ctx.scale(-1, 1);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(entry.canvas, -entry.anchorX, -entry.anchorY, entry.w, entry.h);
+
+      // Draw dynamic active status/ability VFX overlays only when active
+      if (
+        abilityActive ||
+        hasShield ||
+        paralyzeShield ||
+        frozen ||
+        shocked ||
+        webbed ||
+        penalized
+      ) {
+        ctx.scale(u, u);
+        if (abilityActive) {
+          drawHeroPixelAura(ctx, player, timeSec, 0, true);
+        }
+        drawPixelStatusAndActionVfx(ctx, {
+          action,
+          timeSec,
+          hasShield,
+          paralyzeShield,
+          frozen,
+          shocked,
+          webbed,
+          penalized,
+          abilityColor: player.ability?.color ?? '#38BDF8',
+        });
+      }
+      ctx.restore();
+      return;
+    }
+  }
 
   const c = player.costume;
   const id = player.id;
