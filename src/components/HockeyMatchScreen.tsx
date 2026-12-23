@@ -318,17 +318,218 @@ export function HockeyMatchScreen({
     const step = TUTORIAL_STEPS[nextIdx];
     const sim = simRef.current;
     if (sim && step) {
-      if (step.id === 'ability') {
-        const ctrl = sim.skaters.find((s) => s.id === sim.controlledId);
-        if (ctrl && !ctrl.data.isGoalkeeper) {
-          ctrl.abilityCharge = 100;
+      const now = performance.now();
+      const makeSkater = (
+        id: string,
+        data: AnimalPlayer,
+        team: 'player' | 'ai',
+        slotIdx: number,
+        x: number,
+        y: number,
+        facing: 1 | -1,
+        abilityCharge = 35,
+      ): SkaterEntity => ({
+        id,
+        data,
+        team,
+        slotIdx,
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        facing,
+        homeX: x,
+        homeY: y,
+        stamina: 100,
+        abilityCharge,
+        abilityUntil: 0,
+        shieldUntil: 0,
+        paralyzeShieldUntil: 0,
+        frozenUntil: 0,
+        shockedUntil: 0,
+        webbedUntil: 0,
+        stunUntil: 0,
+        tackleUntil: 0,
+        tackleCooldownUntil: 0,
+        tackleDirX: facing,
+        tackleDirY: 0,
+        tackleHitDone: false,
+        shootAnimUntil: 0,
+        diveUntil: 0,
+        gkHoldSince: 0,
+        penalizedUntil: 0,
+        pickupLockUntil: 0,
+        receivedCrossUntil: 0,
+        lastMissedShotAt: 0,
+        warnings: 0,
+      });
+
+      const burstAt = (x: number, y: number, color: string) => {
+        sim.activeVfx.push({
+          kind: 'ring',
+          x,
+          y,
+          color,
+          radius: 95,
+          createdAt: now,
+          expiresAt: now + 650,
+        });
+        for (let i = 0; i < 16; i++) {
+          const ang = (Math.PI * 2 * i) / 16 + Math.random() * 0.3;
+          const spd = 90 + Math.random() * 120;
+          sim.particles.push({
+            x,
+            y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            life: 0.55 + Math.random() * 0.25,
+            maxLife: 0.8,
+            color,
+            size: 4 + Math.random() * 3,
+          });
         }
+      };
+
+      const ctrl =
+        sim.skaters.find((s) => s.id === sim.controlledId && !s.data.isGoalkeeper) ??
+        sim.skaters.find((s) => s.team === 'player' && !s.data.isGoalkeeper);
+
+      const ensureTeammate = () => {
+        const already = sim.skaters.filter((s) => s.team === 'player' && !s.data.isGoalkeeper);
+        if (already.length >= 2) return already[1];
+        const existingDataIds = new Set(already.map((s) => s.data.id));
+        const mateData =
+          playerTeam.find((p) => !p.isGoalkeeper && !existingDataIds.has(p.id)) ??
+          playerTeam[2] ??
+          playerTeam[1];
+        if (!mateData) return null;
+        const slotIdx = Math.max(1, playerTeam.findIndex((p) => p.id === mateData.id));
+        const spawnX = Math.max(
+          FIELD_LEFT + 220,
+          Math.min(FIELD_RIGHT - 180, (ctrl?.x ?? WORLD_W / 2 - 120) + 220),
+        );
+        const spawnY = Math.max(
+          FIELD_TOP + 110,
+          Math.min(FIELD_BOTTOM - 110, (ctrl?.y ?? WORLD_H / 2) + ((ctrl?.y ?? WORLD_H / 2) > WORLD_H / 2 ? -95 : 95)),
+        );
+        const mate = makeSkater(`p-tut-mate-${mateData.id}`, mateData, 'player', slotIdx, spawnX, spawnY, 1, 50);
+        sim.skaters.push(mate);
+        burstAt(spawnX, spawnY, '#38BDF8');
+        soundEngine.playAbility();
+        return mate;
+      };
+
+      const ensureOwnGk = () => {
+        const existing = sim.skaters.find((s) => s.team === 'player' && s.data.isGoalkeeper);
+        if (existing) return existing;
+        const gkData = playerTeam.find((p) => p.isGoalkeeper) ?? playerTeam[0];
+        if (!gkData) return null;
+        const gk = makeSkater(`p-tut-gk-${gkData.id}`, gkData, 'player', 0, GOAL_LINE_LEFT + 72, WORLD_H / 2, 1, 0);
+        clampGoalkeeperToArea(gk, sim.playerSide);
+        gk.homeX = gk.x;
+        gk.homeY = gk.y;
+        sim.skaters.push(gk);
+        burstAt(gk.x, gk.y, '#FACC15');
+        soundEngine.playAbility();
+        return gk;
+      };
+
+      const ensureOneRival = () => {
+        const existing = sim.skaters.find((s) => s.team === 'ai' && !s.data.isGoalkeeper);
+        if (existing) return existing;
+        const rivalData = aiTeam.find((p) => !p.isGoalkeeper) ?? aiTeam[1] ?? aiTeam[0];
+        if (!rivalData) return null;
+        const slotIdx = Math.max(1, aiTeam.findIndex((p) => p.id === rivalData.id));
+        const spawnX = Math.max(
+          FIELD_LEFT + 260,
+          Math.min(FIELD_RIGHT - 190, (ctrl?.x ?? WORLD_W / 2 - 100) + 210),
+        );
+        const spawnY = WORLD_H / 2;
+        const rival = makeSkater(`ai-tut-1-${rivalData.id}`, rivalData, 'ai', slotIdx, spawnX, spawnY, -1, 15);
+        sim.skaters.push(rival);
+        burstAt(spawnX, spawnY, '#10B981');
+        soundEngine.playWhistle();
+        return rival;
+      };
+
+      const ensureRivalGk = () => {
+        const existing = sim.skaters.find((s) => s.team === 'ai' && s.data.isGoalkeeper);
+        if (existing) return existing;
+        const gkData = aiTeam.find((p) => p.isGoalkeeper) ?? aiTeam[0];
+        if (!gkData) return null;
+        const gk = makeSkater(`ai-tut-gk-${gkData.id}`, gkData, 'ai', 0, GOAL_LINE_RIGHT - 72, WORLD_H / 2, -1, 0);
+        clampGoalkeeperToArea(gk, sim.playerSide);
+        gk.homeX = gk.x;
+        gk.homeY = gk.y;
+        sim.skaters.push(gk);
+        burstAt(gk.x, gk.y, '#F43F5E');
+        soundEngine.playAbility();
+        return gk;
+      };
+
+      if (step.id === 'pickup') {
+        const px = Math.max(
+          FIELD_LEFT + 180,
+          Math.min(FIELD_RIGHT - 180, (ctrl?.x ?? WORLD_W / 2 - 140) + 185),
+        );
+        const py = WORLD_H / 2;
+        sim.puck.ownerId = null;
+        sim.puck.x = px;
+        sim.puck.y = py;
+        sim.puck.z = 0;
+        sim.puck.vx = 0;
+        sim.puck.vy = 0;
+        sim.puck.vz = 0;
+        burstAt(px, py, '#38BDF8');
+      } else if (step.id === 'pass') {
+        ensureTeammate();
+        if (ctrl) {
+          sim.puck.ownerId = ctrl.id;
+          sim.puck.x = ctrl.x + ctrl.facing * 24;
+          sim.puck.y = ctrl.y + 10;
+          sim.puck.z = 0;
+          sim.puck.vx = 0;
+          sim.puck.vy = 0;
+          sim.puck.vz = 0;
+        }
+      } else if (step.id === 'lob') {
+        ensureTeammate();
+        if (ctrl && !sim.puck.ownerId) {
+          sim.puck.ownerId = ctrl.id;
+        }
+      } else if (step.id === 'switch_gk') {
+        ensureTeammate();
+        ensureOwnGk();
+      } else if (step.id === 'tackle') {
+        ensureTeammate();
+        ensureOwnGk();
+        const rival = ensureOneRival();
+        if (rival) {
+          sim.puck.ownerId = rival.id;
+          sim.puck.x = rival.x - 24;
+          sim.puck.y = rival.y + 10;
+          sim.puck.z = 0;
+          sim.puck.vx = 0;
+          sim.puck.vy = 0;
+          sim.puck.vz = 0;
+        }
+      } else if (step.id === 'set_pieces') {
+        ensureTeammate();
+        ensureOwnGk();
+        ensureOneRival();
+      } else if (step.id === 'ability') {
+        ensureTeammate();
+        ensureOwnGk();
+        ensureOneRival();
         for (const s of sim.skaters) {
           if (s.team === 'player' && !s.data.isGoalkeeper) {
             s.abilityCharge = 100;
           }
         }
       } else if (step.id === 'cards_double') {
+        ensureTeammate();
+        ensureOwnGk();
+        ensureOneRival();
         playerCardUsedRef.current = false;
         setPlayerCardUsed(false);
         if (!playerCardRef.current) {
@@ -336,20 +537,64 @@ export function HockeyMatchScreen({
           playerCardRef.current = demoCard;
           setPlayerCard(demoCard);
         }
-      } else if (step.id === 'score_goal' || step.id === 'shoot_pass') {
-        const ctrl = sim.skaters.find((s) => s.id === sim.controlledId && !s.data.isGoalkeeper);
+      } else if (step.id === 'score_goal') {
+        ensureTeammate();
+        ensureOwnGk();
+        ensureOneRival();
+        ensureRivalGk();
         if (ctrl) {
+          ctrl.x = WORLD_W / 2 - 40;
+          ctrl.y = WORLD_H / 2;
+          ctrl.vx = 0;
+          ctrl.vy = 0;
+          ctrl.facing = 1;
+          sim.controlledId = ctrl.id;
           sim.puck.ownerId = ctrl.id;
-          sim.puck.x = ctrl.x + ctrl.facing * 26;
+          sim.puck.x = ctrl.x + 26;
           sim.puck.y = ctrl.y;
           sim.puck.z = 0;
           sim.puck.vx = 0;
           sim.puck.vy = 0;
           sim.puck.vz = 0;
+          burstAt(ctrl.x, ctrl.y, '#FACC15');
         }
+      } else if (step.id === 'progression_final') {
+        // Fill remaining 5v5 squads for the finale celebration!
+        const playerSlots: Array<[number, number]> = [
+          [GOAL_LINE_LEFT + 72, WORLD_H / 2],
+          [WORLD_W / 2 - 280, WORLD_H / 2 - 140],
+          [WORLD_W / 2 - 280, WORLD_H / 2 + 140],
+          [WORLD_W / 2 - 120, WORLD_H / 2 - 90],
+          [WORLD_W / 2 - 120, WORLD_H / 2 + 90],
+        ];
+        const aiSlots: Array<[number, number]> = [
+          [GOAL_LINE_RIGHT - 72, WORLD_H / 2],
+          [WORLD_W / 2 + 280, WORLD_H / 2 - 140],
+          [WORLD_W / 2 + 280, WORLD_H / 2 + 140],
+          [WORLD_W / 2 + 120, WORLD_H / 2 - 90],
+          [WORLD_W / 2 + 120, WORLD_H / 2 + 90],
+        ];
+        const existingPlayerIds = new Set(sim.skaters.filter((s) => s.team === 'player').map((s) => s.data.id));
+        playerTeam.forEach((p, idx) => {
+          if (existingPlayerIds.has(p.id)) return;
+          const [px, py] = playerSlots[idx] ?? [WORLD_W / 2 - 180, WORLD_H / 2];
+          const sk = makeSkater(`p-tut-full-${idx}-${p.id}`, p, 'player', idx, px, py, 1, 80);
+          if (p.isGoalkeeper) clampGoalkeeperToArea(sk, sim.playerSide);
+          sim.skaters.push(sk);
+          burstAt(sk.x, sk.y, '#38BDF8');
+        });
+        const existingAiIds = new Set(sim.skaters.filter((s) => s.team === 'ai').map((s) => s.data.id));
+        aiTeam.forEach((p, idx) => {
+          if (existingAiIds.has(p.id)) return;
+          const [ax, ay] = aiSlots[idx] ?? [WORLD_W / 2 + 180, WORLD_H / 2];
+          const sk = makeSkater(`ai-tut-full-${idx}-${p.id}`, p, 'ai', idx, ax, ay, -1, 30);
+          if (p.isGoalkeeper) clampGoalkeeperToArea(sk, sim.playerSide);
+          sim.skaters.push(sk);
+          burstAt(sk.x, sk.y, '#10B981');
+        });
       }
     }
-  }, [finishTutorialNow]);
+  }, [finishTutorialNow, playerTeam, aiTeam]);
 
   const notifyTutorialAction = useCallback(
     (action: TutorialActionType) => {
@@ -698,12 +943,12 @@ export function HockeyMatchScreen({
       const sim = simRef.current;
       if (!sim) return;
       const aiSide = side === 'left' ? 'right' : 'left';
-      if (isTraining) {
+      if (isTraining || (isTutorial && sim.skaters.length === 1)) {
         const solo = sim.skaters[0];
         if (solo) {
-          solo.x = WORLD_W / 2 - 90;
+          solo.x = WORLD_W / 2 - 140;
           solo.y = WORLD_H / 2;
-          solo.homeX = WORLD_W / 2 - 90;
+          solo.homeX = WORLD_W / 2 - 140;
           solo.homeY = WORLD_H / 2;
           solo.vx = 0;
           solo.vy = 0;
@@ -711,7 +956,7 @@ export function HockeyMatchScreen({
           solo.stunUntil = 0;
           solo.tackleUntil = 0;
           solo.receivedCrossUntil = 0;
-          solo.abilityCharge = 100;
+          solo.abilityCharge = isTraining ? 100 : solo.abilityCharge;
         }
       } else {
         for (const s of sim.skaters) {
@@ -756,7 +1001,7 @@ export function HockeyMatchScreen({
       sim.goalFreezeUntil = 0;
       sim.goalBanner = null;
     },
-    [computeHomePositions, isTraining],
+    [computeHomePositions, isTraining, isTutorial],
   );
 
   // Initialize simulation once
@@ -764,24 +1009,26 @@ export function HockeyMatchScreen({
     const startSide: 'left' | 'right' = 'left';
     const skaters: SkaterEntity[] = [];
 
-    if (isTraining) {
-      // SOLO TRAINING MODE: Only 1 Avenger on the rink to practice shots & test custom controls!
+    if (isTraining || isTutorial) {
+      // SOLO START: Both Training & the initial steps of the Tutorial start with ONLY your 1 Avenger on the rink!
+      // In Tutorial mode, teammate, goalkeeper, rivals, and rival GK appear progressively step-by-step.
       const soloHero = playerTeam.find((p) => !p.isGoalkeeper) ?? playerTeam[0];
       if (soloHero) {
+        const startX = isTutorial ? WORLD_W / 2 - 140 : WORLD_W / 2 - 90;
         skaters.push({
           id: `p-solo-${soloHero.id}`,
           data: soloHero,
           team: 'player',
           slotIdx: 1,
-          x: WORLD_W / 2 - 90,
+          x: startX,
           y: WORLD_H / 2,
           vx: 0,
           vy: 0,
           facing: 1,
-          homeX: WORLD_W / 2 - 90,
+          homeX: startX,
           homeY: WORLD_H / 2,
           stamina: 100,
-          abilityCharge: 100,
+          abilityCharge: isTraining ? 100 : 35,
           abilityUntil: 0,
           shieldUntil: 0,
           paralyzeShieldUntil: 0,
@@ -1292,6 +1539,7 @@ export function HockeyMatchScreen({
       }
 
       if (shooter.team === 'player') {
+        notifyTutorialAction('pass');
         notifyTutorialAction('pass_or_shoot');
         if (clampedPower > 0.35 && !isSetPieceTaker) {
           sim.shotsTaken += 1;
@@ -4783,8 +5031,9 @@ export function HockeyMatchScreen({
               const outLeftEndline = !inGoalMouthY && puck.x < FIELD_LEFT - 6;
               const outRightEndline = !inGoalMouthY && puck.x > FIELD_RIGHT + 6;
 
-              if (isTraining) {
-                // In solo Training Mode, puck bounces cleanly off boards so practice never stops!
+              const bounceOffBoards = isTraining || isTutorial;
+              if (bounceOffBoards) {
+                // In Training & Tutorial modes, puck bounces cleanly off boards so step-by-step practice never locks!
                 if (puck.y < FIELD_TOP) {
                   puck.y = FIELD_TOP;
                   puck.vy = Math.abs(puck.vy) * 0.72;
@@ -4805,11 +5054,11 @@ export function HockeyMatchScreen({
                 }
               }
 
-              if (!isTraining && outTopOrBottom) {
+              if (!bounceOffBoards && outTopOrBottom) {
                 const takingTeam: 'player' | 'ai' =
                   puck.lastTouchTeam === 'player' ? 'ai' : 'player';
                 triggerSetPiece('throw_in', takingTeam, puck.x, puck.y);
-              } else if (!isTraining && outLeftEndline) {
+              } else if (!bounceOffBoards && outLeftEndline) {
                 const defendingTeam: 'player' | 'ai' =
                   sim.playerSide === 'left' ? 'player' : 'ai';
                 const attackingTeam: 'player' | 'ai' =
@@ -4819,7 +5068,7 @@ export function HockeyMatchScreen({
                 } else {
                   triggerSetPiece('goal_kick', defendingTeam, FIELD_LEFT, WORLD_H / 2);
                 }
-              } else if (!isTraining && outRightEndline) {
+              } else if (!bounceOffBoards && outRightEndline) {
                 const defendingTeam: 'player' | 'ai' =
                   sim.playerSide === 'right' ? 'player' : 'ai';
                 const attackingTeam: 'player' | 'ai' =
@@ -4906,6 +5155,12 @@ export function HockeyMatchScreen({
                       puck.vz = 0;
                       puck.shotWasCutback = false;
                       if (s.data.isGoalkeeper) s.gkHoldSince = now;
+                      if (s.team === 'player') {
+                        notifyTutorialAction('pickup');
+                        if (puck.passFromTeam === 'player') {
+                          notifyTutorialAction('pass');
+                        }
+                      }
                       // Immediately switch player control on pickup (including when GK catches the puck!)
                       if (s.team === 'player' && sim.controlledId !== s.id) {
                         sim.controlledId = s.id;

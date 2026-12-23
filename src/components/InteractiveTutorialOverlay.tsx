@@ -6,7 +6,9 @@ import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 
 export type TutorialActionType =
   | 'move'
+  | 'pickup'
   | 'sprint'
+  | 'pass'
   | 'pass_or_shoot'
   | 'lob'
   | 'tackle'
@@ -31,126 +33,137 @@ export const TUTORIAL_STEPS: TutorialStepDef[] = [
     speaker: 'thor',
     title: '¡Saludos, nuevo Vengador!',
     touchText:
-      '¡Por Asgard! Bienvenido a Avengers Hockey 5v5. Gana el equipo que marque 3 goles primero o lidere al acabar los 2 tiempos (3:00). ¡Vamos a practicar en el hielo!',
+      '¡Por Asgard! Bienvenido a Avengers Hockey. Vamos paso a paso: al principio estás TÚ SOLO en la pista para practicar tranquilo. ¡Los compañeros y rivales irán apareciendo cuando los necesites!',
     pcText:
-      '¡Por Asgard! Bienvenido a Avengers Hockey 5v5. Gana el equipo que marque 3 goles primero o lidere al acabar los 2 tiempos (3:00). ¡Vamos a practicar en el hielo!',
+      '¡Por Asgard! Bienvenido a Avengers Hockey. Vamos paso a paso: al principio estás TÚ SOLO en la pista para practicar tranquilo. ¡Los compañeros y rivales irán apareciendo cuando los necesites!',
   },
   {
     id: 'move',
     speaker: 'doom',
-    title: 'Patinaje de precisión',
+    title: 'Paso 1: Patinar por el hielo',
     touchText:
-      '¡Doom te enseñará a dominar esta pista! Desliza tu dedo en el lado IZQUIERDO de la pantalla para mover a tu Vengador con el joystick virtual.',
+      '¡Doom te enseñará a dominar esta pista! Desliza tu dedo por el lado IZQUIERDO de la pantalla para mover a tu Vengador con el joystick virtual.',
     pcText:
-      '¡Doom te enseñará a dominar esta pista! Usa las teclas W A S D o las Flechas para patinar por el hielo con absoluta precisión.',
+      '¡Doom te enseñará a dominar esta pista! Usa las teclas W A S D o las Flechas para patinar libremente por el hielo.',
     missionLabel: 'Patina por el hielo con tu Vengador',
     requiredAction: 'move',
   },
   {
-    id: 'sprint',
+    id: 'pickup',
     speaker: 'thor',
-    title: 'Velocidad del Trueno (Sprint)',
+    title: 'Paso 2: Coger el disco',
     touchText:
-      '¡Bien patinado! Mantén pulsado el botón SPRINT para acelerar al máximo. Vigila tu barra de energía verde: cuando sueltas Sprint, se recarga sola.',
+      '¡Bien patinado! Ahora acércate al disco que brilla en el hielo para recogerlo automáticamente con tu stick.',
     pcText:
-      '¡Bien patinado! Mantén pulsada la tecla SHIFT (o el botón SPRINT) para acelerar al máximo. Vigila tu barra de energía verde: se recarga al soltar.',
-    missionLabel: 'Pulsa SPRINT mientras te mueves',
+      '¡Bien patinado! Ahora patina hacia el disco que brilla en el hielo para recogerlo automáticamente con tu stick.',
+    missionLabel: 'Acércate al disco y cógelo',
+    requiredAction: 'pickup',
+  },
+  {
+    id: 'sprint',
+    speaker: 'doom',
+    title: 'Paso 3: Velocidad (SPRINT)',
+    touchText:
+      '¡Excelente! Mantén pulsado el botón SPRINT mientras te mueves para patinar mucho más rápido. Vigila tu barra de energía verde: cuando sueltas, se recarga sola.',
+    pcText:
+      '¡Excelente! Mantén pulsada la tecla SHIFT (o el botón SPRINT) mientras te mueves para acelerar al máximo. Vigila tu barra verde de energía: se recarga al soltar.',
+    missionLabel: 'Pulsa SPRINT mientras patinas',
     requiredAction: 'sprint',
   },
   {
-    id: 'shoot_pass',
-    speaker: 'doom',
-    title: 'Pasar y Tirar el disco',
+    id: 'pass',
+    speaker: 'thor',
+    title: 'Paso 4: ¡Aparece un compañero!',
     touchText:
-      'Con el disco en tu poder, arrastra en el lado DERECHO para apuntar y suelta: un toque corto hace un PASE rápido, y mantener cargado dispara un TIRO potente.',
+      '¡Mira el hielo! Ha aparecido un compañero. Con el disco en tu stick, arrastra en el lado DERECHO apuntando hacia él y haz un toque corto para PASÁRSELO. (Mantener cargado hace un tiro potente).',
     pcText:
-      'Con el disco en tu poder, mantén CLIC IZQUIERDO hacia donde apuntes y suelta: un toque corto hace un PASE rápido y mantener cargado lanza un TIRO potente.',
-    missionLabel: 'Coge el disco y haz un pase o tiro',
-    requiredAction: 'pass_or_shoot',
+      '¡Mira el hielo! Ha aparecido un compañero. Con el disco en tu stick, apunta hacia él y haz un CLIC IZQUIERDO corto (o tecla J) para PASÁRSELO. (Mantener cargado hace un tiro potente).',
+    missionLabel: 'Pasa el disco a tu compañero',
+    requiredAction: 'pass',
   },
   {
     id: 'lob',
-    speaker: 'thor',
-    title: '¡Elevar el disco por el aire!',
+    speaker: 'doom',
+    title: 'Paso 5: Elevar el disco',
     touchText:
-      '¿Un rival bloquea el hielo? Pulsa el botón ELEVAR antes de tirar para lanzar el disco por los aires y superar defensas y porteros.',
+      '¡Buen pase! Si alguien te bloquea el hielo, pulsa el botón ELEVAR antes de tirar para lanzar el disco por los aires por encima de defensas y porteros.',
     pcText:
-      '¿Un rival bloquea el hielo? Pulsa la tecla K (o el botón ELEVAR) para activar el tiro elevado y lanzar el disco por encima de defensas y porteros.',
+      '¡Buen pase! Si alguien te bloquea el hielo, pulsa la tecla K (o el botón ELEVAR) antes de tirar para lanzar el disco por los aires por encima de defensas y porteros.',
     missionLabel: 'Pulsa el botón ELEVAR',
     requiredAction: 'lob',
   },
   {
-    id: 'tackle',
-    speaker: 'doom',
-    title: 'Entradas (RACHA) y el Árbitro',
-    touchText:
-      'Para quitar el disco pulsa RACHA y harás una entrada deslizante. ¡Ojo! Si golpeas por detrás o contra la valla, el Árbitro pitará FALTA y penalizará a tu jugador.',
-    pcText:
-      'Para quitar el disco pulsa ESPACIO (o el botón RACHA) y harás una entrada deslizante. ¡Cuidado! Golpear por detrás o contra la valla provoca FALTA del Árbitro.',
-    missionLabel: 'Haz una entrada con RACHA',
-    requiredAction: 'tackle',
-  },
-  {
     id: 'switch_gk',
     speaker: 'thor',
-    title: 'Cambiar de héroe y Porteros',
+    title: 'Paso 6: Portero y CAMBIAR',
     touchText:
-      'Pulsa CAMBIAR para pasar el control al Vengador más cercano al disco. Recuerda: los Porteros NUNCA pueden salir de su área y sus estadísticas dependen de su rareza.',
+      '¡Tu PORTERO ya está en tu portería! Recuerda: los porteros NUNCA pueden salir de su área y sus stats son fijas por rareza. Ahora pulsa CAMBIAR para pasar el control a tu compañero.',
     pcText:
-      'Pulsa TAB o C (o el botón CAMBIAR) para controlar al Vengador más cercano al disco. Los Porteros NUNCA salen de su área y sus stats son fijas por rareza.',
+      '¡Tu PORTERO ya está en tu portería! Recuerda: los porteros NUNCA salen de su área y sus stats son fijas por rareza. Pulsa TAB o C (o CAMBIAR) para cambiar de Vengador.',
     missionLabel: 'Cambia de Vengador con CAMBIAR',
     requiredAction: 'switch',
   },
   {
-    id: 'set_pieces',
+    id: 'tackle',
     speaker: 'doom',
-    title: 'Balones Parados y Penaltis',
+    title: 'Paso 7: ¡Aparece un rival! (RACHA)',
     touchText:
-      'En saques de banda, córner, puerta o falta, el balón queda parado y DEBES pasar a un compañero sin moverte. En penaltis, apunta a una esquina o desliza para parar.',
+      '¡Ha entrado un rival con el disco! Pulsa RACHA para lanzarte en una entrada deslizante y robárselo. ¡Ojo! Golpear por detrás o contra la valla hará que el Árbitro pite FALTA.',
     pcText:
-      'En saques de banda, córner, puerta o falta, el balón queda parado y DEBES pasar a un compañero sin moverte. En penaltis, apunta a una esquina o usa ↑/↓ para parar.',
+      '¡Ha entrado un rival con el disco! Pulsa ESPACIO (o RACHA) para hacer una entrada deslizante y robárselo. ¡Cuidado! Golpear por detrás o contra la valla provoca FALTA del Árbitro.',
+    missionLabel: 'Haz una entrada con RACHA',
+    requiredAction: 'tackle',
+  },
+  {
+    id: 'set_pieces',
+    speaker: 'thor',
+    title: 'Paso 8: Balones Parados y Penaltis',
+    touchText:
+      'En partidos reales, si el disco sale (saque de banda, córner, puerta o falta) queda parado y DEBES pasar a un compañero sin moverte. En penaltis, apunta a una esquina o desliza para parar.',
+    pcText:
+      'En partidos reales, si el disco sale (saque de banda, córner, puerta o falta) queda parado y DEBES pasar a un compañero sin moverte. En penaltis, apunta a una esquina o usa ↑/↓ para parar.',
   },
   {
     id: 'ability',
-    speaker: 'thor',
-    title: '¡Desata tu Superpoder!',
+    speaker: 'doom',
+    title: 'Paso 9: ¡Desata tu Superpoder!',
     touchText:
-      'Al pasar, tirar y robar llenas tu barra de PODER al 100%. ¡Te la he cargado ahora mismo! Pulsa el botón de Habilidad para lanzar el superpoder único de tu Vengador.',
+      'Al pasar, tirar y robar llenas tu barra de PODER al 100%. ¡Te la he recargado ahora mismo! Pulsa el botón de Habilidad para activar el poder único de tu Vengador.',
     pcText:
-      'Al pasar, tirar y robar llenas tu barra de PODER al 100%. ¡Te la he cargado ahora mismo! Pulsa Q o E (o el botón de Habilidad) para desatar tu superpoder.',
+      'Al pasar, tirar y robar llenas tu barra de PODER al 100%. ¡Te la he recargado ahora mismo! Pulsa Q o E (o el botón de Habilidad) para activar tu superpoder.',
     missionLabel: 'Activa tu Superpoder al 100%',
     requiredAction: 'ability',
   },
   {
     id: 'cards_double',
-    speaker: 'doom',
-    title: 'Cartas Modificadoras y Goles x2',
+    speaker: 'thor',
+    title: 'Paso 10: Cartas y Goles x2',
     touchText:
-      'Antes de cada partido contra la IA eliges 1 de 3 CARTAS secretas. ¡Pulsa el botón CARTA arriba a la izquierda para probarla! Y recuerda: en los últimos 30s, Thor activa GOLES x2.',
+      'Antes de cada partido contra la IA eliges 1 de 3 CARTAS secretas. ¡Pulsa el botón CARTA arriba a la izquierda para probarla! Y recuerda: en los últimos 30 segundos activo GOLES x2.',
     pcText:
-      'Antes de cada partido contra la IA eliges 1 de 3 CARTAS secretas. ¡Pulsa R (o el botón CARTA arriba a la izquierda) para probarla! Y en los últimos 30s, Thor activa GOLES x2.',
+      'Antes de cada partido contra la IA eliges 1 de 3 CARTAS secretas. ¡Pulsa R (o el botón CARTA arriba a la izquierda) para probarla! Y en los últimos 30 segundos activo GOLES x2.',
     missionLabel: 'Activa tu CARTA modificadora',
     requiredAction: 'card',
   },
   {
     id: 'score_goal',
-    speaker: 'thor',
-    title: '¡Hora de marcar un gol!',
+    speaker: 'doom',
+    title: 'Paso 11: ¡Portero rival y a por el GOL!',
     touchText:
-      '¡Demuestra que eres digno del Mjölnir! Lleva el disco hacia la portería derecha, carga el disparo y mete un gol.',
+      '¡Ahora ha aparecido el portero rival! Lleva el disco hacia la portería derecha, mantén arrastrado el lado DERECHO para cargar un tiro potente y mete tu primer gol.',
     pcText:
-      '¡Demuestra que eres digno del Mjölnir! Lleva el disco hacia la portería derecha, apunta con Clic Izquierdo y mete un gol.',
-    missionLabel: 'Marca 1 gol en la portería rival',
+      '¡Ahora ha aparecido el portero rival! Lleva el disco hacia la portería derecha, mantén CLIC IZQUIERDO para cargar un tiro potente y mete tu primer gol.',
+    missionLabel: 'Marca 1 gol en la portería derecha',
     requiredAction: 'goal',
   },
   {
     id: 'progression_final',
-    speaker: 'doom',
-    title: 'Sobres, Trofeos y Modo Online',
+    speaker: 'thor',
+    title: '¡Listo para partidos 5v5!',
     touchText:
-      '¡Impresionante! En el Menú abre Sobres en la Tienda, sube Vengadores a Nivel 10 MAX, gana copas en el Camino Global y compite ONLINE 1v1 (sin pausa) para subir rangos cada 50 copas. En Ajustes puedes mover tus botones.',
+      '¡Digno del Mjölnir! Los partidos son 5v5 al mejor de 3 goles o 2 tiempos (3:00). En el Menú abre Sobres, sube héroes a Nivel 10 MAX, avanza en Trofeos y juega ONLINE 1v1 (sin pausa) para subir rangos cada 50 copas. En Ajustes puedes mover tus botones.',
     pcText:
-      '¡Impresionante! En el Menú abre Sobres en la Tienda, sube Vengadores a Nivel 10 MAX, gana copas en el Camino Global y compite ONLINE 1v1 (sin pausa) para subir rangos cada 50 copas. En Ajustes puedes editar controles.',
+      '¡Digno del Mjölnir! Los partidos son 5v5 al mejor de 3 goles o 2 tiempos (3:00). En el Menú abre Sobres, sube héroes a Nivel 10 MAX, avanza en Trofeos y juega ONLINE 1v1 (sin pausa) para subir rangos cada 50 copas. En Ajustes puedes editar controles.',
   },
 ];
 
