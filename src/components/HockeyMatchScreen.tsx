@@ -30,6 +30,7 @@ import type {
   AnimalPlayer,
   ControlButtonId,
   ControlsLayout,
+  HeroMatchContribution,
   LineupSlot,
   MatchSummaryData,
   OnlineMatchSession,
@@ -523,6 +524,8 @@ export function HockeyMatchScreen({
     playerPossessionTicks: number;
     totalPossessionTicks: number;
     goalScorers: Array<{ playerName: string; team: 'player' | 'ai'; clock: string }>;
+    heroStats: Record<string, { goals: number; shots: number; tackles: number; abilities: number; saves: number }>;
+    lastGuestPuckCharId: string | null;
     finished: boolean;
     paused: boolean;
     halftimeOpen: boolean;
@@ -868,6 +871,8 @@ export function HockeyMatchScreen({
       playerPossessionTicks: 0,
       totalPossessionTicks: 0,
       goalScorers: [],
+      heroStats: {},
+      lastGuestPuckCharId: null,
       finished: false,
       paused: !isTraining && !isOnline,
       halftimeOpen: false,
@@ -1037,6 +1042,10 @@ export function HockeyMatchScreen({
             expiresAt: doneNow + 3600,
           };
         } else {
+          const tStat =
+            sim.heroStats[tackler.data.id] ??
+            (sim.heroStats[tackler.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+          tStat.tackles += 1;
           if (tackler.team === 'player') {
             sim.cleanTackles += 1;
             tackler.abilityCharge = Math.min(100, tackler.abilityCharge + 18);
@@ -1163,6 +1172,13 @@ export function HockeyMatchScreen({
 
       shooter.pickupLockUntil = now + (hasGhostPuck ? 160 : 300);
       shooter.shootAnimUntil = now + 260;
+
+      if (clampedPower > 0.35 && !isSetPieceTaker) {
+        const sStat =
+          sim.heroStats[shooter.data.id] ??
+          (sim.heroStats[shooter.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+        sStat.shots += 1;
+      }
 
       if (shooter.team === 'player') {
         if (clampedPower > 0.35 && !isSetPieceTaker) {
@@ -1297,6 +1313,10 @@ export function HockeyMatchScreen({
       const ab = skater.data.ability;
       skater.abilityCharge = 0;
       skater.abilityUntil = now + ab.durationMs;
+      const abStat =
+        sim.heroStats[skater.data.id] ??
+        (sim.heroStats[skater.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+      abStat.abilities += 1;
       if (skater.team === 'player') sim.abilitiesUsed += 1;
 
       soundEngine.playAbility();
@@ -2461,6 +2481,19 @@ export function HockeyMatchScreen({
           ? Math.round((sim.playerPossessionTicks / sim.totalPossessionTicks) * 100)
           : 50;
 
+      const heroContributions: HeroMatchContribution[] = mySquad.map((char) => {
+        const st = sim?.heroStats[char.id];
+        return {
+          playerId: char.id,
+          goals: st?.goals ?? 0,
+          shots: st?.shots ?? 0,
+          tackles: st?.tackles ?? 0,
+          abilities: st?.abilities ?? 0,
+          saves: st?.saves ?? 0,
+          isGoalkeeper: char.isGoalkeeper,
+        };
+      });
+
       onFinishMatch({
         playerGoals: myGoals,
         aiGoals: oppGoals,
@@ -2473,6 +2506,7 @@ export function HockeyMatchScreen({
         abilitiesUsed: sim?.abilitiesUsed ?? 0,
         possessionPct: isOnlineHost ? poss : 100 - poss,
         goalScorers: sim?.goalScorers ?? [],
+        heroContributions,
         coinsEarned,
         isOnline: true,
         opponentName: onlineSession.opponent.username,
@@ -2535,6 +2569,7 @@ export function HockeyMatchScreen({
         const sim = simRef.current;
         if (!sim) return;
         const now = performance.now();
+        const prevGuestGoals = sim.aiGoals;
         sim.clockSec = snap.clk;
         sim.half = snap.h;
         sim.playerSide = snap.ps;
@@ -2542,6 +2577,29 @@ export function HockeyMatchScreen({
         sim.aiGoals = snap.sg;
         sim.controlledId = snap.ch;
         sim.remoteControlledId = snap.cg;
+        if (snap.pk.ow) {
+          const ownerSkater = sim.skaters.find((sk) => sk.id === snap.pk.ow);
+          if (ownerSkater && ownerSkater.team === 'ai') {
+            sim.lastGuestPuckCharId = ownerSkater.data.id;
+            if (ownerSkater.data.isGoalkeeper && snap.ev?.sfx === 'tackle') {
+              const gkSt =
+                sim.heroStats[ownerSkater.data.id] ??
+                (sim.heroStats[ownerSkater.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+              gkSt.saves += 1;
+            }
+          }
+        }
+        if (snap.sg > prevGuestGoals) {
+          const deltaGoals = snap.sg - prevGuestGoals;
+          const activeGuest = sim.skaters.find((sk) => sk.id === snap.cg);
+          const scorerId = sim.lastGuestPuckCharId ?? activeGuest?.data.id ?? aiTeam[aiTeam.length - 1]?.id;
+          if (scorerId) {
+            const gSt =
+              sim.heroStats[scorerId] ??
+              (sim.heroStats[scorerId] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+            gSt.goals += deltaGoals;
+          }
+        }
         sim.goalFreezeUntil = snap.gf > 0 ? now + snap.gf : 0;
         sim.onlineHalftimeUntil = snap.ht > 0 ? now + snap.ht : 0;
         if (snap.sp) {
@@ -2819,6 +2877,19 @@ export function HockeyMatchScreen({
             ? Math.round((curSim.playerPossessionTicks / curSim.totalPossessionTicks) * 100)
             : 50;
 
+        const heroContributions: HeroMatchContribution[] = playerTeam.map((char) => {
+          const st = curSim.heroStats[char.id];
+          return {
+            playerId: char.id,
+            goals: st?.goals ?? 0,
+            shots: st?.shots ?? 0,
+            tackles: st?.tackles ?? 0,
+            abilities: st?.abilities ?? 0,
+            saves: st?.saves ?? 0,
+            isGoalkeeper: char.isGoalkeeper,
+          };
+        });
+
         onFinishMatch({
           playerGoals: curSim.playerGoals,
           aiGoals: curSim.aiGoals,
@@ -2831,6 +2902,7 @@ export function HockeyMatchScreen({
           abilitiesUsed: curSim.abilitiesUsed,
           possessionPct: poss,
           goalScorers: curSim.goalScorers,
+          heroContributions,
           coinsEarned,
         });
       };
@@ -4388,9 +4460,15 @@ export function HockeyMatchScreen({
                         touchedPuckFirst,
                         impactSpeedRatio,
                       );
-                    } else if (tackler.team === 'player') {
-                      sim.cleanTackles += 1;
-                      tackler.abilityCharge = Math.min(100, tackler.abilityCharge + 14);
+                    } else {
+                      const tStat =
+                        sim.heroStats[tackler.data.id] ??
+                        (sim.heroStats[tackler.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+                      tStat.tackles += 1;
+                      if (tackler.team === 'player') {
+                        sim.cleanTackles += 1;
+                        tackler.abilityCharge = Math.min(100, tackler.abilityCharge + 14);
+                      }
                     }
                   };
 
@@ -4527,6 +4605,16 @@ export function HockeyMatchScreen({
                   : scoringTeam === 'player'
                     ? playerTeam[0].name
                     : aiTeam[0].name;
+
+              const scoringSquad = scoringTeam === 'player' ? playerTeam : aiTeam;
+              const scorerChar =
+                scoringSquad.find((c) => c.name === scorerName) ?? scoringSquad[scoringSquad.length - 1];
+              if (scorerChar) {
+                const gStat =
+                  sim.heroStats[scorerChar.id] ??
+                  (sim.heroStats[scorerChar.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+                gStat.goals += pointsAwarded;
+              }
 
               sim.goalScorers.push({
                 playerName: pointsAwarded > 1 ? `${scorerName} (x${pointsAwarded})` : scorerName,

@@ -21,6 +21,9 @@ import {
   Loader2,
   Crown,
   ArrowUp,
+  Trophy,
+  ChevronRight,
+  Sparkles,
 } from 'lucide-react';
 import {
   ANIMALS,
@@ -33,8 +36,8 @@ import {
   pickAiTeamForDifficulty,
 } from './data/animals';
 import {
-  PLAYER_TITLE_BY_ID,
   getMotivationalGoogleMessage,
+  resolvePlayerTitle,
 } from './data/profileTitles';
 import {
   MAX_CHARACTER_LEVEL,
@@ -49,6 +52,15 @@ import {
   rollDailyFreeReward,
   withCharacterLevel,
 } from './game/progression';
+import {
+  GLOBAL_ROAD_STEP,
+  computeMatchTrophyOutcome,
+  countUnclaimedGlobalRewards,
+  countUnclaimedHeroRewards,
+  getNextGlobalMilestone,
+  type GlobalRoadMilestone,
+  type HeroRoadMilestone,
+} from './game/trophies';
 import type {
   AnimalPlayer,
   AppScreen,
@@ -67,7 +79,6 @@ import type {
 import {
   getDefaultControlsLayout,
   loadControlsLayout,
-  sanitizeControlsLayout,
   saveControlsLayout,
 } from './game/controlsLayout';
 import { auth } from './firebase';
@@ -88,6 +99,7 @@ import { PixelAnimalCanvas } from './components/PixelAnimalCanvas';
 import { PlayersScreen } from './components/PlayersScreen';
 import { LineupScreen } from './components/LineupScreen';
 import { ShopScreen } from './components/ShopScreen';
+import { GlobalTrophyRoadScreen } from './components/GlobalTrophyRoadScreen';
 import { PreMatchScreen } from './components/PreMatchScreen';
 import { HockeyMatchScreen } from './components/HockeyMatchScreen';
 import { PostMatchScreen } from './components/PostMatchScreen';
@@ -194,6 +206,58 @@ function loadGuestProgress(compact: boolean): { exists: boolean; state: Persiste
         typeof parsed.starterPackOpened === 'boolean'
           ? parsed.starterPackOpened
           : Boolean(rawLegacy);
+      const globalTrophies =
+        typeof parsed.globalTrophies === 'number' && parsed.globalTrophies >= 0
+          ? Math.floor(parsed.globalTrophies)
+          : 0;
+      const highestGlobalTrophies = Math.max(
+        globalTrophies,
+        typeof parsed.highestGlobalTrophies === 'number' && parsed.highestGlobalTrophies >= 0
+          ? Math.floor(parsed.highestGlobalTrophies)
+          : 0,
+      );
+      const heroTrophies: Record<string, number> = {};
+      if (parsed.heroTrophies && typeof parsed.heroTrophies === 'object') {
+        for (const [k, v] of Object.entries(parsed.heroTrophies)) {
+          if (ANIMAL_BY_ID[k] && typeof v === 'number' && v >= 0) {
+            heroTrophies[k] = Math.floor(v);
+          }
+        }
+      }
+      const claimedGlobalRewards = Array.isArray(parsed.claimedGlobalRewards)
+        ? Array.from(
+            new Set(
+              parsed.claimedGlobalRewards.filter(
+                (n): n is number => typeof n === 'number' && n >= 250 && n <= 100000,
+              ),
+            ),
+          )
+        : [];
+      const claimedHeroRewards: Record<string, number[]> = {};
+      if (parsed.claimedHeroRewards && typeof parsed.claimedHeroRewards === 'object') {
+        for (const [k, arr] of Object.entries(parsed.claimedHeroRewards)) {
+          if (ANIMAL_BY_ID[k] && Array.isArray(arr)) {
+            const valid = Array.from(
+              new Set(arr.filter((n): n is number => typeof n === 'number' && n >= 50 && n <= 1000)),
+            );
+            if (valid.length > 0) claimedHeroRewards[k] = valid;
+          }
+        }
+      }
+      const unlockedHeroTitles = Array.isArray(parsed.unlockedHeroTitles)
+        ? Array.from(
+            new Set(
+              parsed.unlockedHeroTitles.filter((s): s is string => typeof s === 'string'),
+            ),
+          )
+        : [];
+      const unlockedHeroAvatars = Array.isArray(parsed.unlockedHeroAvatars)
+        ? Array.from(
+            new Set(
+              parsed.unlockedHeroAvatars.filter((s): s is string => typeof s === 'string'),
+            ),
+          )
+        : [];
       return {
         exists: true,
         state: {
@@ -206,6 +270,13 @@ function loadGuestProgress(compact: boolean): { exists: boolean; state: Persiste
           dailyFreeClaimDate,
           purchasedDailyOffers,
           starterPackOpened,
+          globalTrophies,
+          highestGlobalTrophies,
+          heroTrophies,
+          claimedGlobalRewards,
+          claimedHeroRewards,
+          unlockedHeroTitles,
+          unlockedHeroAvatars,
         },
       };
     }
@@ -294,7 +365,10 @@ export default function App() {
   );
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [showGuestProfileModal, setShowGuestProfileModal] = useState(false);
   const [showStarterPackModal, setShowStarterPackModal] = useState(false);
+  const [rewardPackQueue, setRewardPackQueue] = useState<PackOpenResult[]>([]);
+  const [rewardToast, setRewardToast] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
 
@@ -318,6 +392,27 @@ export default function App() {
   const [starterPackOpened, setStarterPackOpened] = useState<boolean>(
     initialGuest.state.starterPackOpened,
   );
+  const [globalTrophies, setGlobalTrophies] = useState<number>(
+    initialGuest.state.globalTrophies,
+  );
+  const [highestGlobalTrophies, setHighestGlobalTrophies] = useState<number>(
+    initialGuest.state.highestGlobalTrophies,
+  );
+  const [heroTrophies, setHeroTrophies] = useState<Record<string, number>>(
+    initialGuest.state.heroTrophies,
+  );
+  const [claimedGlobalRewards, setClaimedGlobalRewards] = useState<number[]>(
+    initialGuest.state.claimedGlobalRewards,
+  );
+  const [claimedHeroRewards, setClaimedHeroRewards] = useState<Record<string, number[]>>(
+    initialGuest.state.claimedHeroRewards,
+  );
+  const [unlockedHeroTitles, setUnlockedHeroTitles] = useState<string[]>(
+    initialGuest.state.unlockedHeroTitles,
+  );
+  const [unlockedHeroAvatars, setUnlockedHeroAvatars] = useState<string[]>(
+    initialGuest.state.unlockedHeroAvatars,
+  );
   const [muted, setMuted] = useState(false);
   const [lineupAlert, setLineupAlert] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -337,6 +432,13 @@ export default function App() {
   const isHydratingRef = useRef<boolean>(false);
   const lastSyncedFingerprintRef = useRef<string>('');
   const boughtDailyLockRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showRewardToast = useCallback((msg: string) => {
+    setRewardToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setRewardToast(null), 3400);
+  }, []);
 
   useEffect(() => {
     authModeRef.current = authMode;
@@ -370,6 +472,15 @@ export default function App() {
       setDailyFreeClaimDate(nextState.dailyFreeClaimDate);
       setPurchasedDailyOffers(nextState.purchasedDailyOffers);
       setStarterPackOpened(nextState.starterPackOpened);
+      setGlobalTrophies(nextState.globalTrophies ?? 0);
+      setHighestGlobalTrophies(
+        Math.max(nextState.globalTrophies ?? 0, nextState.highestGlobalTrophies ?? 0),
+      );
+      setHeroTrophies(nextState.heroTrophies ?? {});
+      setClaimedGlobalRewards(nextState.claimedGlobalRewards ?? []);
+      setClaimedHeroRewards(nextState.claimedHeroRewards ?? {});
+      setUnlockedHeroTitles(nextState.unlockedHeroTitles ?? []);
+      setUnlockedHeroAvatars(nextState.unlockedHeroAvatars ?? []);
       // Intentionally NEVER overwrite local device controlsLayout from cloud/account state!
       lastSyncedFingerprintRef.current = buildStateFingerprint(nextState);
       window.setTimeout(() => {
@@ -390,6 +501,13 @@ export default function App() {
       dailyFreeClaimDate,
       purchasedDailyOffers,
       starterPackOpened,
+      globalTrophies,
+      highestGlobalTrophies,
+      heroTrophies,
+      claimedGlobalRewards,
+      claimedHeroRewards,
+      unlockedHeroTitles,
+      unlockedHeroAvatars,
     }),
     [
       unlockedIds,
@@ -401,6 +519,13 @@ export default function App() {
       dailyFreeClaimDate,
       purchasedDailyOffers,
       starterPackOpened,
+      globalTrophies,
+      highestGlobalTrophies,
+      heroTrophies,
+      claimedGlobalRewards,
+      claimedHeroRewards,
+      unlockedHeroTitles,
+      unlockedHeroAvatars,
     ],
   );
 
@@ -614,6 +739,7 @@ export default function App() {
       avatarValue: formData.avatarValue,
       titles: formData.titles,
       unlockedIds,
+      unlockedHeroAvatars,
     });
     setProfile(updated);
     setShowEditProfileModal(false);
@@ -727,6 +853,24 @@ export default function App() {
       return coins >= cost.coins && (avengerPoints[id] ?? 0) >= cost.points;
     });
   }, [unlockedIds, characterLevels, coins, avengerPoints]);
+
+  const unclaimedGlobalCount = useMemo(
+    () => countUnclaimedGlobalRewards(highestGlobalTrophies, claimedGlobalRewards),
+    [highestGlobalTrophies, claimedGlobalRewards],
+  );
+
+  const unclaimedAnyHeroCount = useMemo(() => {
+    let total = 0;
+    for (const id of unlockedIds) {
+      total += countUnclaimedHeroRewards(id, heroTrophies[id] ?? 0, claimedHeroRewards[id] ?? []);
+    }
+    return total;
+  }, [unlockedIds, heroTrophies, claimedHeroRewards]);
+
+  const nextGlobalMilestone = useMemo(
+    () => getNextGlobalMilestone(globalTrophies, claimedGlobalRewards),
+    [globalTrophies, claimedGlobalRewards],
+  );
 
   const handleMarkAvengerSeen = useCallback(
     (playerId: string) => {
@@ -1026,11 +1170,271 @@ export default function App() {
     setScreen('ONLINE_SEARCH');
   };
 
-  const handleFinishMatch = useCallback((summary: MatchSummaryData) => {
-    setCoins((c) => c + summary.coinsEarned);
-    setMatchSummary(summary);
-    setScreen('POST_MATCH');
-  }, []);
+  const flushImmediateState = useCallback(
+    (immediateNextState: PersistedGameState) => {
+      if (authMode === 'guest') {
+        try {
+          localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(immediateNextState));
+        } catch {
+          // Ignore storage quota errors
+        }
+      } else if (authMode === 'google' && firebaseUser && profile) {
+        const fp = buildStateFingerprint(immediateNextState);
+        syncCloudProgress(firebaseUser.uid, immediateNextState, compact)
+          .then(() => {
+            lastSyncedFingerprintRef.current = fp;
+          })
+          .catch((err) => {
+            console.error('Firestore immediate sync error:', err);
+          });
+      }
+    },
+    [authMode, firebaseUser, profile, compact],
+  );
+
+  const rollRewardPacksBundle = useCallback(
+    (
+      packCount: number,
+      startCoins: number,
+      startUnlocked: string[],
+      startPoints: Record<string, number>,
+    ) => {
+      let wCoins = startCoins;
+      const wUnlocked = [...startUnlocked];
+      const wPoints = { ...startPoints };
+      const results: PackOpenResult[] = [];
+
+      for (let i = 0; i < packCount; i++) {
+        const res = rollAvengerPack(ANIMALS, wUnlocked, characterLevels, wPoints);
+        wCoins += res.coinsWon;
+        for (const award of res.pointsAwards) {
+          const char = ANIMAL_BY_ID[award.playerId];
+          const maxAdd = getRemainingPointsToMaxLevel(
+            char,
+            characterLevels[award.playerId] ?? 1,
+            wPoints[award.playerId] ?? 0,
+          );
+          const actualAdd = Math.min(award.amount, maxAdd);
+          if (actualAdd > 0) {
+            wPoints[award.playerId] = (wPoints[award.playerId] ?? 0) + actualAdd;
+          }
+        }
+        if (res.newCharacter && !wUnlocked.includes(res.newCharacter.id)) {
+          wUnlocked.push(res.newCharacter.id);
+        }
+        results.push(res);
+      }
+
+      return { results, nextCoins: wCoins, nextUnlockedIds: wUnlocked, nextAvengerPoints: wPoints };
+    },
+    [characterLevels],
+  );
+
+  const handleClaimGlobalMilestone = useCallback(
+    (milestone: GlobalRoadMilestone) => {
+      const peak = Math.max(globalTrophies, highestGlobalTrophies);
+      if (peak < milestone.trophies) return;
+      if (claimedGlobalRewards.includes(milestone.trophies)) return;
+
+      let nextCoins = coins;
+      let nextUnlocked = unlockedIds;
+      let nextPoints = avengerPoints;
+      const packsToShow: PackOpenResult[] = [];
+
+      if (milestone.kind === 'coins' && milestone.coins) {
+        nextCoins += milestone.coins;
+        showRewardToast(`+${milestone.coins.toLocaleString('es-ES')} monedas reclamadas (${milestone.trophies.toLocaleString('es-ES')} copas)`);
+      } else if (milestone.kind === 'hero' && milestone.heroId) {
+        const hero = ANIMAL_BY_ID[milestone.heroId];
+        if (hero && !unlockedIds.includes(hero.id)) {
+          nextUnlocked = [...unlockedIds, hero.id];
+          packsToShow.push({
+            newCharacter: hero,
+            rolledRarity: hero.rarity,
+            pointsAwards: [],
+            coinsWon: 0,
+          });
+        } else {
+          nextCoins += 600;
+          showRewardToast(`¡Ya tenías a ${hero?.name ?? 'ese Vengador'}! Recibes +600 monedas extra.`);
+        }
+      } else if (milestone.kind === 'pack' || milestone.kind === 'mega') {
+        const bonusCoins = milestone.coins ?? 0;
+        const packCount = Math.max(1, milestone.packs ?? 1);
+        const rolled = rollRewardPacksBundle(packCount, nextCoins + bonusCoins, nextUnlocked, nextPoints);
+        nextCoins = rolled.nextCoins;
+        nextUnlocked = rolled.nextUnlockedIds;
+        nextPoints = rolled.nextAvengerPoints;
+        packsToShow.push(...rolled.results);
+      }
+
+      const nextClaimedGlobal = [...claimedGlobalRewards, milestone.trophies];
+      setCoins(nextCoins);
+      setUnlockedIds(nextUnlocked);
+      setAvengerPoints(nextPoints);
+      setClaimedGlobalRewards(nextClaimedGlobal);
+      if (packsToShow.length > 0) {
+        setRewardPackQueue((prev) => [...prev, ...packsToShow]);
+      }
+
+      flushImmediateState({
+        ...currentPersistedState,
+        coins: nextCoins,
+        unlockedIds: nextUnlocked,
+        avengerPoints: nextPoints,
+        claimedGlobalRewards: nextClaimedGlobal,
+      });
+    },
+    [
+      globalTrophies,
+      highestGlobalTrophies,
+      claimedGlobalRewards,
+      coins,
+      unlockedIds,
+      avengerPoints,
+      currentPersistedState,
+      rollRewardPacksBundle,
+      flushImmediateState,
+      showRewardToast,
+    ],
+  );
+
+  const handleClaimHeroMilestone = useCallback(
+    (charId: string, milestone: HeroRoadMilestone) => {
+      const hTrophies = Math.max(0, Math.floor(heroTrophies[charId] ?? 0));
+      const existingClaimed = claimedHeroRewards[charId] ?? [];
+      if (hTrophies < milestone.trophies) return;
+      if (existingClaimed.includes(milestone.trophies)) return;
+
+      let nextCoins = coins;
+      let nextUnlocked = unlockedIds;
+      let nextPoints = avengerPoints;
+      let nextHeroTitles = unlockedHeroTitles;
+      let nextHeroAvatars = unlockedHeroAvatars;
+      const packsToShow: PackOpenResult[] = [];
+
+      if (milestone.kind === 'coins' && milestone.coins) {
+        nextCoins += milestone.coins;
+        showRewardToast(`+${milestone.coins.toLocaleString('es-ES')} monedas (Rango ${milestone.rank})`);
+      } else if (milestone.kind === 'hero_title' && milestone.titleId) {
+        if (!unlockedHeroTitles.includes(milestone.titleId)) {
+          nextHeroTitles = [...unlockedHeroTitles, milestone.titleId];
+        }
+        showRewardToast(`¡Título exclusivo desbloqueado: "${milestone.titleLabel}"! Equípalo en tu Perfil.`);
+      } else if (milestone.kind === 'hero_avatar' && milestone.avatarValue) {
+        if (!unlockedHeroAvatars.includes(milestone.avatarValue)) {
+          nextHeroAvatars = [...unlockedHeroAvatars, milestone.avatarValue];
+        }
+        showRewardToast(`¡${milestone.label} desbloqueada! Equípala en tu Perfil.`);
+      } else if (milestone.kind === 'pack' || milestone.kind === 'mega') {
+        const bonusCoins = milestone.coins ?? 0;
+        const packCount = Math.max(1, milestone.packs ?? 1);
+        const rolled = rollRewardPacksBundle(packCount, nextCoins + bonusCoins, nextUnlocked, nextPoints);
+        nextCoins = rolled.nextCoins;
+        nextUnlocked = rolled.nextUnlockedIds;
+        nextPoints = rolled.nextAvengerPoints;
+        packsToShow.push(...rolled.results);
+      }
+
+      const nextClaimedHeroRewards: Record<string, number[]> = {
+        ...claimedHeroRewards,
+        [charId]: [...existingClaimed, milestone.trophies],
+      };
+
+      setCoins(nextCoins);
+      setUnlockedIds(nextUnlocked);
+      setAvengerPoints(nextPoints);
+      setClaimedHeroRewards(nextClaimedHeroRewards);
+      setUnlockedHeroTitles(nextHeroTitles);
+      setUnlockedHeroAvatars(nextHeroAvatars);
+      if (packsToShow.length > 0) {
+        setRewardPackQueue((prev) => [...prev, ...packsToShow]);
+      }
+
+      flushImmediateState({
+        ...currentPersistedState,
+        coins: nextCoins,
+        unlockedIds: nextUnlocked,
+        avengerPoints: nextPoints,
+        claimedHeroRewards: nextClaimedHeroRewards,
+        unlockedHeroTitles: nextHeroTitles,
+        unlockedHeroAvatars: nextHeroAvatars,
+      });
+    },
+    [
+      heroTrophies,
+      claimedHeroRewards,
+      coins,
+      unlockedIds,
+      avengerPoints,
+      unlockedHeroTitles,
+      unlockedHeroAvatars,
+      currentPersistedState,
+      rollRewardPacksBundle,
+      flushImmediateState,
+      showRewardToast,
+    ],
+  );
+
+  const handleFinishMatch = useCallback(
+    (summary: MatchSummaryData) => {
+      const squadIds =
+        summary.isOnline && onlineSession
+          ? onlineSession.localPlayer.lineup.map((s) => s.playerId)
+          : playerTeam.map((p) => p.id);
+
+      const outcome = computeMatchTrophyOutcome({
+        isOnline: Boolean(summary.isOnline),
+        playerGoals: summary.playerGoals,
+        aiGoals: summary.aiGoals,
+        playerTeamIds: squadIds,
+        contributions: summary.heroContributions ?? [],
+        currentGlobalTrophies: globalTrophies,
+        currentHeroTrophies: heroTrophies,
+      });
+
+      const nextCoins = coins + summary.coinsEarned;
+      const nextGlobal = outcome.globalAfter;
+      const nextPeak = Math.max(highestGlobalTrophies, nextGlobal);
+      const nextHeroTrophies = { ...heroTrophies };
+      if (summary.isOnline) {
+        for (const hd of outcome.heroDeltas) {
+          nextHeroTrophies[hd.playerId] = hd.after;
+        }
+      }
+
+      setCoins(nextCoins);
+      setGlobalTrophies(nextGlobal);
+      setHighestGlobalTrophies(nextPeak);
+      if (summary.isOnline) {
+        setHeroTrophies(nextHeroTrophies);
+      }
+
+      flushImmediateState({
+        ...currentPersistedState,
+        coins: nextCoins,
+        globalTrophies: nextGlobal,
+        highestGlobalTrophies: nextPeak,
+        heroTrophies: nextHeroTrophies,
+      });
+
+      setMatchSummary({
+        ...summary,
+        trophyOutcome: outcome,
+      });
+      setScreen('POST_MATCH');
+    },
+    [
+      onlineSession,
+      playerTeam,
+      globalTrophies,
+      highestGlobalTrophies,
+      heroTrophies,
+      coins,
+      currentPersistedState,
+      flushImmediateState,
+    ],
+  );
 
   const handleSaveControlsLayout = useCallback((nextLayout: ControlsLayout) => {
     setControlsLayout(nextLayout);
@@ -1067,7 +1471,7 @@ export default function App() {
       <LandscapeLockOverlay isPortrait={isPortrait} />
 
       {/* Live 2D Pixel-Art Hockey Stadium Backdrop */}
-      {(showMenuChrome || !isAuthenticatedOrGuest) && <RetroArenaBackdrop />}
+      {(showMenuChrome || screen === 'TROPHY_ROAD' || !isAuthenticatedOrGuest) && <RetroArenaBackdrop />}
 
       {/* ==================== AUTH CHECKING / LOGIN GATE ==================== */}
       {authMode === 'checking' && (
@@ -1143,8 +1547,10 @@ export default function App() {
             const showShopDot = tab === 'SHOP' && !dailyFreeClaimed;
             // On Vengadores (PLAYERS): red dot ALWAYS has priority if any new Avenger; otherwise green up-arrow if upgradeable!
             const showHeroesNewDot = tab === 'PLAYERS' && hasNewAvengers;
+            const showHeroesTrophyDot =
+              tab === 'PLAYERS' && !hasNewAvengers && unclaimedAnyHeroCount > 0;
             const showHeroesUpgradeArrow =
-              tab === 'PLAYERS' && !hasNewAvengers && hasUpgradeableAvenger;
+              tab === 'PLAYERS' && !hasNewAvengers && !showHeroesTrophyDot && hasUpgradeableAvenger;
             return (
               <button
                 key={tab}
@@ -1166,6 +1572,14 @@ export default function App() {
                     title="¡Nuevo Vengador desbloqueado!"
                     className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 bg-red-500 border-2 border-white rounded-full shadow-[0_0_8px_rgba(239,68,68,0.95)] animate-pulse"
                   />
+                )}
+                {showHeroesTrophyDot && (
+                  <span
+                    title="¡Tienes recompensas de Camino de Trofeos de Vengador listas!"
+                    className="absolute -top-1.5 -right-1.5 w-4 h-4 flex items-center justify-center bg-amber-400 text-slate-950 border border-white rounded-full shadow-[0_0_8px_rgba(250,204,21,0.95)]"
+                  >
+                    <Trophy className="w-2.5 h-2.5" />
+                  </span>
                 )}
                 {showHeroesUpgradeArrow && (
                   <span
@@ -1189,26 +1603,51 @@ export default function App() {
         </nav>
       )}
 
-      {/* ==================== COMPACT RIGHT SIDE UTILITY ICONS (COINS & AUDIO) ==================== */}
+      {/* ==================== COMPACT RIGHT SIDE UTILITY ICONS (TROPHIES, COINS & AUDIO) ==================== */}
       {showMenuChrome && (
         <div
           className={`fixed z-30 flex flex-col items-end ${
             compact ? 'right-1.5 top-1.5 gap-1' : 'right-2 sm:right-3 top-2.5 gap-1.5'
           }`}
         >
-          <div
-            className={`flex items-center gap-1.5 bg-[#12152A]/95 border border-amber-400/55 rounded-sm shadow-lg ${
-              compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
-            }`}
-          >
-            <Coins className={compact ? 'w-3 h-3 text-amber-400' : 'w-3.5 h-3.5 text-amber-400'} />
-            <span
-              className={`font-mono font-bold text-amber-300 tabular-nums ${
-                compact ? 'text-[11px]' : 'text-xs'
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setScreen('TROPHY_ROAD');
+              }}
+              title="Abrir Camino de Trofeos Global"
+              className={`relative flex items-center gap-1.5 bg-[#191536]/95 hover:bg-[#241E4E] border border-amber-400/75 rounded-sm shadow-lg cursor-pointer transition-colors ${
+                compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
               }`}
             >
-              {coins.toLocaleString('es-ES')}
-            </span>
+              <Trophy className={compact ? 'w-3 h-3 text-amber-300' : 'w-3.5 h-3.5 text-amber-300'} />
+              <span
+                className={`font-mono font-bold text-amber-200 tabular-nums ${
+                  compact ? 'text-[11px]' : 'text-xs'
+                }`}
+              >
+                {globalTrophies.toLocaleString('es-ES')}
+              </span>
+              {unclaimedGlobalCount > 0 && (
+                <span className="w-2 h-2 rounded-full bg-amber-300 shadow-[0_0_6px_rgba(250,204,21,0.95)]" />
+              )}
+            </button>
+            <div
+              className={`flex items-center gap-1.5 bg-[#12152A]/95 border border-amber-400/55 rounded-sm shadow-lg ${
+                compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
+              }`}
+            >
+              <Coins className={compact ? 'w-3 h-3 text-amber-400' : 'w-3.5 h-3.5 text-amber-400'} />
+              <span
+                className={`font-mono font-bold text-amber-300 tabular-nums ${
+                  compact ? 'text-[11px]' : 'text-xs'
+                }`}
+              >
+                {coins.toLocaleString('es-ES')}
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-1">
             {isAdmin && (
@@ -1324,9 +1763,9 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             soundEngine.playClick();
-                            setSettingsOpen(true);
+                            setShowGuestProfileModal(true);
                           }}
-                          title="ID automático de invitado (inicia sesión con Google para personalizar nombre y foto)"
+                          title="Ver tu perfil de invitado y trofeos"
                           className="flex items-center gap-1.5 px-2 py-1 bg-[#151D3B] hover:bg-[#1F2C57] border border-amber-400/60 rounded-sm cursor-pointer max-w-[62%]"
                         >
                           <PlayerAvatarBadge
@@ -1339,7 +1778,7 @@ export default function App() {
                               @{guestIdentity.username}
                             </div>
                             <div className="font-mono text-[8px] text-amber-300">
-                              {guestIdentity.playerTag} · INVITADO
+                              {guestIdentity.playerTag} · PERFIL
                             </div>
                           </div>
                         </button>
@@ -1365,11 +1804,11 @@ export default function App() {
                       </h1>
                     </div>
 
-                    {/* Player's equipped identity titles (if Google user has chosen titles) */}
-                    {authMode === 'google' && profile && profile.titles.length > 0 ? (
+                    {/* Player's equipped identity titles (supports standard + exclusive Avenger titles) */}
+                    {authMode === 'google' && profile && profile.titles.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1">
                         {profile.titles.map((tid) => {
-                          const def = PLAYER_TITLE_BY_ID[tid];
+                          const def = resolvePlayerTitle(tid);
                           if (!def) return null;
                           return (
                             <span
@@ -1382,13 +1821,87 @@ export default function App() {
                           );
                         })}
                       </div>
-                    ) : (
-                      !compact && (
-                        <p className="text-xs text-slate-200/85 mt-1 max-w-lg leading-relaxed hidden sm:block">
-                          {ANIMALS.length} Vengadores y 12 Porteros en pixel art HD. Abre sobres en la Tienda y súbelos hasta Nivel 10 MAX.
-                        </p>
-                      )
                     )}
+
+                    {/* DECORATED GLOBAL TROPHY ROAD BANNER IN MAIN MENU */}
+                    {(() => {
+                      const prevStep = Math.floor(globalTrophies / GLOBAL_ROAD_STEP) * GLOBAL_ROAD_STEP;
+                      const stepProgress = Math.min(
+                        100,
+                        Math.round(((globalTrophies - prevStep) / GLOBAL_ROAD_STEP) * 100),
+                      );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            setScreen('TROPHY_ROAD');
+                          }}
+                          className={`group w-full text-left bg-gradient-to-r from-[#261844]/95 via-[#182147]/95 to-[#2D1C26]/95 hover:brightness-110 border-2 rounded-sm shadow-lg transition-all cursor-pointer ${
+                            unclaimedGlobalCount > 0
+                              ? 'border-amber-300 shadow-[0_0_16px_rgba(250,204,21,0.38)]'
+                              : 'border-amber-400/70'
+                          } ${compact ? 'mt-1.5 px-2 py-1.5' : 'mt-2.5 px-3 py-2'}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div
+                                className={`flex items-center justify-center rounded-sm bg-gradient-to-br from-amber-400 via-yellow-300 to-amber-500 text-slate-950 border border-white shrink-0 shadow ${
+                                  compact ? 'w-6 h-6' : 'w-8 h-8'
+                                }`}
+                              >
+                                <Trophy className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className={`font-pixel text-amber-200 tracking-wide ${
+                                      compact ? 'text-[8px]' : 'text-[10px]'
+                                    }`}
+                                  >
+                                    CAMINO DE TROFEOS
+                                  </span>
+                                  <span
+                                    className={`font-mono font-bold text-white tabular-nums ${
+                                      compact ? 'text-[10px]' : 'text-xs'
+                                    }`}
+                                  >
+                                    {globalTrophies.toLocaleString('es-ES')}
+                                  </span>
+                                </div>
+                                <div
+                                  className={`font-mono truncate ${
+                                    unclaimedGlobalCount > 0 ? 'text-amber-300 font-bold' : 'text-sky-200/85'
+                                  } ${compact ? 'text-[8px]' : 'text-[10px]'}`}
+                                >
+                                  {unclaimedGlobalCount > 0
+                                    ? `¡${unclaimedGlobalCount} recompensa${unclaimedGlobalCount > 1 ? 's' : ''} lista${unclaimedGlobalCount > 1 ? 's' : ''} para reclamar!`
+                                    : `Siguiente (${nextGlobalMilestone.trophies.toLocaleString('es-ES')}): ${nextGlobalMilestone.label}`}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {unclaimedGlobalCount > 0 && (
+                                <span className="px-1.5 py-0.5 bg-amber-400 text-slate-950 font-pixel text-[8px] rounded-sm animate-pulse">
+                                  +{unclaimedGlobalCount}
+                                </span>
+                              )}
+                              <ChevronRight className="w-4 h-4 text-amber-300 group-hover:translate-x-0.5 transition-transform" />
+                            </div>
+                          </div>
+
+                          <div className="mt-1.5 w-full h-1.5 bg-[#090D1F] border border-amber-400/35 rounded-sm overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 transition-all duration-300"
+                              style={{
+                                width: `${unclaimedGlobalCount > 0 ? 100 : Math.max(4, stepProgress)}%`,
+                              }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })()}
                   </div>
 
                 {/* Current 5-Player Squad Strip */}
@@ -1639,10 +2152,24 @@ export default function App() {
             lineup={lineup}
             coins={coins}
             avengerPoints={avengerPoints}
+            heroTrophies={heroTrophies}
+            claimedHeroRewards={claimedHeroRewards}
+            onClaimHeroMilestone={handleClaimHeroMilestone}
             onUpgradeCharacter={handleUpgradeCharacter}
             onToggleLineup={handleToggleLineup}
             onMarkAvengerSeen={handleMarkAvengerSeen}
             onGoToShop={() => setScreen('SHOP')}
+          />
+        )}
+
+        {screen === 'TROPHY_ROAD' && (
+          <GlobalTrophyRoadScreen
+            globalTrophies={globalTrophies}
+            highestGlobalTrophies={highestGlobalTrophies}
+            claimedGlobalRewards={claimedGlobalRewards}
+            unlockedIds={unlockedIds}
+            onClaimMilestone={handleClaimGlobalMilestone}
+            onBack={() => setScreen('MENU')}
           />
         )}
 
@@ -1832,7 +2359,7 @@ export default function App() {
                 {profile.titles.length > 0 && (
                   <div className="flex flex-wrap gap-1">
                     {profile.titles.map((tid) => {
-                      const def = PLAYER_TITLE_BY_ID[tid];
+                      const def = resolvePlayerTitle(tid);
                       if (!def) return null;
                       return (
                         <span
@@ -2013,6 +2540,11 @@ export default function App() {
           uid={firebaseUser.uid}
           email={firebaseUser.email ?? ''}
           unlockedIds={unlockedIds}
+          globalTrophies={globalTrophies}
+          highestGlobalTrophies={highestGlobalTrophies}
+          heroTrophies={heroTrophies}
+          unlockedHeroTitles={unlockedHeroTitles}
+          unlockedHeroAvatars={unlockedHeroAvatars}
           onSubmit={handleCompleteOnboarding}
         />
       )}
@@ -2025,8 +2557,39 @@ export default function App() {
           email={profile.email}
           initialProfile={profile}
           unlockedIds={unlockedIds}
+          globalTrophies={globalTrophies}
+          highestGlobalTrophies={highestGlobalTrophies}
+          heroTrophies={heroTrophies}
+          unlockedHeroTitles={unlockedHeroTitles}
+          unlockedHeroAvatars={unlockedHeroAvatars}
           onSubmit={handleSaveProfileEdit}
           onClose={() => setShowEditProfileModal(false)}
+        />
+      )}
+
+      {/* ==================== GUEST PROFILE TROPHY SHOWCASE ==================== */}
+      {showGuestProfileModal && authMode === 'guest' && (
+        <ProfileModal
+          mode="guest_view"
+          uid={guestIdentity.playerId}
+          email=""
+          guestIdentity={{
+            username: guestIdentity.username,
+            playerTag: guestIdentity.playerTag,
+            avatarType: guestIdentity.avatarType,
+            avatarValue: guestIdentity.avatarValue,
+          }}
+          unlockedIds={unlockedIds}
+          globalTrophies={globalTrophies}
+          highestGlobalTrophies={highestGlobalTrophies}
+          heroTrophies={heroTrophies}
+          unlockedHeroTitles={unlockedHeroTitles}
+          unlockedHeroAvatars={unlockedHeroAvatars}
+          onSignInGoogle={() => {
+            setShowGuestProfileModal(false);
+            handleLoginWithGoogle(true);
+          }}
+          onClose={() => setShowGuestProfileModal(false)}
         />
       )}
 
@@ -2038,6 +2601,27 @@ export default function App() {
           leveledById={leveledById}
           onComplete={handleStarterPackComplete}
         />
+      )}
+
+      {/* ==================== TROPHY ROAD REWARD PACK / HERO UNLOCK QUEUE ==================== */}
+      {rewardPackQueue.length > 0 && (
+        <PackOpeningModal
+          key={`reward-pack-${rewardPackQueue.length}-${rewardPackQueue[0].newCharacter?.id ?? rewardPackQueue[0].coinsWon}`}
+          mode="shop"
+          packResult={rewardPackQueue[0]}
+          leveledById={leveledById}
+          onComplete={() => setRewardPackQueue((prev) => prev.slice(1))}
+        />
+      )}
+
+      {/* ==================== REWARD CLAIMED TOAST ==================== */}
+      {rewardToast && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 text-slate-950 border-2 border-white rounded-sm shadow-2xl max-w-[92vw]">
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span className="font-pixel text-[9px] sm:text-[11px] leading-snug">
+            {rewardToast}
+          </span>
+        </div>
       )}
 
       {/* ==================== SUPER-ADMIN FIREBASE CONTROL PANEL ==================== */}

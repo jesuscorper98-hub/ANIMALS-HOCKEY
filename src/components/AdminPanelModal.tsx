@@ -116,6 +116,13 @@ export function AdminPanelModal({
       characterLevels: { ...found.state.characterLevels },
       avengerPoints: { ...found.state.avengerPoints },
       purchasedDailyOffers: { ...found.state.purchasedDailyOffers },
+      heroTrophies: { ...found.state.heroTrophies },
+      claimedGlobalRewards: [...found.state.claimedGlobalRewards],
+      claimedHeroRewards: Object.fromEntries(
+        Object.entries(found.state.claimedHeroRewards).map(([k, v]) => [k, [...v]]),
+      ),
+      unlockedHeroTitles: [...found.state.unlockedHeroTitles],
+      unlockedHeroAvatars: [...found.state.unlockedHeroAvatars],
     });
     setFeedback(null);
   }, [selectedUid, accounts]);

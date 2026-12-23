@@ -210,8 +210,25 @@ export function PostMatchScreen({
         )}
 
         {/* Stats Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center font-mono tabular-nums">
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-center font-mono tabular-nums">
           {[
+            [
+              'COPAS GLOBAL',
+              summary.trophyOutcome
+                ? `${summary.trophyOutcome.globalDelta >= 0 ? '+' : ''}${summary.trophyOutcome.globalDelta}`
+                : won
+                  ? '+8'
+                  : draw
+                    ? '0'
+                    : isOnline
+                      ? '-1'
+                      : '-4',
+              (summary.trophyOutcome?.globalDelta ?? 0) > 0
+                ? 'text-yellow-300'
+                : (summary.trophyOutcome?.globalDelta ?? 0) < 0
+                  ? 'text-rose-400'
+                  : 'text-slate-300',
+            ],
             ['MONEDAS', `+${summary.coinsEarned}`, 'text-amber-300'],
             ['TIROS', String(summary.shotsTaken), 'text-sky-200'],
             ['ENTRADAS', String(summary.cleanTackles), 'text-emerald-300'],
@@ -220,13 +237,94 @@ export function PostMatchScreen({
           ].map(([label, val, cls]) => (
             <div
               key={label}
-              className="bg-[#091526] border border-sky-400/15 py-2.5 px-2 rounded-sm"
+              className="bg-[#091526] border border-sky-400/15 py-2 px-1.5 rounded-sm"
             >
-              <div className="text-[10px] text-sky-300/65">{label}</div>
-              <div className={`text-lg font-bold mt-0.5 ${cls}`}>{val}</div>
+              <div className="text-[9px] text-sky-300/65">{label}</div>
+              <div className={`text-base sm:text-lg font-bold mt-0.5 ${cls}`}>{val}</div>
             </div>
           ))}
         </div>
+
+        {/* Trophy Payout Breakdown (Global + Per-Avenger Online Distribution) */}
+        {summary.trophyOutcome && (
+          <div className="bg-gradient-to-br from-[#131937] via-[#0B152A] to-[#0A1324] border border-amber-400/45 p-3 sm:p-4 rounded-sm space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="font-pixel text-[10px] sm:text-xs text-amber-300">
+                  {isOnline
+                    ? 'REPARTO DE TROFEOS ONLINE (GLOBAL + VENGADORES)'
+                    : 'TROFEOS DEL CAMINO GLOBAL (VS IA)'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+                <span className="text-slate-300">
+                  Global: <strong className="text-white">{summary.trophyOutcome.globalAfter.toLocaleString('es-ES')}</strong>
+                </span>
+                <span
+                  className={`font-bold ${
+                    summary.trophyOutcome.globalDelta > 0
+                      ? 'text-emerald-300'
+                      : summary.trophyOutcome.globalDelta < 0
+                        ? 'text-rose-400'
+                        : 'text-slate-400'
+                  }`}
+                >
+                  ({summary.trophyOutcome.globalDelta >= 0 ? '+' : ''}
+                  {summary.trophyOutcome.globalDelta})
+                </span>
+              </div>
+            </div>
+
+            {isOnline && summary.trophyOutcome.heroDeltas.length > 0 ? (
+              <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+                {summary.trophyOutcome.heroDeltas.map((hd) => {
+                  const char = summary.playerTeam.find((c) => c.id === hd.playerId);
+                  if (!char) return null;
+                  const rankedUp = hd.rankAfter > hd.rankBefore;
+                  return (
+                    <div
+                      key={hd.playerId}
+                      className={`flex flex-col items-center p-1.5 rounded-sm border text-center ${
+                        rankedUp
+                          ? 'bg-amber-500/20 border-yellow-300 shadow-[0_0_12px_rgba(250,204,21,0.35)]'
+                          : 'bg-[#081022] border-sky-400/20'
+                      }`}
+                    >
+                      <PixelAnimalCanvas player={char} size={40} animate={rankedUp} />
+                      <div className="font-pixel text-[8px] text-white truncate w-full mt-0.5">
+                        {char.name}
+                      </div>
+                      <div
+                        className={`font-mono font-bold text-xs tabular-nums ${
+                          hd.delta > 0
+                            ? 'text-emerald-300'
+                            : hd.delta < 0
+                              ? 'text-rose-400'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {hd.delta > 0 ? `+${hd.delta}` : hd.delta} 🏆
+                      </div>
+                      <div className="font-mono text-[9px] text-amber-200/85 tabular-nums">
+                        {hd.after} · R{hd.rankAfter}
+                      </div>
+                      {rankedUp && (
+                        <div className="font-pixel text-[7px] text-yellow-300 mt-0.5">
+                          ¡SUBE RANGO!
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-[11px] text-sky-200/80">
+                Los partidos contra la IA suman <strong className="text-emerald-300">+8</strong> o restan <strong className="text-rose-300">-4</strong> copas solo en el Camino Global. ¡Juega <strong className="text-amber-300">ONLINE</strong> para subir el Rango individual de tus Vengadores!
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Calibrated Match Evaluation via Gemini Decision 2 */}
         <div className="bg-[#091627] border border-sky-400/25 p-4 rounded-sm">

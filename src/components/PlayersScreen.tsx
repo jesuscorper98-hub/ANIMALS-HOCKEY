@@ -14,12 +14,20 @@ import {
   ShoppingBag,
   Coins,
   Crown,
+  Trophy,
 } from 'lucide-react';
 import { RARITY_META, RARITY_ORDER } from '../data/animals';
 import { MAX_CHARACTER_LEVEL, getStatForLevel, getUpgradeCost } from '../game/progression';
+import {
+  countUnclaimedHeroRewards,
+  getHeroRank,
+  type HeroRoadMilestone,
+} from '../game/trophies';
 import type { AnimalPlayer, LineupSlot, Rarity } from '../types/game';
 import { PixelAnimalCanvas } from './PixelAnimalCanvas';
 import { MjolnirIcon } from './MjolnirIcon';
+import { AvengerRankCrest } from './AvengerRankCrest';
+import { HeroTrophyRoadModal } from './HeroTrophyRoadModal';
 import { soundEngine } from '../game/soundEngine';
 import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 
@@ -30,6 +38,9 @@ interface PlayersScreenProps {
   lineup: LineupSlot[];
   coins: number;
   avengerPoints: Record<string, number>;
+  heroTrophies: Record<string, number>;
+  claimedHeroRewards: Record<string, number[]>;
+  onClaimHeroMilestone: (charId: string, milestone: HeroRoadMilestone) => void;
   onMarkAvengerSeen: (playerId: string) => void;
   onUpgradeCharacter: (playerId: string) => void;
   onToggleLineup: (playerId: string) => void;
@@ -43,6 +54,9 @@ export function PlayersScreen({
   lineup,
   coins,
   avengerPoints,
+  heroTrophies,
+  claimedHeroRewards,
+  onClaimHeroMilestone,
   onMarkAvengerSeen,
   onUpgradeCharacter,
   onToggleLineup,
@@ -54,6 +68,7 @@ export function PlayersScreen({
     'all' | 'heroe' | 'villano' | 'portero' | 'unlocked' | 'lineup'
   >('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [trophyRoadHeroId, setTrophyRoadHeroId] = useState<string | null>(null);
   const [greetingActive, setGreetingActive] = useState(false);
 
   const unlockedSet = useMemo(() => new Set(unlockedIds), [unlockedIds]);
@@ -63,6 +78,11 @@ export function PlayersScreen({
   const selected = useMemo(
     () => (selectedId ? animals.find((a) => a.id === selectedId) ?? null : null),
     [selectedId, animals],
+  );
+
+  const trophyRoadHero = useMemo(
+    () => (trophyRoadHeroId ? animals.find((a) => a.id === trophyRoadHeroId) ?? null : null),
+    [trophyRoadHeroId, animals],
   );
 
   const { unlockedFiltered, lockedFiltered } = useMemo(() => {
@@ -147,6 +167,10 @@ export function PlayersScreen({
       coins >= upCost.coins &&
       pts >= upCost.points;
     const isMax = isUnlocked && !player.isGoalkeeper && player.level >= MAX_CHARACTER_LEVEL;
+    const hTrophies = Math.max(0, Math.floor(heroTrophies[player.id] ?? 0));
+    const unclaimedHeroCount = isUnlocked
+      ? countUnclaimedHeroRewards(player.id, hTrophies, claimedHeroRewards[player.id] ?? [])
+      : 0;
 
     const cardSurfaceClass = isMax
       ? 'bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-500 shadow-[0_0_20px_rgba(250,204,21,0.55)]'
@@ -167,42 +191,61 @@ export function PlayersScreen({
           : `${meta.color}77`;
 
     return (
-      <button
-        key={player.id}
-        onClick={() => handleOpenModal(player)}
-        style={{ borderColor: cardBorderColor }}
-        className={`group relative flex flex-col items-center text-left rounded-sm border-2 transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer ${
-          compact ? 'p-1.5' : 'p-2.5'
-        } ${cardSurfaceClass}`}
-      >
-        {/* Top-Right Notification Badge: RED DOT (new Avenger, highest priority!) OR GREEN UP ARROW (can upgrade!) */}
-        {isNew ? (
-          <span
-            title="¡Nuevo Vengador desbloqueado!"
-            className="absolute -top-1.5 -right-1.5 z-20 flex items-center justify-center w-4 h-4 rounded-full bg-red-500 border-2 border-white shadow-[0_0_10px_rgba(239,68,68,0.95)] animate-pulse"
-          />
-        ) : canUpgrade ? (
-          <span
-            title="¡Listo para mejorar!"
-            className="absolute -top-2 -right-1.5 z-20 flex items-center justify-center w-5 h-5 rounded-full bg-emerald-400 text-slate-950 border-2 border-white shadow-[0_0_10px_rgba(52,211,153,0.9)] animate-bounce"
+      <div key={player.id} className="flex flex-col">
+        {/* Ornate Per-Avenger Rank Frame crowning each unlocked Avenger (click to open Hero Trophy Road) */}
+        {isUnlocked && (
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              setTrophyRoadHeroId(player.id);
+            }}
+            title={`Camino de Trofeos de ${player.name} (${hTrophies} copas · Rango ${getHeroRank(hTrophies)})`}
+            className="w-full mb-1 transition-transform duration-150 hover:scale-[1.02] cursor-pointer text-left"
           >
-            <ArrowUp className="w-3.5 h-3.5 stroke-[3]" />
-          </span>
-        ) : isMax ? (
-          <span
-            title="¡Mejorado al NIVEL MÁXIMO!"
-            className="absolute -top-2 -right-1.5 z-20 flex items-center justify-center w-5 h-5 rounded-full bg-yellow-200 text-amber-950 border-2 border-amber-700 shadow-md"
-          >
-            <Crown className="w-3 h-3" />
-          </span>
-        ) : null}
+            <AvengerRankCrest
+              trophies={hTrophies}
+              size={compact ? 'xs' : 'sm'}
+              hasClaimable={unclaimedHeroCount > 0}
+            />
+          </button>
+        )}
 
-        {/* Top line: rarity & level / fixed GK / lock */}
-        <div
-          className={`w-full flex items-center justify-between font-mono tabular-nums mb-0.5 ${
-            compact ? 'text-[8px]' : 'text-[10px]'
-          }`}
+        <button
+          onClick={() => handleOpenModal(player)}
+          style={{ borderColor: cardBorderColor }}
+          className={`group relative flex-1 flex flex-col items-center text-left rounded-sm border-2 transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer ${
+            compact ? 'p-1.5' : 'p-2.5'
+          } ${cardSurfaceClass}`}
         >
+          {/* Top-Right Notification Badge: RED DOT (new Avenger, highest priority!) OR GREEN UP ARROW (can upgrade!) */}
+          {isNew ? (
+            <span
+              title="¡Nuevo Vengador desbloqueado!"
+              className="absolute -top-1.5 -right-1.5 z-20 flex items-center justify-center w-4 h-4 rounded-full bg-red-500 border-2 border-white shadow-[0_0_10px_rgba(239,68,68,0.95)] animate-pulse"
+            />
+          ) : canUpgrade ? (
+            <span
+              title="¡Listo para mejorar!"
+              className="absolute -top-2 -right-1.5 z-20 flex items-center justify-center w-5 h-5 rounded-full bg-emerald-400 text-slate-950 border-2 border-white shadow-[0_0_10px_rgba(52,211,153,0.9)] animate-bounce"
+            >
+              <ArrowUp className="w-3.5 h-3.5 stroke-[3]" />
+            </span>
+          ) : isMax ? (
+            <span
+              title="¡Mejorado al NIVEL MÁXIMO!"
+              className="absolute -top-2 -right-1.5 z-20 flex items-center justify-center w-5 h-5 rounded-full bg-yellow-200 text-amber-950 border-2 border-amber-700 shadow-md"
+            >
+              <Crown className="w-3 h-3" />
+            </span>
+          ) : null}
+
+          {/* Top line: rarity & level / fixed GK / lock */}
+          <div
+            className={`w-full flex items-center justify-between font-mono tabular-nums mb-0.5 ${
+              compact ? 'text-[8px]' : 'text-[10px]'
+            }`}
+          >
           <span
             style={{ color: isMax ? '#451A03' : meta.text }}
             className="font-bold"
@@ -341,7 +384,8 @@ export function PlayersScreen({
             </div>
           </div>
         )}
-      </button>
+        </button>
+      </div>
     );
   };
 
@@ -563,6 +607,23 @@ export function PlayersScreen({
                     : 'bg-[#0B0F21] border-slate-500/25'
                 }`}
               >
+                {/* Avenger Rank Crest above sprite inside inspect modal */}
+                {unlockedSet.has(selected.id) && (
+                  <div className="w-full max-w-[165px] mb-1.5">
+                    <AvengerRankCrest
+                      trophies={heroTrophies[selected.id] ?? 0}
+                      size={compact ? 'xs' : 'sm'}
+                      hasClaimable={
+                        countUnclaimedHeroRewards(
+                          selected.id,
+                          heroTrophies[selected.id] ?? 0,
+                          claimedHeroRewards[selected.id] ?? [],
+                        ) > 0
+                      }
+                    />
+                  </div>
+                )}
+
                 <div className="text-[10px] font-mono text-slate-300 mb-1 text-center">
                   <span style={{ color: RARITY_META[selected.rarity].color }} className="font-bold">
                     {RARITY_META[selected.rarity].shortLabel}
@@ -598,7 +659,7 @@ export function PlayersScreen({
                 >
                   <PixelAnimalCanvas
                     player={selected}
-                    size={compact ? 116 : 168}
+                    size={compact ? 104 : 152}
                     animate
                     action={greetingActive ? 'look_at_user' : 'idle'}
                     locked={!unlockedSet.has(selected.id)}
@@ -776,6 +837,36 @@ export function PlayersScreen({
                         )
                       )}
 
+                      {/* PER-AVENGER TROPHY ROAD CTA */}
+                      {(() => {
+                        const selTrophies = Math.max(0, Math.floor(heroTrophies[selected.id] ?? 0));
+                        const selUnclaimed = countUnclaimedHeroRewards(
+                          selected.id,
+                          selTrophies,
+                          claimedHeroRewards[selected.id] ?? [],
+                        );
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              setTrophyRoadHeroId(selected.id);
+                            }}
+                            className="w-full flex items-center justify-center gap-2 py-2 px-3 font-pixel text-[10px] sm:text-xs bg-gradient-to-r from-amber-500/25 via-yellow-500/20 to-amber-500/25 hover:from-amber-400/35 hover:to-yellow-400/35 text-amber-200 border-2 border-amber-400/75 rounded-sm cursor-pointer transition-colors"
+                          >
+                            <Trophy className="w-4 h-4 text-amber-300 shrink-0" />
+                            <span>
+                              CAMINO DE TROFEOS ({selTrophies} · R{getHeroRank(selTrophies)})
+                            </span>
+                            {selUnclaimed > 0 && (
+                              <span className="px-1.5 py-0.5 bg-amber-400 text-slate-950 font-mono text-[9px] font-bold rounded-sm">
+                                +{selUnclaimed}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })()}
+
                       {/* LINEUP BUTTON */}
                       {selected.isGoalkeeper ? (
                         <button
@@ -832,6 +923,17 @@ export function PlayersScreen({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ==================== PER-AVENGER TROPHY ROAD MODAL ==================== */}
+      {trophyRoadHero && (
+        <HeroTrophyRoadModal
+          character={trophyRoadHero}
+          trophies={heroTrophies[trophyRoadHero.id] ?? 0}
+          claimedMilestones={claimedHeroRewards[trophyRoadHero.id] ?? []}
+          onClaimMilestone={onClaimHeroMilestone}
+          onClose={() => setTrophyRoadHeroId(null)}
+        />
       )}
     </div>
   );

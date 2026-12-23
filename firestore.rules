@@ -62,9 +62,9 @@ service cloud.firestore {
     function isValidTitlesList(titles) {
       return titles is list
         && titles.size() <= 3
-        && (titles.size() == 0 || (titles[0] is string && titles[0].size() >= 1 && titles[0].size() <= 40))
-        && (titles.size() < 2 || (titles[1] is string && titles[1].size() >= 1 && titles[1].size() <= 40))
-        && (titles.size() < 3 || (titles[2] is string && titles[2].size() >= 1 && titles[2].size() <= 40));
+        && (titles.size() == 0 || (titles[0] is string && titles[0].size() >= 1 && titles[0].size() <= 48))
+        && (titles.size() < 2 || (titles[1] is string && titles[1].size() >= 1 && titles[1].size() <= 48))
+        && (titles.size() < 3 || (titles[2] is string && titles[2].size() >= 1 && titles[2].size() <= 48));
     }
 
     function isValidUnlockedIds(ids) {
@@ -90,10 +90,16 @@ service cloud.firestore {
         && lineup[0].y is number;
     }
 
-    function isValidIceList(ice) {
-      return ice is list
-        && ice.size() <= 40
-        && (ice.size() == 0 || (ice[0] is string && ice[0].size() <= 1024));
+    function isValidClaimedGlobalRewards(listVal) {
+      return listVal is list
+        && listVal.size() <= 400
+        && (listVal.size() == 0 || (listVal[0] is number && listVal[0] >= 250 && listVal[0] <= 100000));
+    }
+
+    function isValidStringIdArray(listVal, maxCount, maxStrLen) {
+      return listVal is list
+        && listVal.size() <= maxCount
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= maxStrLen));
     }
 
     function isOnlineActorFor(playerId, isGuest) {
@@ -136,7 +142,11 @@ service cloud.firestore {
           'uid', 'email', 'playerTag', 'username', 'avatarType', 'avatarValue',
           'titles', 'starterPackOpened', 'coins', 'difficulty', 'unlockedIds',
           'lineup', 'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
-          'purchasedDailyOffers', 'controlsLayout', 'createdAt', 'updatedAt'
+          'purchasedDailyOffers', 'controlsLayout',
+          'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
+          'claimedGlobalRewards', 'claimedHeroRewards',
+          'unlockedHeroTitles', 'unlockedHeroAvatars',
+          'createdAt', 'updatedAt'
         ])
         && data.uid == uid
         && (data.uid == request.auth.uid || isAdmin())
@@ -156,6 +166,13 @@ service cloud.firestore {
         && data.dailyFreeClaimDate is string && data.dailyFreeClaimDate.size() <= 16
         && data.purchasedDailyOffers is map
         && data.controlsLayout is map
+        && (!('globalTrophies' in data) || (data.globalTrophies is number && data.globalTrophies >= 0 && data.globalTrophies <= 10000000))
+        && (!('highestGlobalTrophies' in data) || (data.highestGlobalTrophies is number && data.highestGlobalTrophies >= 0 && data.highestGlobalTrophies <= 10000000))
+        && (!('heroTrophies' in data) || data.heroTrophies is map)
+        && (!('claimedGlobalRewards' in data) || isValidClaimedGlobalRewards(data.claimedGlobalRewards))
+        && (!('claimedHeroRewards' in data) || data.claimedHeroRewards is map)
+        && (!('unlockedHeroTitles' in data) || isValidStringIdArray(data.unlockedHeroTitles, 200, 48))
+        && (!('unlockedHeroAvatars' in data) || isValidStringIdArray(data.unlockedHeroAvatars, 100, 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -288,7 +305,11 @@ service cloud.firestore {
               'username', 'avatarType', 'avatarValue', 'titles',
               'starterPackOpened', 'coins', 'difficulty', 'unlockedIds', 'lineup',
               'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
-              'purchasedDailyOffers', 'controlsLayout', 'updatedAt'
+              'purchasedDailyOffers', 'controlsLayout',
+              'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
+              'claimedGlobalRewards', 'claimedHeroRewards',
+              'unlockedHeroTitles', 'unlockedHeroAvatars',
+              'updatedAt'
             ])
             && (
               incoming().username == existing().username
@@ -308,13 +329,17 @@ service cloud.firestore {
             )
           )
           ||
-          // Tier 2B: Owner syncs their own game progress & custom controls
+          // Tier 2B: Owner syncs their own game progress & trophy roads (controls remain per-device!)
           (
             isOwner(uid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'starterPackOpened', 'coins', 'difficulty', 'unlockedIds', 'lineup',
               'characterLevels', 'avengerPoints', 'dailyFreeClaimDate',
-              'purchasedDailyOffers', 'controlsLayout', 'updatedAt'
+              'purchasedDailyOffers', 'controlsLayout',
+              'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
+              'claimedGlobalRewards', 'claimedHeroRewards',
+              'unlockedHeroTitles', 'unlockedHeroAvatars',
+              'updatedAt'
             ])
           )
         );

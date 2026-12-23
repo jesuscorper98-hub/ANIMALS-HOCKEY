@@ -1,3 +1,5 @@
+import { getHeroExclusiveTitleDef } from '../game/trophies';
+
 export interface PlayerTitleDef {
   id: string;
   label: string;
@@ -44,6 +46,31 @@ export const PLAYER_TITLES: PlayerTitleDef[] = [
 export const PLAYER_TITLE_BY_ID: Record<string, PlayerTitleDef> = Object.fromEntries(
   PLAYER_TITLES.map((t) => [t.id, t]),
 );
+
+/** Resolves either a standard identity title or an exclusive Avenger Trophy Road title (`ht_<charId>_<1|2>`) */
+export function resolvePlayerTitle(titleId: string): {
+  id: string;
+  label: string;
+  color: string;
+  isHeroExclusive?: boolean;
+} | null {
+  const base = PLAYER_TITLE_BY_ID[titleId];
+  if (base) return base;
+  const heroTitle = getHeroExclusiveTitleDef(titleId);
+  if (heroTitle) {
+    return {
+      id: heroTitle.id,
+      label: heroTitle.label,
+      color: heroTitle.color,
+      isHeroExclusive: true,
+    };
+  }
+  return null;
+}
+
+export function isValidTitleId(titleId: string): boolean {
+  return Boolean(resolvePlayerTitle(titleId));
+}
 
 export const USERNAME_REGEX = /^[a-z0-9._-]+$/;
 

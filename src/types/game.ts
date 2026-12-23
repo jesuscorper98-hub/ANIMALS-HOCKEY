@@ -231,6 +231,7 @@ export type AppScreen =
   | 'SHOP'
   | 'PLAYERS'
   | 'LINEUP'
+  | 'TROPHY_ROAD'
   | 'PRE_MATCH'
   | 'MATCH'
   | 'ONLINE_SEARCH'
@@ -313,6 +314,31 @@ export interface MatchGradeResult {
   fairPlayProb: number;
 }
 
+export interface HeroMatchContribution {
+  playerId: string;
+  goals: number;
+  shots: number;
+  tackles: number;
+  abilities: number;
+  saves: number;
+  isGoalkeeper: boolean;
+}
+
+export interface MatchTrophyOutcome {
+  globalDelta: number;
+  globalBefore: number;
+  globalAfter: number;
+  heroDeltas: Array<{
+    playerId: string;
+    delta: number;
+    before: number;
+    after: number;
+    rankBefore: number;
+    rankAfter: number;
+  }>;
+  teamRankUsed?: number;
+}
+
 export interface MatchSummaryData {
   playerGoals: number;
   aiGoals: number;
@@ -325,6 +351,8 @@ export interface MatchSummaryData {
   abilitiesUsed: number;
   possessionPct: number;
   goalScorers: Array<{ playerName: string; team: 'player' | 'ai'; clock: string }>;
+  heroContributions?: HeroMatchContribution[];
+  trophyOutcome?: MatchTrophyOutcome;
   coinsEarned: number;
   isOnline?: boolean;
   opponentName?: string;
@@ -343,7 +371,7 @@ export interface PlayerProfile {
   playerTag: string; // e.g. "#334244"
   username: string; // lowercase a-z0-9._-
   avatarType: 'sprite' | 'custom';
-  avatarValue: string; // characterId when 'sprite', compact data URL when 'custom'
+  avatarValue: string; // characterId or "rank:<characterId>" when 'sprite', compact data URL when 'custom'
   titles: string[]; // up to 3 selected titles
 }
 
@@ -383,6 +411,13 @@ export interface PersistedGameState {
   dailyFreeClaimDate: string | null;
   purchasedDailyOffers: Record<string, string[]>;
   starterPackOpened: boolean;
+  globalTrophies: number;
+  highestGlobalTrophies: number;
+  heroTrophies: Record<string, number>;
+  claimedGlobalRewards: number[];
+  claimedHeroRewards: Record<string, number[]>;
+  unlockedHeroTitles: string[];
+  unlockedHeroAvatars: string[];
   controlsLayout?: ControlsLayout;
 }
 

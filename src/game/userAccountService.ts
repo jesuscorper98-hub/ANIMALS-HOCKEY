@@ -17,7 +17,7 @@ import {
   RARITY_ORDER,
   STARTER_PACK_IDS,
 } from '../data/animals';
-import { PLAYER_TITLE_BY_ID, validateUsernameFormat } from '../data/profileTitles';
+import { isValidTitleId, validateUsernameFormat } from '../data/profileTitles';
 import {
   OperationType,
   auth,
@@ -26,6 +26,13 @@ import {
   handleFirestoreError,
 } from '../firebase';
 import { getDefaultControlsLayout, sanitizeControlsLayout } from './controlsLayout';
+import {
+  GLOBAL_ROAD_MAX_TROPHIES,
+  GLOBAL_ROAD_STEP,
+  HERO_ROAD_MAX_REWARD_TROPHIES,
+  HERO_TROPHIES_PER_RANK,
+  parseHeroRankAvatar,
+} from './trophies';
 import type {
   ControlsLayout,
   LineupSlot,
@@ -59,6 +66,13 @@ export function createFreshStarterState(compact = false): PersistedGameState {
     dailyFreeClaimDate: null,
     purchasedDailyOffers: {},
     starterPackOpened: false,
+    globalTrophies: 0,
+    highestGlobalTrophies: 0,
+    heroTrophies: {},
+    claimedGlobalRewards: [],
+    claimedHeroRewards: {},
+    unlockedHeroTitles: [],
+    unlockedHeroAvatars: [],
     controlsLayout: getDefaultControlsLayout(compact),
   };
 }
@@ -148,6 +162,70 @@ function sanitizeNumberMap(raw: unknown, minVal: number, maxVal: number): Record
   return out;
 }
 
+function sanitizeClaimedGlobalRewards(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set<number>();
+  for (const item of raw) {
+    if (
+      typeof item === 'number' &&
+      Number.isFinite(item) &&
+      item >= GLOBAL_ROAD_STEP &&
+      item <= GLOBAL_ROAD_MAX_TROPHIES &&
+      item % GLOBAL_ROAD_STEP === 0
+    ) {
+      valid.add(Math.floor(item));
+    }
+  }
+  return Array.from(valid).sort((a, b) => a - b).slice(0, 400);
+}
+
+function sanitizeClaimedHeroRewards(raw: unknown): Record<string, number[]> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, number[]> = {};
+  for (const [charId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!ANIMAL_BY_ID[charId] || !Array.isArray(val)) continue;
+    const valid = new Set<number>();
+    for (const item of val) {
+      if (
+        typeof item === 'number' &&
+        Number.isFinite(item) &&
+        item >= HERO_TROPHIES_PER_RANK &&
+        item <= HERO_ROAD_MAX_REWARD_TROPHIES &&
+        item % HERO_TROPHIES_PER_RANK === 0
+      ) {
+        valid.add(Math.floor(item));
+      }
+    }
+    if (valid.size > 0) {
+      out[charId] = Array.from(valid).sort((a, b) => a - b).slice(0, 25);
+    }
+  }
+  return out;
+}
+
+function sanitizeStringIdList(raw: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw.filter(
+        (v): v is string => typeof v === 'string' && v.length >= 1 && v.length <= maxLen,
+      ),
+    ),
+  ).slice(0, maxItems);
+}
+
+function isAllowedSpriteAvatarValue(
+  avatarValue: string,
+  unlockedIds: string[],
+  unlockedHeroAvatars: string[],
+): boolean {
+  const rankCharId = parseHeroRankAvatar(avatarValue);
+  if (rankCharId) {
+    return unlockedHeroAvatars.includes(avatarValue) && Boolean(ANIMAL_BY_ID[rankCharId]);
+  }
+  return unlockedIds.includes(avatarValue) && Boolean(ANIMAL_BY_ID[avatarValue]);
+}
+
 function sanitizeStateForWrite(state: PersistedGameState, compact = false) {
   const validUnlocked = Array.from(
     new Set(state.unlockedIds.filter((id) => Boolean(ANIMAL_BY_ID[id]))),
@@ -167,6 +245,20 @@ function sanitizeStateForWrite(state: PersistedGameState, compact = false) {
       ? state.dailyFreeClaimDate.slice(0, 16)
       : '';
   const purchasedDailyOffers = sanitizePurchasedDailyOffers(state.purchasedDailyOffers);
+  const globalTrophies = Math.max(0, Math.min(10_000_000, Math.floor(state.globalTrophies || 0)));
+  const highestGlobalTrophies = Math.max(
+    globalTrophies,
+    Math.min(10_000_000, Math.floor(state.highestGlobalTrophies || 0)),
+  );
+  const heroTrophies = sanitizeNumberMap(state.heroTrophies, 0, 10_000_000);
+  const claimedGlobalRewards = sanitizeClaimedGlobalRewards(state.claimedGlobalRewards);
+  const claimedHeroRewards = sanitizeClaimedHeroRewards(state.claimedHeroRewards);
+  const unlockedHeroTitles = sanitizeStringIdList(state.unlockedHeroTitles, 200, 48).filter(
+    (id) => isValidTitleId(id),
+  );
+  const unlockedHeroAvatars = sanitizeStringIdList(state.unlockedHeroAvatars, 100, 64).filter(
+    (val) => Boolean(parseHeroRankAvatar(val)),
+  );
   const controlsLayout: ControlsLayout = sanitizeControlsLayout(
     state.controlsLayout,
     compact,
@@ -182,6 +274,13 @@ function sanitizeStateForWrite(state: PersistedGameState, compact = false) {
     dailyFreeClaimDate,
     purchasedDailyOffers,
     starterPackOpened: Boolean(state.starterPackOpened),
+    globalTrophies,
+    highestGlobalTrophies,
+    heroTrophies,
+    claimedGlobalRewards,
+    claimedHeroRewards,
+    unlockedHeroTitles,
+    unlockedHeroAvatars,
     controlsLayout,
   };
 }
@@ -198,8 +297,9 @@ export async function signOutFromGoogle(): Promise<void> {
 function parseCloudAccountDoc(
   uid: string,
   data: Record<string, unknown>,
-  compact = false,
+  _compact = false,
 ): LoadedCloudAccount {
+  void _compact;
   const rawUnlocked = Array.isArray(data.unlockedIds)
     ? (data.unlockedIds as string[]).filter((id) => Boolean(ANIMAL_BY_ID[id]))
     : [...STARTER_PACK_IDS];
@@ -208,13 +308,21 @@ function parseCloudAccountDoc(
       ? rawUnlocked
       : [...STARTER_PACK_IDS];
 
+  const unlockedHeroTitles = sanitizeStringIdList(data.unlockedHeroTitles, 200, 48).filter(
+    (id) => isValidTitleId(id),
+  );
+  const unlockedHeroAvatars = sanitizeStringIdList(data.unlockedHeroAvatars, 100, 64).filter(
+    (val) => Boolean(parseHeroRankAvatar(val)),
+  );
+
   const avatarType: 'sprite' | 'custom' = data.avatarType === 'custom' ? 'custom' : 'sprite';
   const rawAvatarValue =
     typeof data.avatarValue === 'string' && data.avatarValue.length > 0
       ? data.avatarValue
       : unlockedIds[0] ?? 'spider-man';
   const avatarValue =
-    avatarType === 'sprite' && !unlockedIds.includes(rawAvatarValue)
+    avatarType === 'sprite' &&
+    !isAllowedSpriteAvatarValue(rawAvatarValue, unlockedIds, unlockedHeroAvatars)
       ? unlockedIds.includes('spider-man')
         ? 'spider-man'
         : unlockedIds[0] ?? 'spider-man'
@@ -229,10 +337,19 @@ function parseCloudAccountDoc(
     avatarValue,
     titles: Array.isArray(data.titles)
       ? (data.titles as string[])
-          .filter((t) => typeof t === 'string' && Boolean(PLAYER_TITLE_BY_ID[t]))
+          .filter((t) => typeof t === 'string' && isValidTitleId(t))
           .slice(0, 3)
       : [],
   };
+
+  const globalTrophies =
+    typeof data.globalTrophies === 'number' && Number.isFinite(data.globalTrophies)
+      ? Math.max(0, Math.floor(data.globalTrophies))
+      : 0;
+  const highestGlobalTrophies =
+    typeof data.highestGlobalTrophies === 'number' && Number.isFinite(data.highestGlobalTrophies)
+      ? Math.max(globalTrophies, Math.floor(data.highestGlobalTrophies))
+      : globalTrophies;
 
   const state: PersistedGameState = {
     unlockedIds,
@@ -251,6 +368,13 @@ function parseCloudAccountDoc(
         : null,
     purchasedDailyOffers: sanitizePurchasedDailyOffers(data.purchasedDailyOffers),
     starterPackOpened: Boolean(data.starterPackOpened),
+    globalTrophies,
+    highestGlobalTrophies,
+    heroTrophies: sanitizeNumberMap(data.heroTrophies, 0, 10_000_000),
+    claimedGlobalRewards: sanitizeClaimedGlobalRewards(data.claimedGlobalRewards),
+    claimedHeroRewards: sanitizeClaimedHeroRewards(data.claimedHeroRewards),
+    unlockedHeroTitles,
+    unlockedHeroAvatars,
   };
 
   return { profile, state };
@@ -398,17 +522,21 @@ export async function registerNewGoogleAccount(params: {
     throw new Error('Tu cuenta de Google no devolvió un correo electrónico válido.');
   }
 
-  const cleanTitles = titles
-    .filter((id) => Boolean(PLAYER_TITLE_BY_ID[id]))
-    .slice(0, 3);
   const sanitizedProgress = sanitizeStateForWrite(
     initialProgress ?? createFreshStarterState(Boolean(compact)),
     Boolean(compact),
   );
-  // Only allow selecting sprites from Avengers the player actually owns!
+  const cleanTitles = titles
+    .filter((id) => isValidTitleId(id))
+    .slice(0, 3);
+  // Only allow selecting sprites from Avengers the player actually owns (or unlocked exclusive rank avatars)!
   const cleanAvatarValue =
     avatarType === 'sprite'
-      ? sanitizedProgress.unlockedIds.includes(avatarValue) && ANIMAL_BY_ID[avatarValue]
+      ? isAllowedSpriteAvatarValue(
+          avatarValue,
+          sanitizedProgress.unlockedIds,
+          sanitizedProgress.unlockedHeroAvatars,
+        )
         ? avatarValue
         : sanitizedProgress.unlockedIds[0] ?? 'spider-man'
       : avatarValue.slice(0, 44900);
@@ -515,20 +643,30 @@ export async function updateCloudProfile(params: {
   avatarValue: string;
   titles: string[];
   unlockedIds?: string[];
+  unlockedHeroAvatars?: string[];
 }): Promise<PlayerProfile> {
-  const { uid, currentProfile, nextUsername, avatarType, avatarValue, titles, unlockedIds } = params;
+  const {
+    uid,
+    currentProfile,
+    nextUsername,
+    avatarType,
+    avatarValue,
+    titles,
+    unlockedIds,
+    unlockedHeroAvatars = [],
+  } = params;
   const check = validateUsernameFormat(nextUsername);
   if (!check.valid) {
     throw new Error(check.error ?? 'Nombre de usuario inválido.');
   }
 
   const cleanTitles = titles
-    .filter((id) => Boolean(PLAYER_TITLE_BY_ID[id]))
+    .filter((id) => isValidTitleId(id))
     .slice(0, 3);
   const allowedSprites = unlockedIds && unlockedIds.length > 0 ? unlockedIds : STARTER_PACK_IDS;
   const cleanAvatarValue =
     avatarType === 'sprite'
-      ? allowedSprites.includes(avatarValue) && ANIMAL_BY_ID[avatarValue]
+      ? isAllowedSpriteAvatarValue(avatarValue, allowedSprites, unlockedHeroAvatars)
         ? avatarValue
         : allowedSprites[0] ?? 'spider-man'
       : avatarValue.slice(0, 44900);
@@ -639,13 +777,17 @@ export async function adminUpdateUserAccount(params: {
   const path = `users/${targetUid}`;
   const sanitized = sanitizeStateForWrite(nextState, compact);
   const cleanTitles = nextProfile.titles
-    .filter((id) => Boolean(PLAYER_TITLE_BY_ID[id]))
+    .filter((id) => isValidTitleId(id))
     .slice(0, 3);
   const cleanAvatarType: 'sprite' | 'custom' =
     nextProfile.avatarType === 'custom' ? 'custom' : 'sprite';
   const cleanAvatarValue =
     cleanAvatarType === 'sprite'
-      ? sanitized.unlockedIds.includes(nextProfile.avatarValue) && ANIMAL_BY_ID[nextProfile.avatarValue]
+      ? isAllowedSpriteAvatarValue(
+          nextProfile.avatarValue,
+          sanitized.unlockedIds,
+          sanitized.unlockedHeroAvatars,
+        )
         ? nextProfile.avatarValue
         : sanitized.unlockedIds[0] ?? 'spider-man'
       : nextProfile.avatarValue.slice(0, 44900);

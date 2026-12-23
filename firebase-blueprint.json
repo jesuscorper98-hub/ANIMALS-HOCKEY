@@ -90,6 +90,34 @@
           "type": "object",
           "description": "Saved custom on-screen control positions and sizes."
         },
+        "globalTrophies": {
+          "type": "number",
+          "description": "Current Global Trophy Road trophies (AI + Online)."
+        },
+        "highestGlobalTrophies": {
+          "type": "number",
+          "description": "Peak Global Trophy Road trophies reached for reward unlocking."
+        },
+        "heroTrophies": {
+          "type": "object",
+          "description": "Map of character ID to individual Online trophies (unlimited, 50 per rank)."
+        },
+        "claimedGlobalRewards": {
+          "type": "array",
+          "description": "List of claimed Global Trophy Road milestone numbers (250..100000, max 400)."
+        },
+        "claimedHeroRewards": {
+          "type": "object",
+          "description": "Map of character ID to list of claimed per-Avenger Trophy Road milestone numbers (50..1000)."
+        },
+        "unlockedHeroTitles": {
+          "type": "array",
+          "description": "List of exclusive Avenger Trophy Road title IDs unlocked by rank."
+        },
+        "unlockedHeroAvatars": {
+          "type": "array",
+          "description": "List of exclusive Avenger Trophy Road rank avatar IDs (rank:<charId>) unlocked by rank."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
