@@ -251,10 +251,6 @@ function parseCloudAccountDoc(
         : null,
     purchasedDailyOffers: sanitizePurchasedDailyOffers(data.purchasedDailyOffers),
     starterPackOpened: Boolean(data.starterPackOpened),
-    controlsLayout: sanitizeControlsLayout(
-      data.controlsLayout as Partial<ControlsLayout> | null | undefined,
-      compact,
-    ),
   };
 
   return { profile, state };
@@ -587,17 +583,21 @@ export async function updateCloudProfile(params: {
   }
 }
 
-/** Debounced/targeted progress save syncing all game state across devices */
+/** Debounced/targeted progress save syncing all game state across devices (controls stay strictly local per device!) */
 export async function syncCloudProgress(
   uid: string,
   state: PersistedGameState,
   compact = false,
 ): Promise<void> {
   const path = `users/${uid}`;
-  const sanitized = sanitizeStateForWrite(state, compact);
+  const { controlsLayout: _omitControls, ...progressWithoutControls } = sanitizeStateForWrite(
+    state,
+    compact,
+  );
+  void _omitControls;
   try {
     await updateDoc(doc(db, 'users', uid), {
-      ...sanitized,
+      ...progressWithoutControls,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

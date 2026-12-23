@@ -18,7 +18,7 @@ interface OnlineMatchmakingScreenProps {
 }
 
 const MATCHMAKING_TIPS: string[] = [
-  'En cualquier balón parado (puerta, córner, banda o falta) debes esperar 3 segundos quieto y pasar obligatoriamente.',
+  'En cualquier balón parado (puerta, córner, banda o falta) el disco se detiene en el punto y debes pasar sin moverte para sacar.',
   'Los partidos Online son contra personas reales: no se pueden pausar ni detener hasta que acabe el encuentro.',
   'Los porteros nunca pueden salir de su área azul; aprovecha sus pases rápidos para montar contraataques.',
   'Sube a tus Vengadores hasta Nivel 10 MAX en la pestaña Héroes usando Monedas y Martillos de Thor.',

@@ -473,6 +473,7 @@ export function HockeyMatchScreen({
     playerGoals: number;
     aiGoals: number;
     goalFreezeUntil: number;
+    goalPendingReset: boolean;
     goalBanner: { scorer: string; team: 'player' | 'ai'; pointsAwarded?: number } | null;
     setPieceFreezeUntil: number;
     setPieceLock: null | {
@@ -637,6 +638,9 @@ export function HockeyMatchScreen({
       sim.puck.trail = [];
       sim.setPieceLock = null;
       sim.setPieceFreezeUntil = 0;
+      sim.goalPendingReset = false;
+      sim.goalFreezeUntil = 0;
+      sim.goalBanner = null;
     },
     [computeHomePositions, isTraining],
   );
@@ -832,6 +836,7 @@ export function HockeyMatchScreen({
       playerGoals: 0,
       aiGoals: 0,
       goalFreezeUntil: 0,
+      goalPendingReset: false,
       goalBanner: null,
       setPieceFreezeUntil: 0,
       setPieceLock: null,
@@ -1014,14 +1019,14 @@ export function HockeyMatchScreen({
             takerId: victim.id,
             spotX,
             spotY,
-            waitEndsAt: doneNow + 3000,
-            autoPassAt: doneNow + 9500,
+            waitEndsAt: doneNow,
+            autoPassAt: doneNow + 7000,
           };
           sim.setPieceBanner = {
             title: '¡FALTA · BALÓN PARADO!',
-            subtitle: `${victim.data.name} · Espera 3s y pasa sin moverte`,
+            subtitle: `${victim.data.name} · Pasa sin moverte para sacar`,
             team: victim.team,
-            expiresAt: doneNow + 3200,
+            expiresAt: doneNow + 2400,
           };
           emitNetSfx('whistle', spotX, spotY);
 
@@ -1071,12 +1076,9 @@ export function HockeyMatchScreen({
       if (!sim || sim.puck.ownerId !== shooter.id) return;
       const now = performance.now();
 
-      // STRICT 3-SECOND SET-PIECE WAIT: cannot pass/shoot until the 3-second countdown completes!
+      // MANDATORY PASS ON SET-PIECES (no wait countdown — instant pass allowed, no dribbling away!)
       const isSetPieceTaker =
         sim.setPieceLock !== null && sim.setPieceLock.takerId === shooter.id;
-      if (isSetPieceTaker && sim.setPieceLock && now < sim.setPieceLock.waitEndsAt) {
-        return;
-      }
       if (isSetPieceTaker) {
         sim.setPieceLock = null;
       }
@@ -1966,15 +1968,15 @@ export function HockeyMatchScreen({
           sim.remoteControlledId = taker.id;
         }
 
-        // MANDATORY 3-SECOND WAIT + ZERO MOVEMENT + MUST PASS ON ALL SET PIECES!
+        // MANDATORY PASS + ZERO MOVEMENT ON ALL SET PIECES (no 3s wait — pass immediately!)
         sim.setPieceLock = {
           kind,
           team: takingTeam,
           takerId: taker.id,
           spotX,
           spotY,
-          waitEndsAt: now + 3000,
-          autoPassAt: now + 9500,
+          waitEndsAt: now,
+          autoPassAt: now + 7000,
         };
       }
 
@@ -1986,9 +1988,9 @@ export function HockeyMatchScreen({
         : teamLabel;
       sim.setPieceBanner = {
         title,
-        subtitle: `${onlineTeamLabel}${taker ? ` · ${taker.data.name}` : ''} · Espera 3s y pasa`,
+        subtitle: `${onlineTeamLabel}${taker ? ` · ${taker.data.name}` : ''} · Pasa para sacar`,
         team: takingTeam,
-        expiresAt: now + 3200,
+        expiresAt: now + 2200,
       };
       emitNetSfx('whistle', spotX, spotY);
       spawnParticles(spotX, spotY, takingTeam === 'player' ? '#38BDF8' : '#FB7185', 14, 140);
@@ -2302,6 +2304,14 @@ export function HockeyMatchScreen({
       const alreadyUsed = team === 'player' ? playerCardUsedRef.current : aiCardUsedRef.current;
       if (!card || alreadyUsed) return;
 
+      // Prevent double-goal bug if a modifier card is triggered during a goal celebration before kickoff!
+      if (sim.goalPendingReset) {
+        if (!isTraining && (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS)) {
+          return;
+        }
+        resetFaceoff(sim.playerSide);
+      }
+
       if (team === 'player') {
         playerCardUsedRef.current = true;
         setPlayerCardUsed(true);
@@ -2326,7 +2336,7 @@ export function HockeyMatchScreen({
         closeCardRevealAndApply();
       }, 2800);
     },
-    [isTraining, closeCardRevealAndApply],
+    [isTraining, isOnline, closeCardRevealAndApply, resetFaceoff],
   );
 
   // Trigger human Goalkeeper dive during an enemy classic Penalty!
@@ -2981,10 +2991,8 @@ export function HockeyMatchScreen({
               solo.abilityCharge = Math.min(100, solo.abilityCharge + dt * 32);
             }
           } else {
-            // Tick clock unless RELOJ CONGELADO card is active OR during the mandatory 3s set-piece wait!
-            const waitingForSetPiece =
-              sim.setPieceLock !== null && now < sim.setPieceLock.waitEndsAt;
-            if (now >= sim.clockFrozenUntil && !waitingForSetPiece) {
+            // Tick clock unless RELOJ CONGELADO card is active
+            if (now >= sim.clockFrozenUntil) {
               sim.clockSec -= dt;
             }
 
@@ -3055,9 +3063,14 @@ export function HockeyMatchScreen({
               return;
             }
           }
-        } else if (inGoalFreeze && sim.goalBanner && now >= sim.goalFreezeUntil - 40) {
+        }
+
+        // Always complete any pending post-goal faceoff reset once the freeze expires
+        // (even if the match was paused or a modifier card was revealed mid-celebration!)
+        if (sim.goalPendingReset && now >= sim.goalFreezeUntil - 40) {
           sim.goalBanner = null;
-          // Automatic match finish as soon as any team reaches 3 goals!
+          sim.goalPendingReset = false;
+          sim.goalFreezeUntil = 0;
           if (!isTraining && (sim.playerGoals >= FIRST_TO_GOALS || sim.aiGoals >= FIRST_TO_GOALS)) {
             finishMatchNow(sim);
             return;
@@ -3273,7 +3286,7 @@ export function HockeyMatchScreen({
             let moveY = 0;
             let wantSprint = false;
 
-            // 0) MANDATORY 3-SECOND SET-PIECE LOCK: Taker CANNOT MOVE and MUST PASS after 3 seconds!
+            // 0) MANDATORY-PASS SET-PIECE LOCK: Taker CANNOT MOVE and MUST PASS (instant pass, no 3s wait!)
             if (sim.setPieceLock && sim.setPieceLock.takerId === s.id) {
               s.x = sim.setPieceLock.spotX;
               s.y = sim.setPieceLock.spotY;
@@ -3285,9 +3298,9 @@ export function HockeyMatchScreen({
               sim.puck.ownerId = s.id;
               s.facing = s.x < WORLD_W / 2 ? 1 : -1;
 
-              // AI (offline) auto-passes cleanly right after the 3s wait; Human auto-passes only if stalled > 9.5s total
+              // AI (offline) passes smoothly right after placement; Human auto-passes only if idle > 7s
               const shouldAutoPass =
-                (!isOnline && s.team === 'ai' && now >= sim.setPieceLock.waitEndsAt + 260) ||
+                (!isOnline && s.team === 'ai' && now >= sim.setPieceLock.waitEndsAt + 650) ||
                 now >= sim.setPieceLock.autoPassAt;
               if (shouldAutoPass) {
                 const openMates = sim.skaters
@@ -4477,7 +4490,8 @@ export function HockeyMatchScreen({
             const scoredInRight =
               inGoalMouthY && puck.x > GOAL_LINE_RIGHT && puck.x < GOAL_LINE_RIGHT + GOAL_DEPTH;
 
-            if (scoredInLeft || scoredInRight) {
+            if (!sim.goalPendingReset && (scoredInLeft || scoredInRight)) {
+              sim.goalPendingReset = true;
               const scoringTeam: 'player' | 'ai' = scoredInLeft
                 ? sim.playerSide === 'left'
                   ? 'ai'
@@ -5105,35 +5119,25 @@ export function HockeyMatchScreen({
             ctx.fill();
           }
 
-          // 3-SECOND MANDATORY-PASS SET-PIECE COUNTDOWN RING OVER TAKER!
+          // MANDATORY-PASS SET-PIECE RING OVER TAKER (instant pass ready!)
           if (sim.setPieceLock && sim.setPieceLock.takerId === s.id) {
-            const waitLeftMs = Math.max(0, sim.setPieceLock.waitEndsAt - now);
-            const waitSec = Math.ceil(waitLeftMs / 1000);
-            const prog = Math.max(0, Math.min(1, waitLeftMs / 3000));
-            const ringY = s.y - 74;
-
-            ctx.fillStyle = 'rgba(7, 19, 36, 0.92)';
+            const ringY = s.y - 68;
+            ctx.fillStyle = 'rgba(7, 19, 36, 0.9)';
             ctx.beginPath();
-            ctx.arc(s.x, ringY, 20, 0, Math.PI * 2);
+            ctx.arc(s.x, ringY, 17, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.strokeStyle = waitLeftMs > 0 ? '#F59E0B' : '#34D399';
-            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#34D399';
+            ctx.lineWidth = 3;
             ctx.beginPath();
-            ctx.arc(
-              s.x,
-              ringY,
-              20,
-              -Math.PI / 2,
-              -Math.PI / 2 + Math.PI * 2 * (waitLeftMs > 0 ? prog : 1),
-            );
+            ctx.arc(s.x, ringY, 17, 0, Math.PI * 2);
             ctx.stroke();
 
-            ctx.fillStyle = waitLeftMs > 0 ? '#FDE047' : '#34D399';
-            ctx.font = waitLeftMs > 0 ? 'bold 16px "JetBrains Mono", monospace' : 'bold 10px "JetBrains Mono", monospace';
+            ctx.fillStyle = '#34D399';
+            ctx.font = 'bold 9px "JetBrains Mono", monospace';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(waitLeftMs > 0 ? String(waitSec) : 'PASA', s.x, ringY + 1);
+            ctx.fillText('PASA', s.x, ringY + 1);
           }
           ctx.restore();
 
@@ -5516,7 +5520,7 @@ export function HockeyMatchScreen({
     soundEngine.playClick();
     onSaveControlsLayout(draftLayout);
     setEditingControls(false);
-    setSavedToast('¡Controles guardados! Pruébalos ahora en el hielo');
+    setSavedToast('¡Controles guardados solo en este dispositivo!');
     window.setTimeout(() => setSavedToast(null), 2600);
   };
 
@@ -6229,85 +6233,129 @@ export function HockeyMatchScreen({
 
       {/* ==================== GEMINI DECISION 2 REFEREE BANNER ==================== */}
       {hudState.refereeBanner && (
-        <div className="pointer-events-none fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md">
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
+            compact ? 'top-11 max-w-[290px]' : 'top-16 sm:top-20 w-[92%] max-w-md'
+          }`}
+        >
           <div
-            className={`px-4 py-2.5 border-2 rounded-sm shadow-xl text-center ${
+            className={`rounded-sm shadow-xl text-center ${
+              compact ? 'px-2.5 py-1 border' : 'px-4 py-2 border-2'
+            } ${
               hudState.refereeBanner.status === 'foul'
-                ? 'bg-rose-950/95 border-rose-400 text-rose-100'
+                ? 'bg-rose-950/92 border-rose-400 text-rose-100'
                 : hudState.refereeBanner.status === 'clean'
-                  ? 'bg-emerald-950/95 border-emerald-400 text-emerald-100'
+                  ? 'bg-emerald-950/92 border-emerald-400 text-emerald-100'
                   : hudState.refereeBanner.status === 'error'
-                    ? 'bg-amber-950/95 border-amber-400 text-amber-100'
-                    : 'bg-[#0A1D36]/95 border-sky-400 text-sky-100'
+                    ? 'bg-amber-950/92 border-amber-400 text-amber-100'
+                    : 'bg-[#0A1D36]/92 border-sky-400 text-sky-100'
             }`}
           >
-            <div className="font-pixel text-xs">{hudState.refereeBanner.headline}</div>
-            <div className="text-[11px] opacity-90 mt-0.5">{hudState.refereeBanner.detail}</div>
+            <div className={`font-pixel leading-tight ${compact ? 'text-[8px]' : 'text-[11px] sm:text-xs'}`}>
+              {hudState.refereeBanner.headline}
+            </div>
+            <div className={`opacity-90 leading-tight ${compact ? 'text-[8px] mt-0.5 truncate' : 'text-[10px] sm:text-[11px] mt-0.5'}`}>
+              {hudState.refereeBanner.detail}
+            </div>
           </div>
         </div>
       )}
 
       {/* ==================== SET-PIECE BANNER (SAQUE DE BANDA / CÓRNER / SAQUE DE PUERTA / FALTA) ==================== */}
       {hudState.setPieceBanner && !hudState.goalBanner && (
-        <div className="pointer-events-none fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-30">
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
+            compact ? 'top-11 max-w-[280px]' : 'top-16 sm:top-20'
+          }`}
+        >
           <div
-            className={`px-6 py-2.5 border-2 rounded-sm shadow-2xl text-center ${
+            className={`rounded-sm shadow-xl text-center ${
+              compact ? 'px-2.5 py-0.5 border' : 'px-5 py-2 border-2'
+            } ${
               hudState.setPieceBanner.team === localTeam
-                ? 'bg-sky-950/95 border-amber-400 text-white'
-                : 'bg-rose-950/95 border-rose-400 text-rose-100'
+                ? 'bg-sky-950/92 border-amber-400 text-white'
+                : 'bg-rose-950/92 border-rose-400 text-rose-100'
             }`}
           >
-            <div className="font-pixel text-sm sm:text-base text-amber-300 tracking-wide">
+            <div
+              className={`font-pixel text-amber-300 tracking-wide leading-tight ${
+                compact ? 'text-[8px]' : 'text-xs sm:text-sm'
+              }`}
+            >
               {hudState.setPieceBanner.title}
             </div>
-            <div className="font-mono text-[11px] text-sky-100 mt-0.5">
+            <div
+              className={`font-mono text-sky-100 leading-tight ${
+                compact ? 'text-[8px] truncate' : 'text-[10px] sm:text-[11px] mt-0.5'
+              }`}
+            >
               {hudState.setPieceBanner.subtitle}
             </div>
           </div>
         </div>
       )}
 
-      {/* ==================== 3-SECOND MANDATORY-PASS SET-PIECE PROMPT ==================== */}
+      {/* ==================== MANDATORY-PASS SET-PIECE PROMPT (NO WAIT, COMPACT ON MOBILE!) ==================== */}
       {hudState.setPieceWait && !hudState.goalBanner && (
-        <div className="pointer-events-none fixed bottom-20 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-lg">
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
+            compact ? 'top-[72px] max-w-[270px]' : 'bottom-20 sm:bottom-24 w-[92%] max-w-md'
+          }`}
+        >
           <div
-            className={`px-4 py-2 border-2 rounded-sm shadow-2xl text-center ${
-              !hudState.setPieceWait.canPass
-                ? 'bg-amber-950/95 border-amber-400 text-white'
-                : hudState.setPieceWait.isMine
-                  ? 'bg-emerald-950/95 border-emerald-400 text-white'
-                  : 'bg-slate-950/95 border-rose-400 text-rose-100'
+            className={`rounded-sm shadow-xl text-center ${
+              compact ? 'px-2.5 py-0.5 border' : 'px-4 py-1.5 border-2'
+            } ${
+              hudState.setPieceWait.isMine
+                ? 'bg-emerald-950/92 border-emerald-400 text-white'
+                : 'bg-slate-950/92 border-rose-400 text-rose-100'
             }`}
           >
-            <div className="font-pixel text-[10px] sm:text-xs text-amber-300">
-              {!hudState.setPieceWait.canPass
-                ? `BALÓN PARADO · ESPERA ${hudState.setPieceWait.waitSecLeft}s`
-                : hudState.setPieceWait.isMine
-                  ? '¡OBLIGATORIO PASAR! (NO TE PUEDES MOVER)'
-                  : 'EL RIVAL ESTÁ POR SACAR EL BALÓN PARADO'}
+            <div
+              className={`font-pixel text-amber-300 leading-tight ${
+                compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'
+              }`}
+            >
+              {hudState.setPieceWait.isMine
+                ? 'BALÓN PARADO · ¡PASA PARA SACAR!'
+                : 'EL RIVAL ESTÁ SACANDO...'}
             </div>
-            <div className="font-mono text-[10px] sm:text-xs text-sky-100 mt-0.5">
-              {!hudState.setPieceWait.canPass
-                ? 'Espera 3 segundos sin moverte antes de sacar el balón parado'
-                : hudState.setPieceWait.isMine
-                  ? 'Apunta hacia un compañero y suelta para pasar el disco'
+            {!compact && (
+              <div className="font-mono text-[10px] text-sky-100 mt-0.5">
+                {hudState.setPieceWait.isMine
+                  ? 'Sin moverte: apunta hacia un compañero y suelta para pasar'
                   : 'Prepárate para interceptar el pase del rival'}
-            </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {/* ==================== ONLINE AUTOMATIC HALFTIME COUNTDOWN (NON-BLOCKING!) ==================== */}
       {isOnline && hudState.onlineHalftimeSec > 0 && !hudState.goalBanner && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
-          <div className="px-7 py-4 bg-[#081529]/95 border-2 border-sky-400 rounded-sm shadow-2xl text-center">
-            <div className="font-pixel text-xs text-amber-300">DESCANSO · CAMBIO DE CAMPO</div>
-            <div className="font-pixel text-3xl text-white mt-1 tabular-nums">
-              {hudState.onlineHalftimeSec}
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
+            compact ? 'top-12' : 'inset-0 flex items-center justify-center'
+          }`}
+        >
+          <div
+            className={`bg-[#081529]/92 border-2 border-sky-400 rounded-sm shadow-2xl text-center ${
+              compact ? 'px-3 py-1' : 'px-6 py-3'
+            }`}
+          >
+            <div className={`font-pixel text-amber-300 ${compact ? 'text-[8px]' : 'text-xs'}`}>
+              DESCANSO · CAMBIO DE CAMPO {compact ? `(${hudState.onlineHalftimeSec}s)` : ''}
             </div>
-            <div className="font-mono text-[11px] text-sky-200 mt-1">
-              La 2ª parte comienza automáticamente
-            </div>
+            {!compact && (
+              <>
+                <div className="font-pixel text-2xl text-white mt-1 tabular-nums">
+                  {hudState.onlineHalftimeSec}
+                </div>
+                <div className="font-mono text-[11px] text-sky-200 mt-1">
+                  La 2ª parte comienza automáticamente
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -6317,50 +6365,81 @@ export function HockeyMatchScreen({
 
       {/* ==================== INTERACTIVE PENALTY CONTROL PROMPT ==================== */}
       {hudState.penaltyBanner && hudState.penaltyBanner.kind === 'penalti' && !hudState.goalBanner && (
-        <div className="pointer-events-none fixed bottom-20 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-lg">
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
+            compact ? 'top-12 max-w-[290px]' : 'bottom-20 sm:bottom-24 w-[92%] max-w-lg'
+          }`}
+        >
           <div
-            className={`px-4 py-2 border-2 rounded-sm shadow-2xl text-center ${
+            className={`rounded-sm shadow-xl text-center ${
+              compact ? 'px-2.5 py-0.5 border' : 'px-4 py-1.5 border-2'
+            } ${
               hudState.penaltyBanner.team === 'player'
-                ? 'bg-emerald-950/95 border-amber-400 text-white'
-                : 'bg-sky-950/95 border-cyan-300 text-white'
+                ? 'bg-emerald-950/92 border-amber-400 text-white'
+                : 'bg-sky-950/92 border-cyan-300 text-white'
             }`}
           >
-            <div className="font-pixel text-[10px] sm:text-xs text-amber-300">
+            <div className={`font-pixel text-amber-300 leading-tight ${compact ? 'text-[8px]' : 'text-[10px] sm:text-xs'}`}>
               {hudState.penaltyBanner.team === 'player'
-                ? '🎯 PENALTI A FAVOR · ¡SIN MOVERTE!'
-                : '🧤 ¡ERES EL PORTERO · ADIVINA EL LADO!'}
+                ? '🎯 PENALTI · APUNTA Y SUELTA'
+                : '🧤 PENALTI · DESLIZA PARA PARAR'}
             </div>
-            <div className="font-mono text-[10px] sm:text-xs text-sky-100 mt-0.5">
-              {hudState.penaltyBanner.team === 'player'
-                ? 'Apunta a una esquina con el STICK DERECHO (o ratón) y suelta para tirar'
-                : 'Desliza el STICK DERECHO arriba/abajo (o ↑/↓ / clic) para tirarte a pararlo'}
-            </div>
+            {!compact && (
+              <div className="font-mono text-[10px] sm:text-xs text-sky-100 mt-0.5">
+                {hudState.penaltyBanner.team === 'player'
+                  ? 'Apunta a una esquina con el STICK DERECHO (o ratón) y suelta para tirar'
+                  : 'Desliza el STICK DERECHO arriba/abajo (o ↑/↓ / clic) para tirarte a pararlo'}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* ==================== GOAL CELEBRATION BANNER ==================== */}
+      {/* ==================== GOAL CELEBRATION BANNER (ULTRA-COMPACT ON MOBILE!) ==================== */}
       {hudState.goalBanner && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center">
+        <div
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
+            compact ? 'top-11' : 'top-20 sm:top-24'
+          }`}
+        >
           <div
-            className={`px-8 py-5 border-4 rounded-sm shadow-2xl text-center ${
+            className={`rounded-sm shadow-2xl text-center ${
+              compact ? 'px-3 py-1 border-2' : 'px-6 py-2.5 border-2 sm:border-4'
+            } ${
               hudState.goalBanner.team === 'player'
-                ? 'bg-sky-950/95 border-amber-400'
-                : 'bg-rose-950/95 border-rose-400'
+                ? 'bg-sky-950/92 border-amber-400'
+                : 'bg-rose-950/92 border-rose-400'
             }`}
           >
-            <div className="font-pixel text-3xl sm:text-5xl text-amber-300 tracking-wider">
-              {hudState.goalBanner.pointsAwarded && hudState.goalBanner.pointsAwarded > 1
-                ? `¡GOOOOL x${hudState.goalBanner.pointsAwarded}!`
-                : '¡GOOOOL!'}
+            <div className="flex items-center justify-center gap-2">
+              <span
+                className={`font-pixel text-amber-300 tracking-wider ${
+                  compact ? 'text-[11px]' : 'text-xl sm:text-3xl'
+                }`}
+              >
+                {hudState.goalBanner.pointsAwarded && hudState.goalBanner.pointsAwarded > 1
+                  ? `¡GOL x${hudState.goalBanner.pointsAwarded}!`
+                  : '¡GOOOOL!'}
+              </span>
+              {compact && (
+                <span className="font-mono font-bold text-[10px] text-white">
+                  · {hudState.goalBanner.scorer}
+                </span>
+              )}
             </div>
-            <div className="font-pixel text-xs sm:text-sm text-white mt-2">
-              {hudState.goalBanner.scorer}
-            </div>
+            {!compact && (
+              <div className="font-pixel text-xs sm:text-sm text-white mt-1">
+                {hudState.goalBanner.scorer}
+              </div>
+            )}
             {!isTraining &&
               (hudState.playerGoals >= FIRST_TO_GOALS || hudState.aiGoals >= FIRST_TO_GOALS) && (
-                <div className="font-pixel text-[10px] sm:text-xs text-emerald-300 mt-2 tracking-wide">
-                  ¡FIN DEL PARTIDO · {FIRST_TO_GOALS} GOLES ALCANZADOS!
+                <div
+                  className={`font-pixel text-emerald-300 tracking-wide ${
+                    compact ? 'text-[7px] mt-0.5' : 'text-[10px] sm:text-xs mt-1.5'
+                  }`}
+                >
+                  ¡FIN DEL PARTIDO · {FIRST_TO_GOALS} GOLES!
                 </div>
               )}
           </div>

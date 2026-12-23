@@ -194,10 +194,6 @@ function loadGuestProgress(compact: boolean): { exists: boolean; state: Persiste
         typeof parsed.starterPackOpened === 'boolean'
           ? parsed.starterPackOpened
           : Boolean(rawLegacy);
-      const controlsLayout = parsed.controlsLayout
-        ? sanitizeControlsLayout(parsed.controlsLayout, compact)
-        : loadControlsLayout(compact);
-
       return {
         exists: true,
         state: {
@@ -210,7 +206,6 @@ function loadGuestProgress(compact: boolean): { exists: boolean; state: Persiste
           dailyFreeClaimDate,
           purchasedDailyOffers,
           starterPackOpened,
-          controlsLayout,
         },
       };
     }
@@ -326,8 +321,9 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [lineupAlert, setLineupAlert] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [controlsLayout, setControlsLayout] = useState<ControlsLayout>(
-    initialGuest.state.controlsLayout ?? loadControlsLayout(initialCompact),
+  // Controls layout is strictly per-device (stored only in this device's localStorage, NEVER synced via Google/Firestore)
+  const [controlsLayout, setControlsLayout] = useState<ControlsLayout>(() =>
+    loadControlsLayout(initialCompact),
   );
 
   // Active match teams, online session & post-match summary
@@ -374,10 +370,7 @@ export default function App() {
       setDailyFreeClaimDate(nextState.dailyFreeClaimDate);
       setPurchasedDailyOffers(nextState.purchasedDailyOffers);
       setStarterPackOpened(nextState.starterPackOpened);
-      if (nextState.controlsLayout) {
-        setControlsLayout(nextState.controlsLayout);
-        saveControlsLayout(nextState.controlsLayout);
-      }
+      // Intentionally NEVER overwrite local device controlsLayout from cloud/account state!
       lastSyncedFingerprintRef.current = buildStateFingerprint(nextState);
       window.setTimeout(() => {
         isHydratingRef.current = false;
@@ -397,7 +390,6 @@ export default function App() {
       dailyFreeClaimDate,
       purchasedDailyOffers,
       starterPackOpened,
-      controlsLayout,
     }),
     [
       unlockedIds,
@@ -409,7 +401,6 @@ export default function App() {
       dailyFreeClaimDate,
       purchasedDailyOffers,
       starterPackOpened,
-      controlsLayout,
     ],
   );
 
