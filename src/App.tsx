@@ -18,7 +18,6 @@ import {
   Cloud,
   LogOut,
   Pencil,
-  User as UserIcon,
   Loader2,
   Crown,
   ArrowUp,
@@ -58,6 +57,8 @@ import type {
   DailyShopOffer,
   LineupSlot,
   MatchSummaryData,
+  OnlineMatchSession,
+  OnlinePlayerPublicProfile,
   PackOpenResult,
   PersistedGameState,
   PlayerProfile,
@@ -90,6 +91,7 @@ import { ShopScreen } from './components/ShopScreen';
 import { PreMatchScreen } from './components/PreMatchScreen';
 import { HockeyMatchScreen } from './components/HockeyMatchScreen';
 import { PostMatchScreen } from './components/PostMatchScreen';
+import { OnlineMatchmakingScreen } from './components/OnlineMatchmakingScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { ProfileModal } from './components/ProfileModal';
 import { PackOpeningModal } from './components/PackOpeningModal';
@@ -100,6 +102,7 @@ import {
   tryLockLandscape,
   useIsPortrait,
 } from './components/LandscapeLockOverlay';
+import { buildPublicMatchProfile, getOrCreateGuestIdentity } from './game/onlineMatchService';
 import { soundEngine } from './game/soundEngine';
 import { useIsCompactMobile } from './hooks/useIsCompactMobile';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -259,12 +262,28 @@ function formatGoogleAuthError(err: unknown): string {
     : 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.';
 }
 
+function buildSquadFromProfile(prof: OnlinePlayerPublicProfile): AnimalPlayer[] {
+  const built = prof.lineup
+    .map((slot) => {
+      const base = ANIMAL_BY_ID[slot.playerId];
+      if (!base) return null;
+      return withCharacterLevel(base, prof.characterLevels[slot.playerId] ?? 1);
+    })
+    .filter((p): p is AnimalPlayer => Boolean(p));
+  if (built.length === 5) return built;
+  return DEFAULT_LINEUP.map((slot) => {
+    const base = ANIMAL_BY_ID[slot.playerId] ?? ANIMALS[0];
+    return withCharacterLevel(base, prof.characterLevels[slot.playerId] ?? 1);
+  });
+}
+
 export default function App() {
   const isPortrait = useIsPortrait();
   const compact = useIsCompactMobile();
   const initialCompact = typeof window !== 'undefined' && window.innerHeight <= 460;
   const initialGuest = useMemo(() => loadGuestProgress(initialCompact), [initialCompact]);
   const guestDeviceId = useMemo(() => getOrCreateGuestDeviceId(), []);
+  const guestIdentity = useMemo(() => getOrCreateGuestIdentity(), []);
   const motivationalMessage = useMemo(
     () => getMotivationalGoogleMessage(guestDeviceId),
     [guestDeviceId],
@@ -311,8 +330,9 @@ export default function App() {
     initialGuest.state.controlsLayout ?? loadControlsLayout(initialCompact),
   );
 
-  // Active match teams & post-match summary
+  // Active match teams, online session & post-match summary
   const [activeAiTeam, setActiveAiTeam] = useState<AnimalPlayer[]>([]);
+  const [onlineSession, setOnlineSession] = useState<OnlineMatchSession | null>(null);
   const [matchSummary, setMatchSummary] = useState<MatchSummaryData | null>(null);
   const [matchKey, setMatchKey] = useState(0);
   const lastAiIdsRef = useRef<string[]>([]);
@@ -951,9 +971,68 @@ export default function App() {
     const aiSquad = pickAiTeamForDifficulty(difficulty, lastAiIdsRef.current);
     lastAiIdsRef.current = aiSquad.map((p) => p.id);
     setActiveAiTeam(aiSquad);
+    setOnlineSession(null);
     setMatchSummary(null);
     setMatchKey((k) => k + 1);
     setScreen('PRE_MATCH');
+  };
+
+  const localOnlineProfile = useMemo<OnlinePlayerPublicProfile>(() => {
+    if (authMode === 'google' && profile) {
+      return buildPublicMatchProfile({
+        playerId: profile.uid,
+        playerTag: profile.playerTag,
+        username: profile.username,
+        avatarType: profile.avatarType,
+        avatarValue: profile.avatarValue,
+        isGuest: false,
+        lineup,
+        unlockedIds,
+        characterLevels,
+      });
+    }
+    return buildPublicMatchProfile({
+      playerId: guestIdentity.playerId,
+      playerTag: guestIdentity.playerTag,
+      username: guestIdentity.username,
+      avatarType: guestIdentity.avatarType,
+      avatarValue: guestIdentity.avatarValue,
+      isGuest: true,
+      lineup,
+      unlockedIds,
+      characterLevels,
+    });
+  }, [authMode, profile, guestIdentity, lineup, unlockedIds, characterLevels]);
+
+  const onlineMatchTeams = useMemo(() => {
+    if (!onlineSession) return null;
+    const hostProfile =
+      onlineSession.role === 'host' ? onlineSession.localPlayer : onlineSession.opponent;
+    const guestProfile =
+      onlineSession.role === 'guest' ? onlineSession.localPlayer : onlineSession.opponent;
+    return {
+      hostProfile,
+      guestProfile,
+      hostSquad: buildSquadFromProfile(hostProfile),
+      guestSquad: buildSquadFromProfile(guestProfile),
+    };
+  }, [onlineSession]);
+
+  const handleLaunchOnline = () => {
+    soundEngine.playClick();
+    tryLockLandscape();
+    const hasValidGk = playerTeam[0]?.isGoalkeeper === true;
+    const validFieldCount = playerTeam.slice(1).filter((p) => !p.isGoalkeeper).length;
+    if (playerTeam.length !== 5 || !hasValidGk || validFieldCount !== 4) {
+      setLineupAlert(
+        'Necesitas 1 portero exclusivo y 4 jugadores de campo en tu alineación antes de buscar partido online.',
+      );
+      return;
+    }
+    setLineupAlert(null);
+    setMatchSummary(null);
+    setOnlineSession(null);
+    setScreen('ONLINE_SEARCH');
   };
 
   const handleFinishMatch = useCallback((summary: MatchSummaryData) => {
@@ -1256,10 +1335,22 @@ export default function App() {
                             soundEngine.playClick();
                             setSettingsOpen(true);
                           }}
-                          className="flex items-center gap-1 px-2 py-1 bg-[#151D3B] hover:bg-[#1F2C57] border border-amber-400/50 text-amber-200 font-mono text-[9px] rounded-sm cursor-pointer shrink-0"
+                          title="ID automático de invitado (inicia sesión con Google para personalizar nombre y foto)"
+                          className="flex items-center gap-1.5 px-2 py-1 bg-[#151D3B] hover:bg-[#1F2C57] border border-amber-400/60 rounded-sm cursor-pointer max-w-[62%]"
                         >
-                          <UserIcon className="w-3 h-3 text-amber-300" />
-                          <span>INVITADO · GUARDAR CON GOOGLE</span>
+                          <PlayerAvatarBadge
+                            avatarType={guestIdentity.avatarType}
+                            avatarValue={guestIdentity.avatarValue}
+                            size={compact ? 18 : 24}
+                          />
+                          <div className="min-w-0 text-left leading-none">
+                            <div className="font-mono font-bold text-[9px] sm:text-[10px] text-amber-100 truncate">
+                              @{guestIdentity.username}
+                            </div>
+                            <div className="font-mono text-[8px] text-amber-300">
+                              {guestIdentity.playerTag} · INVITADO
+                            </div>
+                          </div>
                         </button>
                       )}
                     </div>
@@ -1420,13 +1511,14 @@ export default function App() {
                   </button>
 
                   <button
-                    disabled
-                    title="El modo multijugador online llegará en la próxima actualización"
-                    className={`flex items-center justify-center gap-1 font-pixel bg-[#161B33] text-slate-400 border border-slate-600/40 cursor-not-allowed whitespace-nowrap ${
-                      compact ? 'py-2 px-2 text-[8px]' : 'py-3 px-3 text-[10px] sm:text-xs'
+                    type="button"
+                    onClick={handleLaunchOnline}
+                    title="Jugar Online 1v1 contra jugadores reales en directo (sin bots ni pausa)"
+                    className={`flex items-center justify-center gap-1.5 font-pixel bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 hover:brightness-110 active:translate-y-0.5 text-white border-2 border-white shadow-lg transition-transform cursor-pointer whitespace-nowrap ${
+                      compact ? 'py-2 px-2.5 text-[9px]' : 'py-3 px-4 text-[10px] sm:text-xs'
                     }`}
                   >
-                    <Globe className="w-3.5 h-3.5" />
+                    <Globe className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
                     <span>ONLINE</span>
                   </button>
                 </div>
@@ -1598,6 +1690,42 @@ export default function App() {
           />
         )}
 
+        {screen === 'ONLINE_SEARCH' && (
+          <OnlineMatchmakingScreen
+            localProfile={localOnlineProfile}
+            onCancel={() => {
+              setOnlineSession(null);
+              setScreen('MENU');
+            }}
+            onMatchFound={(session) => {
+              setOnlineSession(session);
+              setMatchKey((k) => k + 1);
+              setScreen('ONLINE_MATCH');
+            }}
+          />
+        )}
+
+        {screen === 'ONLINE_MATCH' && onlineSession && onlineMatchTeams && (
+          <HockeyMatchScreen
+            key={`online-${onlineSession.matchId}-${matchKey}`}
+            mode="match"
+            playerTeam={onlineMatchTeams.hostSquad}
+            playerLineup={onlineMatchTeams.hostProfile.lineup}
+            aiTeam={onlineMatchTeams.guestSquad}
+            opponentLineup={onlineMatchTeams.guestProfile.lineup}
+            difficulty="epico"
+            onlineSession={onlineSession}
+            forcePaused={false}
+            controlsLayout={controlsLayout}
+            onSaveControlsLayout={handleSaveControlsLayout}
+            onFinishMatch={handleFinishMatch}
+            onExitToMenu={() => {
+              setOnlineSession(null);
+              setScreen('MENU');
+            }}
+          />
+        )}
+
         {screen === 'TRAINING' && (
           <HockeyMatchScreen
             key={`training-${matchKey}`}
@@ -1617,8 +1745,11 @@ export default function App() {
         {screen === 'POST_MATCH' && matchSummary && (
           <PostMatchScreen
             summary={matchSummary}
-            onPlayAgain={handleLaunchMatch}
-            onReturnMenu={() => setScreen('MENU')}
+            onPlayAgain={matchSummary.isOnline ? handleLaunchOnline : handleLaunchMatch}
+            onReturnMenu={() => {
+              setOnlineSession(null);
+              setScreen('MENU');
+            }}
           />
         )}
         </main>
@@ -1751,13 +1882,30 @@ export default function App() {
             ) : (
               <div className="bg-gradient-to-br from-[#1C1438] via-[#121D3E] to-[#0B233D] border-2 border-amber-400/70 rounded-sm p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-pixel text-[10px] text-amber-300">
-                    MODO INVITADO · SINCRONIZA TU CUENTA
-                  </span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PlayerAvatarBadge
+                      avatarType={guestIdentity.avatarType}
+                      avatarValue={guestIdentity.avatarValue}
+                      size={compact ? 36 : 44}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-pixel text-xs text-white truncate">
+                          @{guestIdentity.username}
+                        </span>
+                        <span className="px-1.5 py-0.5 bg-amber-400/20 border border-amber-400/60 text-amber-300 font-mono font-bold text-[10px] rounded-sm">
+                          {guestIdentity.playerTag}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[10px] text-amber-200/90 mt-0.5">
+                        ID automático de invitado · Listo para jugar Online
+                      </div>
+                    </div>
+                  </div>
                   <Cloud className="w-4 h-4 text-sky-300 shrink-0" />
                 </div>
                 <p className="text-[11px] text-sky-100/95 leading-relaxed">
-                  {motivationalMessage}
+                  Tu nombre y foto de invitado se asignan automáticamente y no se pueden editar. {motivationalMessage}
                 </p>
                 {authError && (
                   <div className="flex items-start gap-1.5 p-2 bg-rose-950/80 border border-rose-400/60 text-rose-100 text-[10px] rounded-sm">

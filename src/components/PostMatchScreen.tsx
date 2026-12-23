@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Trophy, RotateCcw, Home, Award, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Trophy, RotateCcw, Home, Award, AlertCircle, CheckCircle2, Globe } from 'lucide-react';
 import { RARITY_META } from '../data/animals';
 import type { MatchGradeResult, MatchSummaryData } from '../types/game';
 import { PixelAnimalCanvas } from './PixelAnimalCanvas';
+import { PlayerAvatarBadge } from './PlayerAvatarBadge';
 import { soundEngine } from '../game/soundEngine';
 
 interface PostMatchScreenProps {
@@ -26,6 +27,7 @@ export function PostMatchScreen({
 }: PostMatchScreenProps) {
   const won = summary.playerGoals > summary.aiGoals;
   const draw = summary.playerGoals === summary.aiGoals;
+  const isOnline = Boolean(summary.isOnline);
 
   const [grade, setGrade] = useState<MatchGradeResult | null>(null);
   const [gradeLoading, setGradeLoading] = useState(true);
@@ -79,16 +81,28 @@ export function PostMatchScreen({
   }, [summary]);
 
   const title = won
-    ? '¡VICTORIA GLACIAL!'
+    ? isOnline
+      ? '¡VICTORIA ONLINE!'
+      : '¡VICTORIA GLACIAL!'
     : draw
       ? '¡EMPATE EN EL HIELO!'
-      : 'DERROTA EN LA PISTA';
+      : isOnline
+        ? 'DERROTA ONLINE'
+        : 'DERROTA EN LA PISTA';
 
-  const subtitle = won
-    ? `Dominaste el hielo frente al equipo ${RARITY_META[summary.difficulty].label}.`
-    : draw
-      ? 'Partido igualado hasta el último segundo.'
-      : 'Ajusta tu alineación o desbloquea nuevas cartas para la revancha.';
+  const rivalDisplay = summary.opponentName ? `@${summary.opponentName}` : 'RIVAL';
+
+  const subtitle = isOnline
+    ? won
+      ? `Venciste en directo a ${rivalDisplay} ${summary.opponentTag ?? ''}.`
+      : draw
+        ? `Empate en tiempo real contra ${rivalDisplay} ${summary.opponentTag ?? ''}.`
+        : `${rivalDisplay} ${summary.opponentTag ?? ''} se llevó este duelo online.`
+    : won
+      ? `Dominaste el hielo frente al equipo ${RARITY_META[summary.difficulty].label}.`
+      : draw
+        ? 'Partido igualado hasta el último segundo.'
+        : 'Ajusta tu alineación o desbloquea nuevas cartas para la revancha.';
 
   const accentBorder = won
     ? 'border-emerald-400'
@@ -118,8 +132,16 @@ export function PostMatchScreen({
             )}
             <div>
               <div className="flex items-center gap-2 text-xs font-mono text-sky-300 mb-1">
-                <Trophy className="w-4 h-4 text-amber-400" />
-                <span>FINAL DEL PARTIDO · IA {RARITY_META[summary.difficulty].shortLabel}</span>
+                {isOnline ? (
+                  <Globe className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <Trophy className="w-4 h-4 text-amber-400" />
+                )}
+                <span>
+                  {isOnline
+                    ? 'FINAL DEL PARTIDO · ONLINE 1V1 REAL'
+                    : `FINAL DEL PARTIDO · IA ${RARITY_META[summary.difficulty].shortLabel}`}
+                </span>
               </div>
               <h1
                 className={`font-pixel text-2xl sm:text-3xl ${
@@ -142,13 +164,50 @@ export function PostMatchScreen({
             </div>
             <div className="font-pixel text-xl text-sky-400/60">-</div>
             <div className="text-center">
-              <div className="text-[10px] font-mono text-rose-300">IA</div>
+              <div className="text-[10px] font-mono text-rose-300 truncate max-w-[100px]">
+                {isOnline ? rivalDisplay : 'IA'}
+              </div>
               <div className="font-pixel text-3xl text-white tabular-nums">
                 {summary.aiGoals}
               </div>
             </div>
           </div>
         </div>
+
+        {/* Online Real Opponent Profile + Forfeit Banner */}
+        {isOnline && summary.opponentName && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#091526] border border-sky-400/30 px-3.5 py-2.5 rounded-sm">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <PlayerAvatarBadge
+                avatarType={summary.opponentAvatarType ?? 'sprite'}
+                avatarValue={summary.opponentAvatarValue ?? 'spider-man'}
+                size={36}
+              />
+              <div className="min-w-0">
+                <div className="text-[9px] font-mono text-sky-300/80">
+                  RIVAL EN LINEA {summary.opponentIsGuest ? '· INVITADO' : '· CUENTA GOOGLE'}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-bold text-xs sm:text-sm text-white truncate">
+                    @{summary.opponentName}
+                  </span>
+                  {summary.opponentTag && (
+                    <span className="px-1.5 py-0.5 bg-amber-400/20 border border-amber-400/50 text-amber-300 font-mono text-[10px] font-bold rounded-xs">
+                      {summary.opponentTag}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {summary.forfeitReason && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-rose-950/90 border border-rose-400/60 text-rose-200 font-mono text-[11px] rounded-xs">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{summary.forfeitReason}</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Stats Row */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center font-mono tabular-nums">
@@ -249,8 +308,8 @@ export function PostMatchScreen({
             }}
             className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 font-pixel text-xs bg-sky-500 hover:bg-sky-400 text-slate-950 border-2 border-sky-200 cursor-pointer whitespace-nowrap"
           >
-            <RotateCcw className="w-4 h-4" />
-            <span>JUGAR OTRA VEZ</span>
+            {isOnline ? <Globe className="w-4 h-4" /> : <RotateCcw className="w-4 h-4" />}
+            <span>{isOnline ? 'BUSCAR OTRO RIVAL' : 'JUGAR OTRA VEZ'}</span>
           </button>
         </div>
       </div>

@@ -332,7 +332,7 @@ export interface MatchSummaryData {
   opponentAvatarType?: 'sprite' | 'custom';
   opponentAvatarValue?: string;
   opponentIsGuest?: boolean;
-  forfeitReason?: 'opponent_left' | 'self_left';
+  forfeitReason?: string;
 }
 
 export type AuthMode = 'checking' | 'login' | 'guest' | 'google';

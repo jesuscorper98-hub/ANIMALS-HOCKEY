@@ -333,18 +333,14 @@ export function OnlineMatchmakingScreen({
       const leftAction: SpriteAction = clashImpact ? 'shoot' : dashFactor > 0.35 ? 'skate' : 'idle';
       const rightAction: SpriteAction = clashImpact ? 'tackle' : dashFactor > 0.35 ? 'skate' : 'idle';
 
-      drawAnimalHockeySprite(ctx, duel.leftPlayer, baseLeftX, leftY, {
-        scale: 2.35,
+      drawAnimalHockeySprite(ctx, duel.leftPlayer, baseLeftX, leftY, 16, elapsed * 1.4, {
         facing: 1,
-        time: elapsed * 1.4,
         action: leftAction,
         abilityActive: clashImpact,
       });
 
-      drawAnimalHockeySprite(ctx, duel.rightPlayer, baseRightX, rightY, {
-        scale: 2.35,
+      drawAnimalHockeySprite(ctx, duel.rightPlayer, baseRightX, rightY, 16, elapsed * 1.4 + 0.4, {
         facing: -1,
-        time: elapsed * 1.4 + 0.4,
         action: rightAction,
         abilityActive: clashImpact,
       });
