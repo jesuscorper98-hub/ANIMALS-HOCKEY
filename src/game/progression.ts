@@ -291,10 +291,10 @@ export function generateDailyShopOffers(
   // Deterministic 10..80 point tiers per character (derived from dateKey + char.id so prices never jitter mid-day)
   const pointTiers = [14, 24, 36, 48, 62, 76];
 
-  return chosen.map((char, idx) => {
+  return chosen.map((char) => {
     const offerId = `${dateKey}_char_${char.id}`;
     const charRand = mulberry32(hashString(`avengers-daily-offer-pts-${dateKey}-${char.id}`));
-    const basePts = pointTiers[idx % pointTiers.length];
+    const basePts = pointTiers[Math.floor(charRand() * pointTiers.length)];
     const jitter = Math.floor(charRand() * 9) - 4; // -4..+4
     const rawPoints = Math.max(10, Math.min(80, basePts + jitter));
 

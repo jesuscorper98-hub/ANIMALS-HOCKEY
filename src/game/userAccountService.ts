@@ -300,6 +300,7 @@ export async function syncPublicProfileDoc(
   profile: PlayerProfile,
   state: PersistedGameState,
   compact = false,
+  preservePresence = false,
 ): Promise<void> {
   if (!profile.uid || !profile.playerTag || !profile.username) return;
   const sanitized = sanitizeStateForWrite(state, compact);
@@ -312,23 +313,33 @@ export async function syncPublicProfileDoc(
     ? profile.avatarValue
     : sanitized.unlockedIds[0] ?? 'spider-man';
   const path = `publicProfiles/${profile.uid}`;
+  const isEditingOtherUser =
+    preservePresence || (Boolean(auth.currentUser?.uid) && auth.currentUser?.uid !== profile.uid);
+  const basePayload: Record<string, unknown> = {
+    uid: profile.uid,
+    playerTag: profile.playerTag,
+    username: profile.username,
+    avatarType: 'sprite',
+    avatarValue: cleanAvatarValue,
+    titles: cleanTitles,
+    globalTrophies: sanitized.globalTrophies,
+    highestGlobalTrophies: sanitized.highestGlobalTrophies,
+    heroTrophies: sanitized.heroTrophies,
+    unlockedIds: sanitized.unlockedIds,
+    lineup: sanitized.lineup,
+    updatedAt: serverTimestamp(),
+  };
+  if (!isEditingOtherUser) {
+    basePayload.isOnline = typeof document === 'undefined' ? true : !document.hidden;
+    basePayload.lastSeenAt = serverTimestamp();
+  }
   try {
-    await setDoc(doc(db, 'publicProfiles', profile.uid), {
-      uid: profile.uid,
-      playerTag: profile.playerTag,
-      username: profile.username,
-      avatarType: 'sprite',
-      avatarValue: cleanAvatarValue,
-      titles: cleanTitles,
-      globalTrophies: sanitized.globalTrophies,
-      highestGlobalTrophies: sanitized.highestGlobalTrophies,
-      heroTrophies: sanitized.heroTrophies,
-      unlockedIds: sanitized.unlockedIds,
-      lineup: sanitized.lineup,
-      isOnline: typeof document === 'undefined' ? true : !document.hidden,
-      lastSeenAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const publicRef = doc(db, 'publicProfiles', profile.uid);
+    if (isEditingOtherUser) {
+      await setDoc(publicRef, basePayload, { merge: true });
+    } else {
+      await setDoc(publicRef, basePayload);
+    }
   } catch (error) {
     // Non-fatal during background backfill, but log structured error context
     console.error('Public profile sync error:', path, error);
@@ -899,7 +910,7 @@ export async function adminUpdateUserAccount(params: {
       dailyFreeClaimDate: sanitized.dailyFreeClaimDate || null,
     };
 
-    void syncPublicProfileDoc(updatedProfile, updatedState, compact);
+    void syncPublicProfileDoc(updatedProfile, updatedState, compact, true);
 
     return {
       profile: updatedProfile,

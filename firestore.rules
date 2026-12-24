@@ -797,16 +797,18 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['guestProfile', 'guestReady', 'updatedAt'])
           )
           ||
-          // Action 5: Joined guest leaves the room, resetting ready states
+          // Action 5: Joined guest leaves the room (while waiting or after match launch), resetting room to waiting
           (
-            existing().status == 'waiting'
+            existing().status in ['waiting', 'starting']
             && existing().guestId != ''
             && isOnlineActorFor(existing().guestId, existing().guestProfile.isGuest)
+            && incoming().status == 'waiting'
+            && incoming().matchId == ''
             && incoming().guestId == ''
             && incoming().guestProfile == null
             && incoming().guestReady == false
             && incoming().hostReady == false
-            && incoming().diff(existing()).affectedKeys().hasOnly(['guestId', 'guestProfile', 'guestReady', 'hostReady', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'guestId', 'guestProfile', 'guestReady', 'hostReady', 'updatedAt'])
           )
           ||
           // Action 6: Host atomically launches the 1v1 friendly match once both players are ready

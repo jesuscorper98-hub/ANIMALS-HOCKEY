@@ -1605,6 +1605,8 @@ export function HockeyMatchScreen({
           tStat.tackles += 1;
           if (tackler.team === 'player') {
             sim.cleanTackles += 1;
+          }
+          if (tackler.team === 'player' || isOnline) {
             tackler.abilityCharge = Math.min(100, tackler.abilityCharge + 18);
           }
           sim.refereeBanner = {
@@ -1659,7 +1661,7 @@ export function HockeyMatchScreen({
       const isTimedPerfect =
         !isSetPieceTaker &&
         !shooter.data.isGoalkeeper &&
-        shooter.team === 'player' &&
+        (shooter.team === 'player' || isOnline) &&
         clampedPower >= 0.72 &&
         clampedPower <= 0.89;
 
@@ -1834,9 +1836,15 @@ export function HockeyMatchScreen({
         }
       } else {
         if (clampedPower > 0.35 && !isSetPieceTaker) {
+          if (isOnline && !shooter.data.isGoalkeeper) {
+            shooter.abilityCharge = Math.min(100, shooter.abilityCharge + 12);
+          }
           soundEngine.playShot(clampedPower * 0.7);
           emitNetSfx('shoot', shooter.x, shooter.y);
         } else {
+          if (isOnline && !shooter.data.isGoalkeeper) {
+            shooter.abilityCharge = Math.min(100, shooter.abilityCharge + 7);
+          }
           soundEngine.playPass();
           emitNetSfx('pass', shooter.x, shooter.y);
         }
@@ -1872,7 +1880,7 @@ export function HockeyMatchScreen({
         180,
       );
     },
-    [spawnParticles, spawnCallout, emitNetSfx, isOnline],
+    [spawnParticles, spawnCallout, emitNetSfx, isOnline, notifyTutorialAction],
   );
 
   // Trigger Slide Tackle / Racha lunge
@@ -1925,9 +1933,16 @@ export function HockeyMatchScreen({
     (skater: SkaterEntity) => {
       const sim = simRef.current;
       if (!sim) return;
-      if (sim.setPieceLock && sim.setPieceLock.takerId === skater.id) return;
-      if (skater.data.isGoalkeeper || !skater.data.ability) return;
       const now = performance.now();
+      if (
+        sim.setPieceLock !== null ||
+        sim.penaltyMode !== null ||
+        now < sim.goalFreezeUntil ||
+        now < sim.onlineHalftimeUntil
+      ) {
+        return;
+      }
+      if (skater.data.isGoalkeeper || !skater.data.ability) return;
       if (skater.abilityCharge < 100 || now < skater.penalizedUntil) return;
 
       const ab = skater.data.ability;
@@ -3264,19 +3279,38 @@ export function HockeyMatchScreen({
     completeOnlineMatch(payload);
   }, [onlineSession, isOnlineHost, completeOnlineMatch]);
 
-  // Mount real-time P2P WebRTC / Firestore sync channel when playing Online!
+  // Keep latest callbacks/session in refs so parent re-renders NEVER close or recreate the live online match channel mid-game
+  const onlineSessionRef = useRef(onlineSession);
+  onlineSessionRef.current = onlineSession;
+  const completeOnlineMatchRef = useRef(completeOnlineMatch);
+  completeOnlineMatchRef.current = completeOnlineMatch;
+  const spawnParticlesRef = useRef(spawnParticles);
+  spawnParticlesRef.current = spawnParticles;
+  const spawnGoalCelebrationRef = useRef(spawnGoalCelebration);
+  spawnGoalCelebrationRef.current = spawnGoalCelebration;
+  const onAbruptOnlineLeaveRef = useRef(onAbruptOnlineLeave);
+  onAbruptOnlineLeaveRef.current = onAbruptOnlineLeave;
+  const aiTeamRef = useRef(aiTeam);
+  aiTeamRef.current = aiTeam;
+
+  // Mount real-time P2P WebRTC / WebSocket / Firestore sync channel when playing Online!
+  const activeOnlineMatchId = onlineSession?.matchId ?? null;
+  const activeOnlineRole = onlineSession?.role ?? null;
   useEffect(() => {
-    if (!onlineSession) return;
+    const currentSession = onlineSessionRef.current;
+    if (!currentSession || !activeOnlineMatchId || !activeOnlineRole) return;
+    const isHostRole = activeOnlineRole === 'host';
+    const isGuestRole = activeOnlineRole === 'guest';
     onlineMatchBootMsRef.current = Date.now();
     onlineFinishHandledRef.current = false;
 
     const channel = createOnlineMatchChannel({
-      session: onlineSession,
+      session: currentSession,
       onTransportChange: (mode) => {
         setOnlineTransport(mode);
       },
       onGuestInput: (input) => {
-        if (!isOnlineHost) return;
+        if (!isHostRole) return;
         const r = remoteInputRef.current;
         r.mx = input.mx;
         r.my = input.my;
@@ -3296,7 +3330,7 @@ export function HockeyMatchScreen({
         }
       },
       onWorldSnapshot: (snap) => {
-        if (!isOnlineGuest) return;
+        if (!isGuestRole) return;
         const now = performance.now();
         if (guestSnapRxAtRef.current > 0) {
           const gapMs = Math.max(16, Math.min(450, now - guestSnapRxAtRef.current));
@@ -3342,7 +3376,8 @@ export function HockeyMatchScreen({
         if (snap.sg > prevGuestGoals) {
           const deltaGoals = snap.sg - prevGuestGoals;
           const activeGuest = sim.skaters.find((sk) => sk.id === snap.cg);
-          const scorerId = sim.lastGuestPuckCharId ?? activeGuest?.data.id ?? aiTeam[aiTeam.length - 1]?.id;
+          const latestAiTeam = aiTeamRef.current;
+          const scorerId = sim.lastGuestPuckCharId ?? activeGuest?.data.id ?? latestAiTeam[latestAiTeam.length - 1]?.id;
           if (scorerId) {
             const gSt =
               sim.heroStats[scorerId] ??
@@ -3386,7 +3421,7 @@ export function HockeyMatchScreen({
                 impactY: gy,
                 startedAt: now,
               };
-              spawnGoalCelebration(gx, gy, snap.sg > prevGuestGoals);
+              spawnGoalCelebrationRef.current(gx, gy, snap.sg > prevGuestGoals);
             }
             else if (snap.ev.sfx === 'pass') soundEngine.playPass();
             else if (snap.ev.sfx === 'shoot') soundEngine.playShot(0.75);
@@ -3396,18 +3431,18 @@ export function HockeyMatchScreen({
             else if (snap.ev.sfx === 'board') soundEngine.playBoardHit();
           }
           if (snap.ev.px !== undefined && snap.ev.py !== undefined) {
-            spawnParticles(snap.ev.px, snap.ev.py, snap.ev.col ?? '#38BDF8', 14, 175);
+            spawnParticlesRef.current(snap.ev.px, snap.ev.py, snap.ev.col ?? '#38BDF8', 14, 175);
           }
         }
       },
       onMatchFinished: (payload) => {
-        completeOnlineMatch(payload);
+        completeOnlineMatchRef.current(payload);
       },
       onPeerDisconnected: () => {
         if (onlineFinishHandledRef.current) return;
         const sim = simRef.current;
-        const mySide: 'host' | 'guest' = isOnlineHost ? 'host' : 'guest';
-        const oppSide: 'host' | 'guest' = isOnlineHost ? 'guest' : 'host';
+        const mySide: 'host' | 'guest' = isHostRole ? 'host' : 'guest';
+        const oppSide: 'host' | 'guest' = isHostRole ? 'guest' : 'host';
         const payload: OnlineMatchFinishPayload = {
           winnerSide: mySide,
           finalHostGoals: sim?.playerGoals ?? 0,
@@ -3415,13 +3450,13 @@ export function HockeyMatchScreen({
           forfeitBy: oppSide,
         };
         void onlineChannelRef.current?.commitMatchFinished(payload);
-        completeOnlineMatch(payload);
+        completeOnlineMatchRef.current(payload);
       },
       onLocalDisconnected: () => {
         if (onlineFinishHandledRef.current) return;
         const sim = simRef.current;
-        const mySide: 'host' | 'guest' = isOnlineHost ? 'host' : 'guest';
-        const oppSide: 'host' | 'guest' = isOnlineHost ? 'guest' : 'host';
+        const mySide: 'host' | 'guest' = isHostRole ? 'host' : 'guest';
+        const oppSide: 'host' | 'guest' = isHostRole ? 'guest' : 'host';
         const payload: OnlineMatchFinishPayload = {
           winnerSide: oppSide,
           finalHostGoals: sim?.playerGoals ?? 0,
@@ -3429,25 +3464,27 @@ export function HockeyMatchScreen({
           forfeitBy: mySide,
         };
         void onlineChannelRef.current?.commitMatchFinished(payload);
-        completeOnlineMatch(payload);
+        completeOnlineMatchRef.current(payload);
       },
     });
 
     onlineChannelRef.current = channel;
 
-    // Immediately notify rival & apply abrupt-leave penalty if user closes tab or refreshes mid-match
+    // Immediately notify rival & apply abrupt-leave penalty if user closes tab or refreshes mid-match (once only)
+    let abruptLeaveSent = false;
     const handleAbruptPageLeave = () => {
-      if (onlineFinishHandledRef.current) return;
+      if (abruptLeaveSent || onlineFinishHandledRef.current) return;
+      abruptLeaveSent = true;
       const sim = simRef.current;
-      const mySide: 'host' | 'guest' = isOnlineHost ? 'host' : 'guest';
-      const oppSide: 'host' | 'guest' = isOnlineHost ? 'guest' : 'host';
+      const mySide: 'host' | 'guest' = isHostRole ? 'host' : 'guest';
+      const oppSide: 'host' | 'guest' = isHostRole ? 'guest' : 'host';
       channel.notifyTabLeave({
         winnerSide: oppSide,
         finalHostGoals: sim?.playerGoals ?? 0,
         finalGuestGoals: sim?.aiGoals ?? 0,
         forfeitBy: mySide,
       });
-      onAbruptOnlineLeave?.();
+      onAbruptOnlineLeaveRef.current?.();
     };
     window.addEventListener('pagehide', handleAbruptPageLeave);
     window.addEventListener('beforeunload', handleAbruptPageLeave);
@@ -3458,7 +3495,7 @@ export function HockeyMatchScreen({
       channel.close();
       onlineChannelRef.current = null;
     };
-  }, [onlineSession, isOnlineHost, isOnlineGuest, completeOnlineMatch, spawnParticles, onAbruptOnlineLeave]);
+  }, [activeOnlineMatchId, activeOnlineRole]);
 
   // Keyboard Listeners (PC: WASD + Arrows + Shift + Space + Q/E + R + Tab/C + J/K/X + Esc)
   useEffect(() => {
@@ -3880,9 +3917,23 @@ export function HockeyMatchScreen({
               !isPenalized;
 
             if (isMyPredictedSkater) {
-              // 1) CLIENT-SIDE PREDICTION: 0ms instant movement feel even at 300ms+ international ping!
-              let maxSpeed = (195 + s.data.stats.speed * 1.45) * (isWebbed ? 0.55 : 1);
-              if (now < s.abilityUntil) maxSpeed *= 1.18;
+              // 1) CLIENT-SIDE PREDICTION: 0ms instant movement feel matching Host physics 1:1 (eliminates rubber-banding!)
+              const predSpeedStat = s.data.isGoalkeeper
+                ? s.data.gkStats?.speed ?? s.data.stats.speed
+                : s.data.stats.speed;
+              let maxSpeed = s.data.isGoalkeeper
+                ? 248 + predSpeedStat * 1.95
+                : 168 + predSpeedStat * 2.15;
+              const isPredSpeedAbility =
+                now < s.abilityUntil &&
+                (s.data.ability?.effectType === 'speed_boost' ||
+                  s.data.ability?.effectType === 'ghost_dribble' ||
+                  s.data.ability?.effectType === 'hellfire_vortex' ||
+                  s.data.ability?.effectType === 'solar_supernova' ||
+                  s.data.ability?.effectType === 'bifrost_strike' ||
+                  s.data.ability?.effectType === 'team_aura');
+              if (isPredSpeedAbility) maxSpeed *= 1.34;
+              if (isWebbed) maxSpeed *= 0.34;
               if (localSprint && s.stamina > 8 && Math.hypot(localMx, localMy) > 0.1) {
                 maxSpeed *= 1.34;
                 s.stamina = Math.max(0, s.stamina - dt * 34);
@@ -3915,7 +3966,7 @@ export function HockeyMatchScreen({
               s.x += s.vx * dt;
               s.y += s.vy * dt;
 
-              // Rink bounds & goal cage barrier (identical to Host physics)
+              // Rink bounds, goal cage barrier & goalkeeper area clamp (identical to Host physics)
               if (s.x < ICE_LEFT + 22) {
                 s.x = ICE_LEFT + 22;
                 s.vx = Math.abs(s.vx) * 0.4;
@@ -3938,6 +3989,9 @@ export function HockeyMatchScreen({
                 const rightBarrierX = GOAL_LINE_RIGHT - (s.data.isGoalkeeper ? 14 : 28);
                 if (s.x < leftBarrierX) s.x = leftBarrierX;
                 if (s.x > rightBarrierX) s.x = rightBarrierX;
+              }
+              if (s.data.isGoalkeeper) {
+                clampGoalkeeperToArea(s, sim.playerSide);
               }
 
               // RTT-aware elastic reconciliation: deadband scales with ping so high-ping prediction NEVER fights your joystick!
@@ -4008,12 +4062,12 @@ export function HockeyMatchScreen({
               const iceDrag = sim.puck.z > 2 ? Math.pow(0.84, dt) : Math.pow(0.46, dt);
               sim.puck.vx *= iceDrag;
               sim.puck.vy *= iceDrag;
-              if (sim.puck.z > 0 || sim.puck.vz > 0) {
-                sim.puck.vz -= 520 * dt;
+              if (sim.puck.z > 0 || sim.puck.vz !== 0) {
+                sim.puck.vz -= 780 * dt;
                 sim.puck.z += sim.puck.vz * dt;
                 if (sim.puck.z <= 0) {
                   sim.puck.z = 0;
-                  sim.puck.vz = Math.abs(sim.puck.vz) > 45 ? -sim.puck.vz * 0.45 : 0;
+                  sim.puck.vz = Math.abs(sim.puck.vz) > 95 ? -sim.puck.vz * 0.42 : 0;
                 }
               }
               if (sim.puck.x < ICE_LEFT + 8) {
@@ -4045,7 +4099,7 @@ export function HockeyMatchScreen({
               );
               const targetPkZ = Math.max(
                 0,
-                snap.pk.z + snap.pk.vz * pkExtrap - 0.5 * 520 * pkExtrap * pkExtrap,
+                snap.pk.z + snap.pk.vz * pkExtrap - 0.5 * 780 * pkExtrap * pkExtrap,
               );
               if (Math.hypot(targetPkX - sim.puck.x, targetPkY - sim.puck.y) > 260) {
                 sim.puck.x = targetPkX;
@@ -4215,6 +4269,9 @@ export function HockeyMatchScreen({
                   ? remoteCtrl
                   : null);
               if (shooter) {
+                if (sim.puck.ownerId !== shooter.id) {
+                  sim.puck.ownerId = shooter.id;
+                }
                 firePuck(
                   shooter,
                   act.dx ?? shooter.facing,
@@ -4629,6 +4686,10 @@ export function HockeyMatchScreen({
                 );
                 if (dToShot <= 76 && now >= s.pickupLockUntil) {
                   // HEROIC HUMAN PENALTY SAVE!
+                  const gkPenStat =
+                    sim.heroStats[s.data.id] ??
+                    (sim.heroStats[s.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+                  gkPenStat.saves += 1;
                   sim.puck.vx = inwardDir * 440;
                   sim.puck.vy = (sim.puck.y - s.y) * 5.2;
                   sim.puck.vz = 35;
@@ -4908,6 +4969,10 @@ export function HockeyMatchScreen({
                         Math.random() < 0.48
                       ) {
                         // CLEAN GLOVE CATCH (mostly on weaker / long-range shots)
+                        const gkCatchStat =
+                          sim.heroStats[s.data.id] ??
+                          (sim.heroStats[s.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+                        gkCatchStat.saves += 1;
                         sim.puck.ownerId = s.id;
                         sim.puck.z = 0;
                         sim.puck.vz = 0;
@@ -4933,6 +4998,10 @@ export function HockeyMatchScreen({
                         }
                       } else {
                         // EXPLOSIVE GOALKEEPER REJECTION / PARRY (always clears cleanly outward!)
+                        const gkParryStat =
+                          sim.heroStats[s.data.id] ??
+                          (sim.heroStats[s.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
+                        gkParryStat.saves += 1;
                         s.diveUntil = now + 380;
                         s.pickupLockUntil = now + 240;
                         const deflectY =
@@ -5174,8 +5243,9 @@ export function HockeyMatchScreen({
                     (s.team === 'player' && distToPuck > 55 && s.stamina > 18) ||
                     (s.team === 'ai' && aiSkill > 0.58);
 
-                  // AI defensive/disruptive ability use when closing in on puck!
+                  // AI defensive/disruptive ability use when closing in on puck! (Offline AI only — never fire for Online Guest)
                   if (
+                    !isOnline &&
                     s.team === 'ai' &&
                     s.data.ability &&
                     s.abilityCharge >= 100 &&
@@ -5185,8 +5255,9 @@ export function HockeyMatchScreen({
                     triggerUniqueAbility(s);
                   }
 
-                  // AI occasional slide tackle on carrier
+                  // AI occasional slide tackle on carrier (Offline AI only — never auto-tackle/foul for Online Guest)
                   if (
+                    !isOnline &&
                     s.team === 'ai' &&
                     sim.puck.ownerId &&
                     distToPuck < 110 &&
@@ -5711,6 +5782,8 @@ export function HockeyMatchScreen({
                       spawnCallout(victim.x, victim.y, '¡PLACAJE!', '#7DD3FC', '#07101F', 0.95);
                       if (tackler.team === 'player') {
                         sim.cleanTackles += 1;
+                      }
+                      if (tackler.team === 'player' || isOnline) {
                         tackler.abilityCharge = Math.min(100, tackler.abilityCharge + 14);
                       }
                     }
@@ -5816,19 +5889,25 @@ export function HockeyMatchScreen({
               puck.trail.shift();
             }
 
-            // Goal check! (Left goal mouth vs Right goal mouth)
+            // Goal check! (Left goal mouth vs Right goal mouth — unbounded beyond goal line so high-speed shots NEVER tunnel through net!)
             const inGoalMouthY =
               puck.y > WORLD_H / 2 - GOAL_HALF_H + 6 &&
               puck.y < WORLD_H / 2 + GOAL_HALF_H - 6 &&
               puck.z < 52;
 
-            const scoredInLeft =
-              inGoalMouthY && puck.x < GOAL_LINE_LEFT && puck.x > GOAL_LINE_LEFT - GOAL_DEPTH;
-            const scoredInRight =
-              inGoalMouthY && puck.x > GOAL_LINE_RIGHT && puck.x < GOAL_LINE_RIGHT + GOAL_DEPTH;
+            const scoredInLeft = inGoalMouthY && puck.x < GOAL_LINE_LEFT;
+            const scoredInRight = inGoalMouthY && puck.x > GOAL_LINE_RIGHT;
+
+            if (scoredInLeft) {
+              puck.x = Math.max(GOAL_LINE_LEFT - GOAL_DEPTH + 6, puck.x);
+            } else if (scoredInRight) {
+              puck.x = Math.min(GOAL_LINE_RIGHT + GOAL_DEPTH - 6, puck.x);
+            }
 
             if (!sim.goalPendingReset && (scoredInLeft || scoredInRight)) {
               sim.goalPendingReset = true;
+              puck.vx *= 0.22;
+              puck.vy *= 0.22;
               const scoringTeam: 'player' | 'ai' = scoredInLeft
                 ? sim.playerSide === 'left'
                   ? 'ai'
@@ -6000,6 +6079,22 @@ export function HockeyMatchScreen({
                   soundEngine.playPostClang();
                   soundEngine.playCrowdOoh();
                   spawnParticles(puck.x, puck.y, '#FDE047', 16, 200);
+                }
+
+                // Absolute safety clamp so the puck can never escape the rink arena under any circumstance
+                if (puck.x < ICE_LEFT + 6) {
+                  puck.x = ICE_LEFT + 6;
+                  puck.vx = Math.abs(puck.vx) * 0.55;
+                } else if (puck.x > ICE_RIGHT - 6) {
+                  puck.x = ICE_RIGHT - 6;
+                  puck.vx = -Math.abs(puck.vx) * 0.55;
+                }
+                if (puck.y < ICE_TOP + 6) {
+                  puck.y = ICE_TOP + 6;
+                  puck.vy = Math.abs(puck.vy) * 0.55;
+                } else if (puck.y > ICE_BOTTOM - 6) {
+                  puck.y = ICE_BOTTOM - 6;
+                  puck.vy = -Math.abs(puck.vy) * 0.55;
                 }
 
                 // Skater puck pickup (if puck isn't flying too high above sticks!)

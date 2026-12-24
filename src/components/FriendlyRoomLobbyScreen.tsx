@@ -140,6 +140,16 @@ export function FriendlyRoomLobbyScreen({
     return fieldCount === 4;
   }, [lineup]);
 
+  // Keep latest callbacks in refs so parent re-renders never tear down the live Firestore room subscription
+  const onExitRoomRef = useRef(onExitRoom);
+  const onMatchStartedRef = useRef(onMatchStarted);
+  useEffect(() => {
+    onExitRoomRef.current = onExitRoom;
+  }, [onExitRoom]);
+  useEffect(() => {
+    onMatchStartedRef.current = onMatchStarted;
+  }, [onMatchStarted]);
+
   // Subscribe live to the friendly room document
   useEffect(() => {
     launchedMatchRef.current = null;
@@ -149,18 +159,18 @@ export function FriendlyRoomLobbyScreen({
     const unsub = subscribeFriendlyRoom(roomId, {
       onRoom: (nextRoom) => {
         if (nextRoom.status === 'closed') {
-          onExitRoom('El anfitrión ha cerrado la sala amistosa.');
+          onExitRoomRef.current('El anfitrión ha cerrado la sala amistosa.');
           return;
         }
         setRoom(nextRoom);
         setErrorMsg(null);
       },
       onClosedOrMissing: (reason) => {
-        onExitRoom(reason);
+        onExitRoomRef.current(reason);
       },
     });
     return unsub;
-  }, [roomId, onExitRoom]);
+  }, [roomId]);
 
   // If returning to the room after a finished friendly match, Host resets status back to 'waiting'
   useEffect(() => {
@@ -178,13 +188,23 @@ export function FriendlyRoomLobbyScreen({
   }, [room, myRole, previousMatchId]);
 
   // Sync local lineup edits to Firestore whenever closing the lineup editor or lineup fingerprint changes
-  const localProfileSig = useMemo(() => JSON.stringify(localProfile), [localProfile]);
+  const buildSquadSig = useCallback((p: OnlinePlayerPublicProfile | null): string => {
+    if (!p) return '';
+    return JSON.stringify({
+      username: p.username,
+      avatarValue: p.avatarValue,
+      lineup: p.lineup,
+      levels: p.lineup.map((slot) => p.characterLevels[slot.playerId] ?? 1),
+    });
+  }, []);
+
+  const localProfileSig = useMemo(() => buildSquadSig(localProfile), [buildSquadSig, localProfile]);
   const lastSyncedSigRef = useRef<string>('');
 
   useEffect(() => {
     if (!room || !myRole || room.status !== 'waiting' || editingLineup) return;
     const roomStoredProfile = myRole === 'host' ? room.hostProfile : room.guestProfile;
-    const roomStoredSig = roomStoredProfile ? JSON.stringify(roomStoredProfile) : '';
+    const roomStoredSig = buildSquadSig(roomStoredProfile);
     if (roomStoredSig === localProfileSig || lastSyncedSigRef.current === localProfileSig) {
       return;
     }
@@ -200,7 +220,7 @@ export function FriendlyRoomLobbyScreen({
       console.error('Failed to sync friendly room lineup:', err);
       lastSyncedSigRef.current = '';
     });
-  }, [room, myRole, editingLineup, localProfile, localProfileSig, isLocalLineupValid]);
+  }, [room, myRole, editingLineup, localProfile, localProfileSig, buildSquadSig, isLocalLineupValid]);
 
   // Host automatically launches the 1v1 friendly match once BOTH players are ready!
   useEffect(() => {
@@ -237,7 +257,7 @@ export function FriendlyRoomLobbyScreen({
     const localProf = myRole === 'host' ? room.hostProfile : room.guestProfile;
     const opponentProf = myRole === 'host' ? room.guestProfile : room.hostProfile;
 
-    onMatchStarted({
+    onMatchStartedRef.current({
       matchId: room.matchId,
       role: myRole,
       localPlayer: localProf,
@@ -245,7 +265,7 @@ export function FriendlyRoomLobbyScreen({
       isFriendly: true,
       friendlyRoomId: room.roomId,
     });
-  }, [room, myRole, previousMatchId, onMatchStarted]);
+  }, [room, myRole, previousMatchId]);
 
   const handleCopyLink = useCallback(() => {
     soundEngine.playClick();

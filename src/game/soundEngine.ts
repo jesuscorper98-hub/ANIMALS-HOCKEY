@@ -98,16 +98,29 @@ class RetroSoundEngine {
 
     const unlock = () => {
       if (this._muted) return;
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
-      if (this.currentMode === 'menu') {
-        this.startMenuMusic();
-      } else if (this.currentMode === 'match') {
-        this.startMatchAmbience();
-        if (this.crowdActive && this.ctx?.state === 'running') {
-          this.disarmAutoplayUnlock();
+      const ctx = this.ctx;
+      const isCtxPaused =
+        ctx !== null && (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted');
+
+      const finishUnlock = () => {
+        if (this._muted) return;
+        if (this.currentMode === 'menu') {
+          this.startMenuMusic();
+        } else if (this.currentMode === 'match') {
+          this.startMatchAmbience();
+          if (this.crowdActive && this.ctx?.state === 'running') {
+            this.disarmAutoplayUnlock();
+          }
         }
+      };
+
+      if (ctx && isCtxPaused) {
+        ctx
+          .resume()
+          .then(finishUnlock)
+          .catch(() => {});
+      } else {
+        finishUnlock();
       }
     };
 
@@ -173,6 +186,17 @@ class RetroSoundEngine {
       audio.loop = true;
       audio.preload = 'auto';
       audio.volume = 0;
+      // Safety loop fallback for mobile WebViews where HTMLAudioElement.loop occasionally stalls
+      audio.addEventListener('ended', () => {
+        if (this.currentMode === 'menu' && !this._muted && !this.pausedByVisibility) {
+          try {
+            audio.currentTime = 0;
+          } catch {
+            // Ignore seek errors
+          }
+          void audio.play().catch(() => {});
+        }
+      });
       this.menuAudio = audio;
     }
     return this.menuAudio;
@@ -323,8 +347,9 @@ class RetroSoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    if (ctx.state === 'suspended') {
+    if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
       this.armAutoplayUnlock();
+      ctx.resume().catch(() => {});
     }
     if (this.crowdActive) return;
 

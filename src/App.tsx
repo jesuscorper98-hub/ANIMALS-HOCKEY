@@ -489,8 +489,12 @@ export default function App() {
   const linkingFromGuestRef = useRef<boolean>(false);
   const isHydratingRef = useRef<boolean>(false);
   const lastSyncedFingerprintRef = useRef<string>('');
+  const latestLocalFpRef = useRef<string>('');
+  const inFlightSyncCountRef = useRef<number>(0);
+  const lastFriendlyRoleRef = useRef<'host' | 'guest' | null>(null);
   const boughtDailyLockRef = useRef<Set<string>>(new Set());
   const toastTimerRef = useRef<number | null>(null);
+  const hasProfile = Boolean(profile);
 
   const showRewardToast = useCallback((msg: string) => {
     setRewardToast(msg);
@@ -662,6 +666,13 @@ export default function App() {
     };
   }, [hydrateGoogleUser]);
 
+  // Track latest local fingerprint synchronously on render so remote snapshots never revert pending local edits
+  const currentLocalFingerprint = useMemo(
+    () => buildStateFingerprint(currentPersistedState),
+    [currentPersistedState],
+  );
+  latestLocalFpRef.current = currentLocalFingerprint;
+
   // Real-time Firestore listener: Admin Panel edits or cross-device changes apply LIVE!
   useEffect(() => {
     if (authMode !== 'google' || !firebaseUser?.uid) return;
@@ -671,11 +682,23 @@ export default function App() {
       (remote) => {
         setProfile(remote.profile);
         const remoteFp = buildStateFingerprint(remote.state);
-        if (remoteFp !== lastSyncedFingerprintRef.current) {
-          applyPersistedState(remote.state);
-          if (!remote.state.starterPackOpened) {
-            setShowStarterPackModal(true);
-          }
+        if (remoteFp === lastSyncedFingerprintRef.current) return;
+        // If this snapshot matches our current local state, simply confirm sync
+        if (remoteFp === latestLocalFpRef.current) {
+          lastSyncedFingerprintRef.current = remoteFp;
+          return;
+        }
+        // Never overwrite un-synced local edits while a local write is queued or in-flight
+        const hasPendingLocalEdit =
+          inFlightSyncCountRef.current > 0 ||
+          (lastSyncedFingerprintRef.current !== '' &&
+            latestLocalFpRef.current !== lastSyncedFingerprintRef.current);
+        if (hasPendingLocalEdit) {
+          return;
+        }
+        applyPersistedState(remote.state);
+        if (!remote.state.starterPackOpened) {
+          setShowStarterPackModal(true);
         }
       },
     );
@@ -684,7 +707,7 @@ export default function App() {
 
   // Real-time Friends system listener (Google-signed-in accounts only)
   useEffect(() => {
-    if (authMode !== 'google' || !firebaseUser?.uid || !profile) {
+    if (authMode !== 'google' || !firebaseUser?.uid || !hasProfile) {
       setReceivedFriendRequests([]);
       setSentFriendRequests([]);
       setFriendships([]);
@@ -704,11 +727,11 @@ export default function App() {
       unsubFriends();
       unsubInvites();
     };
-  }, [authMode, firebaseUser?.uid, profile]);
+  }, [authMode, firebaseUser?.uid, hasProfile]);
 
   // Real-time Online/Offline Presence Heartbeat for Google-signed-in accounts (visible to Friends)
   useEffect(() => {
-    if (authMode !== 'google' || !firebaseUser?.uid || !profile) return;
+    if (authMode !== 'google' || !firebaseUser?.uid || !hasProfile) return;
     const uid = firebaseUser.uid;
 
     const reportOnline = () => {
@@ -738,7 +761,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [authMode, firebaseUser?.uid, profile]);
+  }, [authMode, firebaseUser?.uid, hasProfile]);
 
   // Persist Guest progress locally in localStorage whenever playing as Guest
   useEffect(() => {
@@ -762,21 +785,25 @@ export default function App() {
       return;
     }
 
-    const fingerprint = buildStateFingerprint(currentPersistedState);
+    const fingerprint = currentLocalFingerprint;
     if (fingerprint === lastSyncedFingerprintRef.current) return;
 
     const timer = window.setTimeout(() => {
+      inFlightSyncCountRef.current += 1;
       syncCloudProgress(firebaseUser.uid, currentPersistedState, compact, profile)
         .then(() => {
           lastSyncedFingerprintRef.current = fingerprint;
         })
         .catch((err) => {
           console.error('Firestore cloud sync error:', err);
+        })
+        .finally(() => {
+          inFlightSyncCountRef.current = Math.max(0, inFlightSyncCountRef.current - 1);
         });
     }, 1100);
 
     return () => window.clearTimeout(timer);
-  }, [authMode, firebaseUser, profile, currentPersistedState, compact]);
+  }, [authMode, firebaseUser, profile, currentPersistedState, currentLocalFingerprint, compact]);
 
   const handleLoginWithGoogle = async (fromGuest = false) => {
     linkingFromGuestRef.current = fromGuest;
@@ -1046,6 +1073,33 @@ export default function App() {
     soundEngine.setAudioMode(isInActiveMatch ? 'match' : 'menu');
   }, [isInActiveMatch]);
 
+  const flushImmediateState = useCallback(
+    (immediateNextState: PersistedGameState) => {
+      const fp = buildStateFingerprint(immediateNextState);
+      latestLocalFpRef.current = fp;
+      if (authMode === 'guest') {
+        try {
+          localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(immediateNextState));
+        } catch {
+          // Ignore storage quota errors
+        }
+      } else if (authMode === 'google' && firebaseUser && profile) {
+        inFlightSyncCountRef.current += 1;
+        syncCloudProgress(firebaseUser.uid, immediateNextState, compact, profile)
+          .then(() => {
+            lastSyncedFingerprintRef.current = fp;
+          })
+          .catch((err) => {
+            console.error('Firestore immediate sync error:', err);
+          })
+          .finally(() => {
+            inFlightSyncCountRef.current = Math.max(0, inFlightSyncCountRef.current - 1);
+          });
+      }
+    },
+    [authMode, firebaseUser, profile, compact],
+  );
+
   useEffect(() => {
     return () => {
       soundEngine.setAudioMode('none');
@@ -1064,44 +1118,65 @@ export default function App() {
     const currentPts = avengerPoints[playerId] ?? 0;
     if (coins < cost.coins || currentPts < cost.points) return;
 
-    setCoins((c) => c - cost.coins);
-    setAvengerPoints((prev) => ({
-      ...prev,
-      [playerId]: Math.max(0, (prev[playerId] ?? 0) - cost.points),
-    }));
-    setCharacterLevels((prev) => ({
-      ...prev,
+    const nextCoins = coins - cost.coins;
+    const nextAvengerPoints = {
+      ...avengerPoints,
+      [playerId]: Math.max(0, currentPts - cost.points),
+    };
+    const nextCharacterLevels = {
+      ...characterLevels,
       [playerId]: currentLevel + 1,
-    }));
+    };
+
+    setCoins(nextCoins);
+    setAvengerPoints(nextAvengerPoints);
+    setCharacterLevels(nextCharacterLevels);
+    flushImmediateState({
+      ...currentPersistedState,
+      coins: nextCoins,
+      avengerPoints: nextAvengerPoints,
+      characterLevels: nextCharacterLevels,
+    });
   };
 
   /** Buy a 1,000-coin Avenger Pack with owned-only points capped to Level 10 MAX + coin overflow */
   const handleBuyPack = (): PackOpenResult | null => {
     if (coins < PACK_PRICE) return null;
     const result = rollAvengerPack(ANIMALS, unlockedIds, characterLevels, avengerPoints);
-    setCoins((c) => c - PACK_PRICE + result.coinsWon);
+    const nextCoins = coins - PACK_PRICE + result.coinsWon;
+    const nextAvengerPoints = { ...avengerPoints };
     if (result.pointsAwards.length > 0) {
-      setAvengerPoints((prev) => {
-        const next = { ...prev };
-        for (const award of result.pointsAwards) {
-          const char = ANIMAL_BY_ID[award.playerId];
-          const maxAdd = getRemainingPointsToMaxLevel(
-            char,
-            characterLevels[award.playerId] ?? 1,
-            next[award.playerId] ?? 0,
-          );
-          const actualAdd = Math.min(award.amount, maxAdd);
-          if (actualAdd > 0) {
-            next[award.playerId] = (next[award.playerId] ?? 0) + actualAdd;
-          }
+      for (const award of result.pointsAwards) {
+        const char = ANIMAL_BY_ID[award.playerId];
+        const maxAdd = getRemainingPointsToMaxLevel(
+          char,
+          characterLevels[award.playerId] ?? 1,
+          nextAvengerPoints[award.playerId] ?? 0,
+        );
+        const actualAdd = Math.min(award.amount, maxAdd);
+        if (actualAdd > 0) {
+          nextAvengerPoints[award.playerId] = (nextAvengerPoints[award.playerId] ?? 0) + actualAdd;
         }
-        return next;
-      });
+      }
     }
-    if (result.newCharacter && !unlockedIds.includes(result.newCharacter.id)) {
-      const newId = result.newCharacter.id;
-      setUnlockedIds((prev) => (prev.includes(newId) ? prev : [...prev, newId]));
+    const nextUnlockedIds =
+      result.newCharacter && !unlockedIds.includes(result.newCharacter.id)
+        ? [...unlockedIds, result.newCharacter.id]
+        : unlockedIds;
+
+    setCoins(nextCoins);
+    if (result.pointsAwards.length > 0) {
+      setAvengerPoints(nextAvengerPoints);
     }
+    if (nextUnlockedIds !== unlockedIds) {
+      setUnlockedIds(nextUnlockedIds);
+    }
+    flushImmediateState({
+      ...currentPersistedState,
+      coins: nextCoins,
+      avengerPoints: nextAvengerPoints,
+      unlockedIds: nextUnlockedIds,
+    });
     return result;
   };
 
@@ -1136,28 +1211,12 @@ export default function App() {
 
     setDailyFreeClaimDate(todayKey);
 
-    const immediateNextState: PersistedGameState = {
+    flushImmediateState({
       ...currentPersistedState,
       coins: nextCoins,
       avengerPoints: nextAvengerPoints,
       dailyFreeClaimDate: todayKey,
-    };
-    if (authMode === 'guest') {
-      try {
-        localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(immediateNextState));
-      } catch {
-        // Ignore storage quota errors
-      }
-    } else if (authMode === 'google' && firebaseUser && profile) {
-      const fp = buildStateFingerprint(immediateNextState);
-      syncCloudProgress(firebaseUser.uid, immediateNextState, compact, profile)
-        .then(() => {
-          lastSyncedFingerprintRef.current = fp;
-        })
-        .catch((err) => {
-          console.error('Firestore daily free sync error:', err);
-        });
-    }
+    });
   };
 
   /** Purchase a daily Avenger Points offer STRICTLY ONCE per day (owned heroes only, immediate persistence) */
@@ -1204,28 +1263,12 @@ export default function App() {
     setPurchasedDailyOffers(nextPurchasedDailyOffers);
 
     // Flush immediately (no 1.1s debounce window) so refreshing right after buying keeps it locked as COMPRADO
-    const immediateNextState: PersistedGameState = {
+    flushImmediateState({
       ...currentPersistedState,
       coins: nextCoins,
       avengerPoints: nextAvengerPoints,
       purchasedDailyOffers: nextPurchasedDailyOffers,
-    };
-    if (authMode === 'guest') {
-      try {
-        localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(immediateNextState));
-      } catch {
-        // Ignore storage quota errors
-      }
-    } else if (authMode === 'google' && firebaseUser && profile) {
-      const fp = buildStateFingerprint(immediateNextState);
-      syncCloudProgress(firebaseUser.uid, immediateNextState, compact, profile)
-        .then(() => {
-          lastSyncedFingerprintRef.current = fp;
-        })
-        .catch((err) => {
-          console.error('Firestore daily offer sync error:', err);
-        });
-    }
+    });
   };
 
   // Enforces strict Goalkeeper (slot 0) vs Outfield (slots 1-4) rules
@@ -1332,8 +1375,23 @@ export default function App() {
     setScreen('ONLINE_SEARCH');
   };
 
+  const ensureValidLineupForFriendly = useCallback((): boolean => {
+    const hasValidGk = playerTeam[0]?.isGoalkeeper === true;
+    const validFieldCount = playerTeam.slice(1).filter((p) => !p.isGoalkeeper).length;
+    if (playerTeam.length !== 5 || !hasValidGk || validFieldCount !== 4) {
+      const msg =
+        'Necesitas 1 portero exclusivo y 4 jugadores de campo en tu alineación antes de entrar a una sala amistosa.';
+      setLineupAlert(msg);
+      showRewardToast(msg);
+      return false;
+    }
+    setLineupAlert(null);
+    return true;
+  }, [playerTeam, showRewardToast]);
+
   const handleJoinFriendlyRoomById = useCallback(
     async (roomId: string) => {
+      if (!ensureValidLineupForFriendly()) return;
       tryLockLandscape();
       try {
         const res = await joinFriendlyRoom({
@@ -1344,6 +1402,7 @@ export default function App() {
           showRewardToast(res.error);
           return;
         }
+        lastFriendlyRoleRef.current = res.role;
         setFriendsModalOpen(false);
         setSettingsOpen(false);
         setMatchSummary(null);
@@ -1356,18 +1415,20 @@ export default function App() {
         showRewardToast('No se pudo entrar en la sala amistosa. Inténtalo de nuevo.');
       }
     },
-    [localOnlineProfile, showRewardToast],
+    [ensureValidLineupForFriendly, localOnlineProfile, showRewardToast],
   );
 
   const handleChallengeFriendInvite = useCallback(
     async (friend: PublicPlayerProfile) => {
       if (authMode !== 'google' || !profile) return;
+      if (!ensureValidLineupForFriendly()) return;
       tryLockLandscape();
       try {
         const { roomId } = await createFriendlyRoom({
           hostProfile: localOnlineProfile,
           invitedFriend: { uid: friend.uid, username: friend.username },
         });
+        lastFriendlyRoleRef.current = 'host';
         setFriendsModalOpen(false);
         setMatchSummary(null);
         setOnlineSession(null);
@@ -1380,12 +1441,13 @@ export default function App() {
         showRewardToast('No se pudo crear la sala amistosa. Inténtalo de nuevo.');
       }
     },
-    [authMode, profile, localOnlineProfile, showRewardToast],
+    [authMode, profile, ensureValidLineupForFriendly, localOnlineProfile, showRewardToast],
   );
 
   const handleChallengeFriendCopyLink = useCallback(
     async (friend: PublicPlayerProfile) => {
       if (authMode !== 'google' || !profile) return;
+      if (!ensureValidLineupForFriendly()) return;
       tryLockLandscape();
       try {
         const { roomId, shareUrl } = await createFriendlyRoom({
@@ -1393,6 +1455,7 @@ export default function App() {
           invitedFriend: { uid: friend.uid, username: friend.username },
         });
         await copyTextReliably(shareUrl);
+        lastFriendlyRoleRef.current = 'host';
         setFriendsModalOpen(false);
         setMatchSummary(null);
         setOnlineSession(null);
@@ -1407,7 +1470,7 @@ export default function App() {
         showRewardToast('No se pudo crear el enlace de la sala. Inténtalo de nuevo.');
       }
     },
-    [authMode, profile, localOnlineProfile, showRewardToast],
+    [authMode, profile, ensureValidLineupForFriendly, localOnlineProfile, showRewardToast],
   );
 
   // Auto-join shared friendly room URL (?sala=fr_...) once authenticated (Google or Guest)
@@ -1429,28 +1492,6 @@ export default function App() {
     showStarterPackModal,
     handleJoinFriendlyRoomById,
   ]);
-
-  const flushImmediateState = useCallback(
-    (immediateNextState: PersistedGameState) => {
-      if (authMode === 'guest') {
-        try {
-          localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(immediateNextState));
-        } catch {
-          // Ignore storage quota errors
-        }
-      } else if (authMode === 'google' && firebaseUser && profile) {
-        const fp = buildStateFingerprint(immediateNextState);
-        syncCloudProgress(firebaseUser.uid, immediateNextState, compact, profile)
-          .then(() => {
-            lastSyncedFingerprintRef.current = fp;
-          })
-          .catch((err) => {
-            console.error('Firestore immediate sync error:', err);
-          });
-      }
-    },
-    [authMode, firebaseUser, profile, compact],
-  );
 
   const rollRewardPacksBundle = useCallback(
     (
@@ -1790,11 +1831,29 @@ export default function App() {
     }
   }, [onlineSession, authMode, globalTrophies, heroTrophies, currentPersistedState]);
 
+  // Keep latest state in a ref so in-flight abandoned match settlement is never cancelled by unrelated re-renders
+  const settlementCtxRef = useRef({
+    coins,
+    globalTrophies,
+    highestGlobalTrophies,
+    heroTrophies,
+    currentPersistedState,
+    flushImmediateState,
+  });
+  settlementCtxRef.current = {
+    coins,
+    globalTrophies,
+    highestGlobalTrophies,
+    heroTrophies,
+    currentPersistedState,
+    flushImmediateState,
+  };
+
   // Settle any abandoned online match (e.g., player closed tab, refreshed, or lost connection mid-match)
   const settlingAbandonedRef = useRef<string | null>(null);
   useEffect(() => {
     if (screen === 'ONLINE_MATCH') return;
-    if (authMode !== 'guest' && !(authMode === 'google' && firebaseUser?.uid && profile)) return;
+    if (authMode !== 'guest' && !(authMode === 'google' && firebaseUser?.uid && hasProfile)) return;
 
     const accountKey = authMode === 'google' && firebaseUser?.uid ? firebaseUser.uid : 'guest';
     const pending = loadPendingOnlineMatch(accountKey);
@@ -1818,6 +1877,7 @@ export default function App() {
           markOnlineMatchSettled(accountKey, pending.matchId);
           clearPendingOnlineMatch(accountKey);
 
+          const latest = settlementCtxRef.current;
           const outcome = computeMatchTrophyOutcome({
             isOnline: true,
             playerGoals: 0,
@@ -1825,14 +1885,14 @@ export default function App() {
             forcedOutcome: result,
             playerTeamIds: pending.squadIds,
             contributions: [],
-            currentGlobalTrophies: globalTrophies,
-            currentHeroTrophies: heroTrophies,
+            currentGlobalTrophies: latest.globalTrophies,
+            currentHeroTrophies: latest.heroTrophies,
           });
 
-          const nextCoins = result === 'win' ? coins + 260 : coins;
+          const nextCoins = result === 'win' ? latest.coins + 260 : latest.coins;
           const nextGlobal = outcome.globalAfter;
-          const nextPeak = Math.max(highestGlobalTrophies, nextGlobal);
-          const nextHeroTrophies = { ...heroTrophies };
+          const nextPeak = Math.max(latest.highestGlobalTrophies, nextGlobal);
+          const nextHeroTrophies = { ...latest.heroTrophies };
           for (const hd of outcome.heroDeltas) {
             nextHeroTrophies[hd.playerId] = hd.after;
           }
@@ -1841,8 +1901,8 @@ export default function App() {
           setGlobalTrophies(nextGlobal);
           setHighestGlobalTrophies(nextPeak);
           setHeroTrophies(nextHeroTrophies);
-          flushImmediateState({
-            ...currentPersistedState,
+          latest.flushImmediateState({
+            ...latest.currentPersistedState,
             coins: nextCoins,
             globalTrophies: nextGlobal,
             highestGlobalTrophies: nextPeak,
@@ -1874,14 +1934,8 @@ export default function App() {
     screen,
     authMode,
     firebaseUser?.uid,
-    profile,
+    hasProfile,
     onlineSession?.matchId,
-    globalTrophies,
-    highestGlobalTrophies,
-    heroTrophies,
-    coins,
-    currentPersistedState,
-    flushImmediateState,
     showRewardToast,
   ]);
 
@@ -2336,11 +2390,13 @@ export default function App() {
             onChangeLineup={setLineup}
             onMatchStarted={(session) => {
               tryLockLandscape();
+              lastFriendlyRoleRef.current = session.role;
               setOnlineSession(session);
               setMatchKey((k) => k + 1);
               setScreen('ONLINE_MATCH');
             }}
             onExitRoom={(reason) => {
+              lastFriendlyRoleRef.current = null;
               setActiveFriendlyRoomId(null);
               setLastFinishedFriendlyMatchId(null);
               setOnlineSession(null);
@@ -2366,6 +2422,17 @@ export default function App() {
             onFinishMatch={handleFinishMatch}
             onAbruptOnlineLeave={handleAbruptOnlineLeave}
             onExitToMenu={() => {
+              const roomToLeave = onlineSession.friendlyRoomId ?? activeFriendlyRoomId;
+              const roleToLeave = onlineSession.role ?? lastFriendlyRoleRef.current;
+              if (onlineSession.isFriendly && roomToLeave && roleToLeave) {
+                void leaveOrCloseFriendlyRoom({
+                  roomId: roomToLeave,
+                  role: roleToLeave,
+                });
+              }
+              lastFriendlyRoleRef.current = null;
+              setActiveFriendlyRoomId(null);
+              setLastFinishedFriendlyMatchId(null);
               setOnlineSession(null);
               setScreen('MENU');
             }}
@@ -2425,12 +2492,15 @@ export default function App() {
               }
             }}
             onReturnMenu={() => {
-              if (matchSummary.isFriendly && activeFriendlyRoomId && onlineSession?.role) {
+              const roomToLeave = matchSummary.friendlyRoomId ?? activeFriendlyRoomId;
+              const roleToLeave = onlineSession?.role ?? lastFriendlyRoleRef.current;
+              if (matchSummary.isFriendly && roomToLeave && roleToLeave) {
                 void leaveOrCloseFriendlyRoom({
-                  roomId: activeFriendlyRoomId,
-                  role: onlineSession.role,
+                  roomId: roomToLeave,
+                  role: roleToLeave,
                 });
               }
+              lastFriendlyRoleRef.current = null;
               setActiveFriendlyRoomId(null);
               setLastFinishedFriendlyMatchId(null);
               setOnlineSession(null);

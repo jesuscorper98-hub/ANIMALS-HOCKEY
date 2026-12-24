@@ -1,10 +1,10 @@
 import {
   collection,
   doc,
-  getDoc,
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -234,53 +234,55 @@ export async function joinFriendlyRoom(params: {
   }
 
   const roomRef = doc(db, 'friendlyRooms', roomId);
-  const snap = await getDoc(roomRef);
-  if (!snap.exists()) {
-    return { ok: false, error: 'Esta sala amistosa no existe o ya expiró.' };
-  }
+  return runTransaction(db, async (tx): Promise<JoinFriendlyRoomResult> => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) {
+      return { ok: false, error: 'Esta sala amistosa no existe o ya expiró.' };
+    }
 
-  const parsed = parseFriendlyRoomDoc(roomId, snap.data() as Record<string, unknown>);
-  if (!parsed) {
-    return { ok: false, error: 'Los datos de la sala están incompletos.' };
-  }
+    const parsed = parseFriendlyRoomDoc(roomId, snap.data() as Record<string, unknown>);
+    if (!parsed) {
+      return { ok: false, error: 'Los datos de la sala están incompletos.' };
+    }
 
-  if (parsed.status === 'closed') {
-    return { ok: false, error: 'El anfitrión ya cerró esta sala amistosa.' };
-  }
+    if (parsed.status === 'closed') {
+      return { ok: false, error: 'El anfitrión ya cerró esta sala amistosa.' };
+    }
 
-  if (parsed.hostUid === localProfile.playerId) {
-    return { ok: true, role: 'host', room: parsed };
-  }
+    if (parsed.hostUid === localProfile.playerId) {
+      return { ok: true, role: 'host', room: parsed };
+    }
 
-  if (parsed.guestId === localProfile.playerId) {
-    return { ok: true, role: 'guest', room: parsed };
-  }
+    if (parsed.guestId === localProfile.playerId) {
+      return { ok: true, role: 'guest', room: parsed };
+    }
 
-  if (parsed.status !== 'waiting') {
-    return { ok: false, error: 'El partido de esta sala ya ha comenzado.' };
-  }
+    if (parsed.status !== 'waiting') {
+      return { ok: false, error: 'El partido de esta sala ya ha comenzado.' };
+    }
 
-  if (parsed.guestId !== '') {
-    return { ok: false, error: 'La sala ya está completa (2/2 jugadores).' };
-  }
+    if (parsed.guestId !== '') {
+      return { ok: false, error: 'La sala ya está completa (2/2 jugadores).' };
+    }
 
-  await updateDoc(roomRef, {
-    guestId: localProfile.playerId,
-    guestProfile: localProfile,
-    guestReady: false,
-    updatedAt: serverTimestamp(),
-  });
-
-  return {
-    ok: true,
-    role: 'guest',
-    room: {
-      ...parsed,
+    tx.update(roomRef, {
       guestId: localProfile.playerId,
       guestProfile: localProfile,
       guestReady: false,
-    },
-  };
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      ok: true,
+      role: 'guest',
+      room: {
+        ...parsed,
+        guestId: localProfile.playerId,
+        guestProfile: localProfile,
+        guestReady: false,
+      },
+    };
+  });
 }
 
 export function subscribeFriendlyRoom(
@@ -398,6 +400,8 @@ export async function leaveOrCloseFriendlyRoom(params: {
     }).catch(() => {});
   } else {
     await updateDoc(roomRef, {
+      status: 'waiting',
+      matchId: '',
       guestId: '',
       guestProfile: null,
       guestReady: false,

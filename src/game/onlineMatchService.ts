@@ -963,6 +963,7 @@ export function createOnlineMatchChannel(params: {
 
   const isWebRtcOpen = () => Boolean(dc && dc.readyState === 'open');
   const isWsOpen = () => Boolean(ws && ws.readyState === WebSocket.OPEN);
+  const isWsReadyForGame = () => isWsOpen() && wsPeerReady;
   const isNavigatorOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
 
   const setTransport = (next: TransportMode) => {
@@ -975,14 +976,14 @@ export function createOnlineMatchChannel(params: {
     if (closed) return;
     if (isWebRtcOpen()) {
       setTransport('webrtc');
-    } else if (isWsOpen() && wsPeerReady) {
+    } else if (isWsReadyForGame()) {
       setTransport('ws');
     } else if (transport === 'webrtc' || transport === 'ws') {
-      setTransport(isWsOpen() ? 'ws' : 'firestore');
+      setTransport('firestore');
     }
   };
 
-  const sendRawFast = (payload: string, maxBuf = 8192): boolean => {
+  const sendRawFast = (payload: string, maxBuf = 8192, allowSoloWs = false): boolean => {
     if (dc && dc.readyState === 'open') {
       if (dc.bufferedAmount > maxBuf) return true; // Drop cleanly on congestion
       try {
@@ -992,7 +993,7 @@ export function createOnlineMatchChannel(params: {
         // Fall through to WebSocket
       }
     }
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (ws && ws.readyState === WebSocket.OPEN && (wsPeerReady || allowSoloWs)) {
       if (ws.bufferedAmount > maxBuf) return true;
       try {
         ws.send(payload);
@@ -1119,10 +1120,7 @@ export function createOnlineMatchChannel(params: {
         wsEverOpened = true;
         wsReconnectAttempts = 0;
         localOfflineSinceMs = null;
-        // Immediately mark WS usable if WebRTC isn't open yet (zero 2.6s wait!)
-        if (!isWebRtcOpen()) {
-          setTransport('ws');
-        }
+        recalcTransport();
         try {
           sock.send(`{"p":1,"ts":${Math.round(performance.now())}}`);
         } catch {
@@ -1430,7 +1428,7 @@ export function createOnlineMatchChannel(params: {
     encoded: string,
     priority = false,
   ) => {
-    if (closed || isWebRtcOpen() || isWsOpen()) return;
+    if (closed || isWebRtcOpen() || isWsReadyForGame()) return;
     const nowMs = Date.now();
     // Responsive fallback (~8-9Hz, or immediate on priority goals/shots/actions)
     const minGapMs = priority ? 55 : isHost ? 125 : 105;
@@ -1444,7 +1442,7 @@ export function createOnlineMatchChannel(params: {
         const waitMs = Math.max(25, minGapMs - (nowMs - lastFsWriteMs));
         fsRetryTimer = window.setTimeout(() => {
           fsRetryTimer = null;
-          if (pendingFsPayload && !closed && !isWebRtcOpen() && !isWsOpen()) {
+          if (pendingFsPayload && !closed && !isWebRtcOpen() && !isWsReadyForGame()) {
             const next = pendingFsPayload;
             pendingFsPayload = null;
             flushFirestoreFallback(next.field, next.encoded, next.priority);
@@ -1463,7 +1461,7 @@ export function createOnlineMatchChannel(params: {
       .catch(() => {})
       .finally(() => {
         fsWriteInFlight = false;
-        if (pendingFsPayload && !closed && !isWebRtcOpen() && !isWsOpen()) {
+        if (pendingFsPayload && !closed && !isWebRtcOpen() && !isWsReadyForGame()) {
           const next = pendingFsPayload;
           pendingFsPayload = null;
           const waitMs = next.priority ? 30 : 45;

@@ -37,6 +37,7 @@ import {
 } from '../game/friendsService';
 import { soundEngine } from '../game/soundEngine';
 import { getHeroRank, getTopAvengerByTrophies } from '../game/trophies';
+import { updateUserPresence } from '../game/userAccountService';
 import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 import type {
   FriendlyRoomDoc,
@@ -130,19 +131,31 @@ export function FriendsModal({
     }
   }, [isGoogleUser, allRelatedUids]);
 
-  // Calibrate server-clock offset once from own publicProfile so device clock skew never breaks En línea / Desconectado
+  // Calibrate server-clock offset only after a freshly-written heartbeat so stale lastSeenAt never marks offline friends online
   useEffect(() => {
     if (!isGoogleUser || !myProfile?.uid) return;
-    void fetchPublicPlayerProfile(myProfile.uid)
+    let cancelled = false;
+    const t0 = Date.now();
+    void updateUserPresence(myProfile.uid, true)
+      .then(() => fetchPublicPlayerProfile(myProfile.uid))
       .then((mine) => {
-        if (mine?.lastSeenAtMs) {
-          const rawOffset = mine.lastSeenAtMs - Date.now();
-          if (Math.abs(rawOffset) > 15_000 && Math.abs(rawOffset) < 24 * 3600 * 1000) {
+        if (cancelled || !mine?.lastSeenAtMs) return;
+        const t1 = Date.now();
+        // Only trust calibration if round-trip was fast (< 3.5s) and device clock is genuinely skewed (> 60s)
+        if (t1 - t0 < 3500) {
+          const midpoint = Math.round((t0 + t1) / 2);
+          const rawOffset = mine.lastSeenAtMs - midpoint;
+          if (Math.abs(rawOffset) > 60_000 && Math.abs(rawOffset) < 24 * 3600 * 1000) {
             setServerOffsetMs(rawOffset);
+          } else {
+            setServerOffsetMs(0);
           }
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [isGoogleUser, myProfile?.uid]);
 
   // Real-time subscription while Friends modal is open so En línea / Desconectado updates instantly!
@@ -877,7 +890,7 @@ export function FriendsModal({
                           >
                             <div className="border-2 border-[#040914] bg-[#0B1426] shrink-0">
                               <PlayerAvatarBadge
-                                avatarType="sprite"
+                                avatarType={live?.avatarType ?? 'sprite'}
                                 avatarValue={avatarValue}
                                 size={compact ? 34 : 42}
                               />
@@ -959,7 +972,7 @@ export function FriendsModal({
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="border-2 border-[#040914] bg-[#0B1426] shrink-0">
                               <PlayerAvatarBadge
-                                avatarType="sprite"
+                                avatarType={live?.avatarType ?? 'sprite'}
                                 avatarValue={avatarValue}
                                 size={compact ? 34 : 42}
                               />
