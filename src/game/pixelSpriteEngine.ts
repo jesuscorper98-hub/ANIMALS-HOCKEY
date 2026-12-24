@@ -24,6 +24,7 @@ import { drawOrganicOrHumanHead } from './spriteHeadsOrganic';
 
 export type SpriteAction =
   | 'idle'
+  | 'showcase'
   | 'skate'
   | 'shoot'
   | 'tackle'
@@ -334,26 +335,36 @@ export function drawAnimalHockeySprite(
   const flip = facing < 0 ? -1 : 1;
 
   // Crisp pixel-snapped kinematic animation offsets (2x HD units)
-  const animPhase = timeSec * (player.animation.speed || 1) * 3.4 + player.number * 0.7;
-  let bob = Math.round(Math.sin(animPhase) * 2.4);
-  let stride = 0;
-  let armSwing = Math.round(Math.sin(animPhase) * 2.4);
+  const animPhase = timeSec * (player.animation.speed || 1) * 3.8 + player.number * 0.7;
+  let bob = Math.round(Math.sin(animPhase) * 3.2);
+  let stride = Math.round(Math.sin(animPhase * 0.5) * 1.4);
+  let armSwing = Math.round(Math.sin(animPhase) * 3.6);
   let armRaise = 0;
-  let stickSwing = Math.sin(animPhase * 0.9) * 0.08;
+  let stickSwing = Math.sin(animPhase * 0.95) * 0.14;
   let diveLean = 0;
 
-  if (action === 'skate') {
+  if (action === 'showcase') {
+    // Expressive Brawl-Stars-style hero showcase cycle: heroic bounce, stick flourish & power flex!
+    const cycle = (timeSec * 0.65 + player.number * 0.37) % 1;
+    const flexPulse = cycle > 0.62 && cycle < 0.92 ? Math.sin(((cycle - 0.62) / 0.3) * Math.PI) : 0;
+    bob = Math.round(Math.sin(animPhase * 1.15) * 3.5 - flexPulse * 7);
+    stride = Math.round(Math.sin(animPhase * 0.65) * 3.2);
+    armSwing = Math.round(Math.sin(animPhase * 1.15) * 4.5);
+    armRaise = Math.round(flexPulse * 18);
+    stickSwing = Math.sin(animPhase * 1.2) * 0.24 - flexPulse * 0.85;
+  } else if (action === 'skate') {
     const sk = timeSec * 10.5;
     bob = Math.round(-Math.abs(Math.sin(sk)) * 4);
     stride = Math.round(Math.sin(sk) * 8);
     armSwing = Math.round(Math.sin(sk) * 6);
     stickSwing = 0.25 + Math.sin(sk) * 0.14;
   } else if (action === 'shoot') {
-    bob = -2;
+    const slapshot = Math.sin(timeSec * 9.5);
+    bob = Math.round(-2 - Math.abs(slapshot) * 2);
     stride = 6;
-    armSwing = -8;
-    armRaise = 4;
-    stickSwing = -0.65;
+    armSwing = Math.round(-8 + slapshot * 3);
+    armRaise = 6;
+    stickSwing = -0.65 + slapshot * 0.22;
   } else if (action === 'tackle') {
     bob = 2;
     stride = 8;
@@ -370,8 +381,10 @@ export function drawAnimalHockeySprite(
     diveLean = 0.32;
     stickSwing = -0.45;
   } else if (action === 'look_at_user') {
-    bob = Math.round(Math.sin(timeSec * 3.8) * 2);
-    armSwing = Math.round(Math.sin(timeSec * 5.0) * 3);
+    bob = Math.round(Math.sin(timeSec * 4.6) * 3.2);
+    armSwing = Math.round(Math.sin(timeSec * 7.2) * 5.5);
+    armRaise = Math.round(10 + Math.sin(timeSec * 7.2) * 6);
+    stickSwing = -0.3 + Math.sin(timeSec * 6.5) * 0.22;
   }
 
   // Heroic 2x HD proportions (bulky widens torso & limbs cleanly WITHOUT distorting head!)
@@ -400,8 +413,8 @@ export function drawAnimalHockeySprite(
   ctx.fillRect(-shadowW, 56, shadowW * 2, 6);
   ctx.fillRect(-shadowW + 6, 54, (shadowW - 6) * 2, 10);
 
-  // 2. Signature Hero Aura / Active Ability Super-Aura
-  drawHeroPixelAura(ctx, player, timeSec, bob, abilityActive);
+  // 2. Signature Hero Aura / Active Ability Super-Aura / Showcase Power Sparkles
+  drawHeroPixelAura(ctx, player, timeSec, bob, abilityActive, action === 'showcase');
 
   // 3. Under-Skate Hover Vehicles (Silver Surfer board / Green Goblin glider)
   drawUnderSkateVehicle(ctx, player, timeSec, bob);
@@ -947,27 +960,47 @@ function drawHeroPixelAura(
   timeSec: number,
   bob: number,
   abilityActive: boolean,
+  isShowcase = false,
 ): void {
   const style = player.costume.auraStyle;
-  const col = player.costume.auraColor || player.ability?.color || '#38BDF8';
-  if ((!style || style === 'none') && !abilityActive) return;
+  const col =
+    player.costume.auraColor ||
+    player.ability?.color ||
+    player.costume.suitAccent ||
+    '#38BDF8';
+  if ((!style || style === 'none') && !abilityActive && !isShowcase) return;
 
   ctx.save();
+  const pulse = Math.round(Math.sin(timeSec * (abilityActive ? 7.2 : 3.6)) * 4);
   // Crisp stepped pixel-art energy aura behind character
-  const r = abilityActive ? 56 : 42;
-  ctx.fillStyle = `${col}${abilityActive ? '34' : '1C'}`;
+  const r = (abilityActive ? 56 : isShowcase ? 46 : 42) + pulse;
+  ctx.fillStyle = `${col}${abilityActive ? '38' : isShowcase ? '22' : '1C'}`;
   ctx.fillRect(-r, -14 - r + bob, r * 2, r * 2);
   ctx.fillRect(-r + 8, -22 - r + bob, (r - 8) * 2, (r + 8) * 2);
 
-  // Orbiting razor-sharp pixel energy sparks!
-  const count = abilityActive ? 8 : 5;
+  // Orbiting razor-sharp pixel energy sparks + rising energy flecks!
+  const count = abilityActive ? 8 : isShowcase ? 6 : 5;
   for (let i = 0; i < count; i++) {
-    const a = timeSec * (abilityActive ? 4.8 : 2.6) + (i * Math.PI * 2) / count;
-    const ox = Math.round(Math.cos(a) * (abilityActive ? 48 : 38));
-    const oy = Math.round(-12 + Math.sin(a) * (abilityActive ? 44 : 34) + bob);
+    const a = timeSec * (abilityActive ? 5.2 : 3.0) + (i * Math.PI * 2) / count;
+    const radX = abilityActive ? 48 : isShowcase ? 42 : 38;
+    const radY = abilityActive ? 44 : isShowcase ? 36 : 34;
+    const ox = Math.round(Math.cos(a) * radX);
+    const oy = Math.round(-12 + Math.sin(a) * radY + bob);
     px(ctx, ox - 2, oy - 2, 4, 4, col);
-    if (abilityActive) {
+    if (abilityActive || (isShowcase && i % 2 === 0)) {
       px(ctx, ox - 1, oy - 1, 2, 2, '#FFFFFF');
+    }
+  }
+
+  // Rising vertical energy embers during showcase or active ability
+  if (abilityActive || isShowcase) {
+    const embers = abilityActive ? 5 : 3;
+    for (let j = 0; j < embers; j++) {
+      const prog = (timeSec * 0.9 + j * (1 / embers) + player.number * 0.13) % 1;
+      const ex = Math.round(Math.sin(j * 2.4 + timeSec * 2.5) * 32);
+      const ey = Math.round(46 - prog * 116);
+      const sz = prog < 0.7 ? 3 : 2;
+      px(ctx, ex, ey, sz, sz, j % 2 === 0 ? col : '#FFFFFF');
     }
   }
   ctx.restore();

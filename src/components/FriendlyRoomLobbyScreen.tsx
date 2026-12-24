@@ -312,10 +312,30 @@ export function FriendlyRoomLobbyScreen({
   );
 
   return (
-    <div className="relative z-20 w-full h-full flex flex-col bg-[#07101F]/95 text-white overflow-hidden">
+    <div className="relative z-20 w-full h-full flex flex-col bg-[#07101F]/95 text-white overflow-hidden animate-screen-enter">
+      {/* Subtle sweeping stadium searchlights in waiting room backdrop */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
+        <div
+          className="animate-stadium-beam absolute -top-24 left-[15%] w-[26vw] max-w-[320px] h-[115%] origin-top"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(56,189,248,0.22) 0%, rgba(56,189,248,0.05) 50%, transparent 100%)',
+            clipPath: 'polygon(40% 0%, 60% 0%, 100% 100%, 0% 100%)',
+          }}
+        />
+        <div
+          className="animate-stadium-beam-alt absolute -top-24 right-[15%] w-[26vw] max-w-[320px] h-[115%] origin-top"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(244,63,94,0.2) 0%, rgba(250,204,21,0.05) 50%, transparent 100%)',
+            clipPath: 'polygon(40% 0%, 60% 0%, 100% 100%, 0% 100%)',
+          }}
+        />
+      </div>
+
       {/* ==================== TOP HEADER BAR ==================== */}
       <header
-        className={`flex items-center justify-between gap-2 bg-[#0E1B33] border-b-2 border-[#040914] shrink-0 ${
+        className={`relative z-10 flex items-center justify-between gap-2 bg-[#0E1B33] border-b-2 border-[#040914] shrink-0 ${
           compact ? 'px-2.5 py-1.5' : 'px-4 sm:px-6 py-3'
         }`}
       >
@@ -387,10 +407,10 @@ export function FriendlyRoomLobbyScreen({
             {/* Status Banner */}
             {(bothReady || launching || waitingRematchReset || errorMsg) && (
               <div
-                className={`flex items-center justify-center gap-2 border-2 px-3 py-2 font-pixel text-[9px] sm:text-xs text-center ${
+                className={`animate-goal-slam flex items-center justify-center gap-2 border-2 px-3 py-2 font-pixel text-[9px] sm:text-xs text-center ${
                   errorMsg
                     ? 'bg-rose-950/90 border-rose-500 text-rose-100'
-                    : 'bg-emerald-950/90 border-emerald-400 text-emerald-200'
+                    : 'bg-emerald-950/90 border-emerald-400 text-emerald-200 shadow-[0_0_24px_rgba(16,185,129,0.35)]'
                 }`}
               >
                 {errorMsg ? (
@@ -527,7 +547,7 @@ export function FriendlyRoomLobbyScreen({
           type="button"
           disabled={!room || !myRole || room.status !== 'waiting' || busyReady || launching}
           onClick={() => void handleToggleReady()}
-          className={`flex items-center justify-center gap-2 border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.45),0_4px_0_#040914] active:translate-y-0.5 font-pixel cursor-pointer disabled:opacity-50 min-w-[160px] sm:min-w-[210px] ${
+          className={`relative overflow-hidden flex items-center justify-center gap-2 border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.45),0_4px_0_#040914] active:translate-y-0.5 font-pixel cursor-pointer disabled:opacity-50 min-w-[160px] sm:min-w-[210px] ${
             compact ? 'px-4 py-2 text-[9px]' : 'px-6 py-3 text-[10px] sm:text-xs'
           } ${
             myReady
@@ -535,14 +555,20 @@ export function FriendlyRoomLobbyScreen({
               : 'bg-[#10B981] hover:bg-[#34D399] text-[#051018]'
           }`}
         >
-          {busyReady ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : myReady ? (
-            <X className="w-4 h-4 stroke-[3]" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
+          {!myReady && (
+            <span
+              aria-hidden="true"
+              className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/40 to-transparent"
+            />
           )}
-          <span>{myReady ? 'CANCELAR LISTO' : 'ESTOY LISTO'}</span>
+          {busyReady ? (
+            <Loader2 className="relative z-10 w-4 h-4 animate-spin" />
+          ) : myReady ? (
+            <X className="relative z-10 w-4 h-4 stroke-[3]" />
+          ) : (
+            <CheckCircle2 className="relative z-10 w-4 h-4 stroke-[2.5]" />
+          )}
+          <span className="relative z-10">{myReady ? 'CANCELAR LISTO' : 'ESTOY LISTO'}</span>
         </button>
       </footer>
 
@@ -614,7 +640,9 @@ function PlayerRoomCard({
 
   return (
     <div
-      className={`flex flex-col justify-between bg-[#0E1B33] border-2 ${borderClass} shadow-[0_6px_0_#040914] ${
+      className={`relative z-10 flex flex-col justify-between bg-[#0E1B33] border-2 ${borderClass} ${
+        ready ? 'animate-ready-pulse' : 'shadow-[0_6px_0_#040914]'
+      } transition-colors ${
         compact ? 'p-2.5 gap-2' : 'p-4 sm:p-5 gap-3.5'
       }`}
     >

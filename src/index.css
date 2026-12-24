@@ -469,3 +469,561 @@
   animation: heroEmergence 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* ==================== GLOBAL JUICE & STADIUM ANIMATIONS ==================== */
+
+@keyframes screenEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modalPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translateY(14px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.015) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes stadiumBeamSweep {
+  0%, 100% {
+    transform: rotate(-16deg) scaleY(1.04);
+    opacity: 0.24;
+  }
+  50% {
+    transform: rotate(14deg) scaleY(1.12);
+    opacity: 0.48;
+  }
+}
+
+@keyframes stadiumBeamSweepAlt {
+  0%, 100% {
+    transform: rotate(18deg) scaleY(1.08);
+    opacity: 0.22;
+  }
+  50% {
+    transform: rotate(-15deg) scaleY(1.02);
+    opacity: 0.44;
+  }
+}
+
+@keyframes iceCrystalDrift {
+  0% {
+    transform: translate3d(0, 18px, 0) scale(0.6);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(var(--drift-x, 22px), -120px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes ctaSheenSweep {
+  0% {
+    transform: translateX(-160%) skewX(-24deg);
+  }
+  38%, 100% {
+    transform: translateX(260%) skewX(-24deg);
+  }
+}
+
+@keyframes captainRingPulse {
+  0%, 100% {
+    transform: scale(0.94);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes teamSlideLeft {
+  0% {
+    opacity: 0;
+    transform: translateX(-36px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes teamSlideRight {
+  0% {
+    opacity: 0;
+    transform: translateX(36px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes vsClashSlam {
+  0% {
+    opacity: 0;
+    transform: scale(2.4) rotate(-10deg);
+    filter: brightness(2.4);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(0.92) rotate(2deg);
+    filter: brightness(1.3);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: brightness(1);
+  }
+}
+
+@keyframes countdownPop {
+  0% {
+    opacity: 0;
+    transform: scale(2.2);
+    filter: brightness(2);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(0.94);
+    filter: brightness(1.15);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes goalBannerSlam {
+  0% {
+    opacity: 0;
+    transform: scale(2.1) skewX(-8deg) translateY(-18px);
+    filter: brightness(2.5);
+  }
+  48% {
+    opacity: 1;
+    transform: scale(0.95) skewX(2deg) translateY(3px);
+    filter: brightness(1.3);
+  }
+  75% {
+    transform: scale(1.03) skewX(-1deg) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) skewX(0deg) translateY(0);
+    filter: brightness(1);
+  }
+}
+
+@keyframes sirenStrobe {
+  0%, 100% {
+    opacity: 0.12;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+@keyframes confettiFall {
+  0% {
+    transform: translate3d(0, -14vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(var(--cf-x, 30px), 108vh, 0) rotate(var(--cf-r, 540deg));
+    opacity: 0;
+  }
+}
+
+@keyframes victoryRaySpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes scorePopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) translateY(10px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.16) translateY(-3px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes statTileIn {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes holoCardSheen {
+  0% {
+    transform: translateX(-140%) rotate(22deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.55;
+  }
+  45% {
+    opacity: 0;
+    transform: translateX(180%) rotate(22deg);
+  }
+  100% {
+    transform: translateX(180%) rotate(22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes levelUpFlash {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.7);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+@keyframes levelUpTagFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.75);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.12);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.95);
+  }
+}
+
+@keyframes floatGentle {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes readyPulseBorder {
+  0%, 100% {
+    box-shadow: 0 6px 0 #040914, 0 0 0 0 rgba(16, 185, 129, 0.45);
+  }
+  50% {
+    box-shadow: 0 6px 0 #040914, 0 0 22px 2px rgba(16, 185, 129, 0.55);
+  }
+}
+
+.animate-screen-enter {
+  animation: screenEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-modal-pop {
+  animation: modalPop 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-stadium-beam {
+  animation: stadiumBeamSweep 7.5s ease-in-out infinite;
+}
+
+.animate-stadium-beam-alt {
+  animation: stadiumBeamSweepAlt 9s ease-in-out infinite;
+}
+
+.animate-ice-drift {
+  animation: iceCrystalDrift var(--drift-dur, 5.2s) linear infinite;
+}
+
+.animate-cta-sheen {
+  animation: ctaSheenSweep 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-captain-ring {
+  animation: captainRingPulse 2.1s ease-in-out infinite;
+}
+
+.animate-team-slide-left {
+  animation: teamSlideLeft 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-team-slide-right {
+  animation: teamSlideRight 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-vs-clash {
+  animation: vsClashSlam 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-countdown-pop {
+  animation: countdownPop 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-goal-slam {
+  animation: goalBannerSlam 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-siren-strobe {
+  animation: sirenStrobe 0.46s ease-in-out infinite;
+}
+
+.animate-confetti-fall {
+  animation: confettiFall var(--cf-dur, 3.6s) linear infinite;
+}
+
+.animate-victory-rays {
+  animation: victoryRaySpin 18s linear infinite;
+}
+
+.animate-score-pop {
+  animation: scorePopIn 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-stat-tile {
+  animation: statTileIn 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-holo-sheen {
+  animation: holoCardSheen 4.2s ease-in-out infinite;
+}
+
+.animate-levelup-ring {
+  animation: levelUpFlash 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-levelup-tag {
+  animation: levelUpTagFloat 1.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-float-gentle {
+  animation: floatGentle 2.8s ease-in-out infinite;
+}
+
+.animate-ready-pulse {
+  animation: readyPulseBorder 1.8s ease-in-out infinite;
+}
+
+@keyframes heroStageDrop {
+  0% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.86);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(3px) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dockSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes topHudDrop {
+  0% {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bottomDockRise {
+  0% {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes badgeWobble {
+  0%, 72%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  78% {
+    transform: rotate(-10deg) scale(1.12);
+  }
+  84% {
+    transform: rotate(10deg) scale(1.12);
+  }
+  90% {
+    transform: rotate(-6deg) scale(1.06);
+  }
+  95% {
+    transform: rotate(4deg) scale(1.03);
+  }
+}
+
+@keyframes heroHaloBreath {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.92;
+  }
+}
+
+@keyframes heroSparkRise {
+  0% {
+    transform: translateY(8px) scale(0.6);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-48px) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes progressGlint {
+  0% {
+    transform: translateX(-120%);
+  }
+  55%, 100% {
+    transform: translateX(320%);
+  }
+}
+
+@keyframes heroQuipPop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.75);
+  }
+  16% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.06);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(-5px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.92);
+  }
+}
+
+.animate-hero-stage-drop {
+  animation: heroStageDrop 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-dock-slide {
+  animation: dockSlideIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-top-hud-drop {
+  animation: topHudDrop 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-bottom-dock-rise {
+  animation: bottomDockRise 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-badge-wobble {
+  animation: badgeWobble 2.8s ease-in-out infinite;
+}
+
+.animate-hero-halo {
+  animation: heroHaloBreath 2.3s ease-in-out infinite;
+}
+
+.animate-hero-spark {
+  animation: heroSparkRise var(--sp-dur, 2.2s) ease-out infinite;
+}
+
+.animate-progress-glint {
+  animation: progressGlint 2.6s ease-in-out infinite;
+}
+
+.animate-hero-quip {
+  animation: heroQuipPop 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-stadium-beam,
+  .animate-stadium-beam-alt,
+  .animate-ice-drift,
+  .animate-cta-sheen,
+  .animate-captain-ring,
+  .animate-holo-sheen,
+  .animate-float-gentle,
+  .animate-victory-rays,
+  .animate-confetti-fall,
+  .animate-siren-strobe,
+  .animate-ready-pulse,
+  .animate-badge-wobble,
+  .animate-hero-halo,
+  .animate-hero-spark,
+  .animate-progress-glint {
+    animation: none !important;
+  }
+}
+
+
+

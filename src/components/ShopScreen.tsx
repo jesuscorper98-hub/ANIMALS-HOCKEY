@@ -53,6 +53,7 @@ export function ShopScreen({
   const compact = useIsCompactMobile();
   const [packResult, setPackResult] = useState<PackOpenResult | null>(null);
   const [freeClaimBanner, setFreeClaimBanner] = useState<string | null>(null);
+  const [hoveredOfferId, setHoveredOfferId] = useState<string | null>(null);
   const [spainCountdown, setSpainCountdown] = useState(() =>
     getSpainMidnightCountdown().formatted,
   );
@@ -140,17 +141,54 @@ export function ShopScreen({
       >
         {/* TOP LEFT (col-span-7): FEATURED RED-BLUE-WHITE SOBRE VENGADOR — 1,000 MONEDAS */}
         <section
-          className={`col-span-7 flex flex-col justify-between bg-gradient-to-br from-[#280F24]/95 via-[#13193B]/95 to-[#0D1E42]/95 border-2 border-red-400/80 rounded-sm shadow-2xl ${
+          className={`relative overflow-hidden col-span-7 flex flex-col justify-between bg-gradient-to-br from-[#280F24]/95 via-[#13193B]/95 to-[#0D1E42]/95 border-2 border-red-400/80 rounded-sm shadow-2xl ${
             compact ? 'p-2.5' : 'p-4'
           }`}
         >
-          <div className="flex items-center gap-3">
-            <div className="shrink-0">
-              <AvengerPackArt
-                variant="standard"
-                size="sm"
-                phase="idle"
+          {/* Ambient holographic sheen across featured pack card */}
+          <span
+            aria-hidden="true"
+            className="animate-holo-sheen pointer-events-none absolute -inset-y-8 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/10 to-transparent"
+          />
+
+          <div className="relative z-10 flex items-center gap-3">
+            <div className="relative shrink-0 flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="animate-victory-rays pointer-events-none absolute -inset-4 opacity-30 rounded-full"
+                style={{
+                  background:
+                    'repeating-conic-gradient(from 0deg, rgba(248,113,113,0.55) 0deg 15deg, rgba(56,189,248,0.45) 15deg 30deg, transparent 30deg 45deg)',
+                }}
               />
+              <div
+                aria-hidden="true"
+                className="animate-hero-halo pointer-events-none absolute inset-0 rounded-full blur-md"
+                style={{
+                  background:
+                    'radial-gradient(circle, rgba(250,204,21,0.42) 0%, rgba(56,189,248,0.22) 55%, transparent 75%)',
+                }}
+              />
+              {[0, 1, 2].map((spIdx) => (
+                <span
+                  key={`pack-sp-${spIdx}`}
+                  aria-hidden="true"
+                  className="animate-hero-spark pointer-events-none absolute bottom-1 w-1.5 h-1.5 rounded-full"
+                  style={{
+                    left: `${22 + spIdx * 28}%`,
+                    backgroundColor: spIdx === 1 ? '#FDE047' : spIdx === 0 ? '#FB7185' : '#38BDF8',
+                    animationDelay: `${spIdx * 0.55}s`,
+                    animationDuration: '1.8s',
+                  }}
+                />
+              ))}
+              <div className="relative z-10 animate-float-gentle">
+                <AvengerPackArt
+                  variant="standard"
+                  size="sm"
+                  phase="idle"
+                />
+              </div>
             </div>
 
             <div className="flex-1 min-w-0">
@@ -221,7 +259,7 @@ export function ShopScreen({
           <button
             onClick={handleOpenPack}
             disabled={!canBuyPack}
-            className={`w-full mt-2.5 flex items-center justify-center gap-2 font-pixel border-2 transition-transform active:translate-y-0.5 ${
+            className={`relative overflow-hidden w-full mt-2.5 flex items-center justify-center gap-2 font-pixel border-2 transition-transform active:translate-y-0.5 ${
               compact ? 'py-2 text-[10px]' : 'py-2.5 text-xs sm:text-sm'
             } ${
               canBuyPack
@@ -229,8 +267,14 @@ export function ShopScreen({
                 : 'bg-slate-800/85 text-slate-400 border-slate-700 cursor-not-allowed'
             }`}
           >
-            <Sparkles className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-            <span>
+            {canBuyPack && (
+              <span
+                aria-hidden="true"
+                className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+              />
+            )}
+            <Sparkles className={`relative z-10 ${compact ? 'w-3.5 h-3.5' : 'w-4 h-4'}`} />
+            <span className="relative z-10">
               {coins >= PACK_PRICE
                 ? `COMPRAR SOBRE · ${PACK_PRICE.toLocaleString('es-ES')} MONEDAS`
                 : `FALTAN ${(PACK_PRICE - coins).toLocaleString('es-ES')} MONEDAS`}
@@ -261,17 +305,25 @@ export function ShopScreen({
                 OFERTA GRATIS
               </h2>
             </div>
-            <Gift className={compact ? 'w-5 h-5 text-emerald-300' : 'w-6 h-6 text-emerald-300'} />
+            <Gift
+              className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-emerald-300 ${
+                !dailyFreeClaimed ? 'animate-badge-wobble' : ''
+              }`}
+            />
           </div>
 
           <div
-            className={`flex items-center justify-center gap-3 bg-[#091522]/90 border border-emerald-400/30 rounded-sm ${
+            className={`relative overflow-hidden flex items-center justify-center gap-3 bg-[#091522]/90 border border-emerald-400/30 rounded-sm ${
               compact ? 'my-1.5 p-2' : 'my-3 p-3'
             }`}
           >
             {dailyFreeReward.kind === 'coins' ? (
               <>
-                <div className="w-11 h-11 flex items-center justify-center bg-amber-400/20 border border-amber-300 rounded-sm shrink-0">
+                <div
+                  className={`w-11 h-11 flex items-center justify-center bg-amber-400/20 border border-amber-300 rounded-sm shrink-0 ${
+                    !dailyFreeClaimed ? 'animate-float-gentle shadow-[0_0_16px_rgba(251,191,36,0.45)]' : ''
+                  }`}
+                >
                   <Coins className="w-6 h-6 text-amber-300" />
                 </div>
                 <div>
@@ -286,11 +338,27 @@ export function ShopScreen({
             ) : (
               <>
                 {freeTargetChar && (
-                  <PixelAnimalCanvas
-                    player={freeTargetChar}
-                    size={compact ? 42 : 56}
-                    animate={!dailyFreeClaimed}
-                  />
+                  <div className="relative flex items-center justify-center shrink-0">
+                    {!dailyFreeClaimed && (
+                      <span
+                        aria-hidden="true"
+                        className="animate-hero-halo pointer-events-none absolute -inset-1 rounded-full blur-md"
+                        style={{
+                          background: `radial-gradient(circle, ${
+                            freeTargetChar.costume.auraColor || '#34D399'
+                          }66 0%, transparent 72%)`,
+                        }}
+                      />
+                    )}
+                    <PixelAnimalCanvas
+                      player={freeTargetChar}
+                      size={compact ? 42 : 56}
+                      animate={!dailyFreeClaimed}
+                      action={!dailyFreeClaimed ? 'showcase' : 'idle'}
+                      abilityActive={!dailyFreeClaimed}
+                      className="relative z-10"
+                    />
+                  </div>
                 )}
                 <div className="min-w-0">
                   <div className="flex items-center gap-1 font-pixel text-sm sm:text-base text-sky-300 tabular-nums">
@@ -309,7 +377,7 @@ export function ShopScreen({
           </div>
 
           {freeClaimBanner && (
-            <div className="mb-1.5 text-[10px] text-emerald-200 bg-emerald-950/75 border border-emerald-400/40 px-2 py-1 rounded-sm text-center">
+            <div className="animate-modal-pop mb-1.5 text-[10px] text-emerald-200 bg-emerald-950/75 border border-emerald-400/40 px-2 py-1 rounded-sm text-center">
               {freeClaimBanner}
             </div>
           )}
@@ -317,7 +385,7 @@ export function ShopScreen({
           <button
             onClick={handleClaimFree}
             disabled={dailyFreeClaimed}
-            className={`w-full flex items-center justify-center gap-1.5 font-pixel border-2 transition-transform active:translate-y-0.5 ${
+            className={`relative overflow-hidden w-full flex items-center justify-center gap-1.5 font-pixel border-2 transition-transform active:translate-y-0.5 ${
               compact ? 'py-2 text-[10px]' : 'py-2.5 text-xs'
             } ${
               dailyFreeClaimed
@@ -325,6 +393,12 @@ export function ShopScreen({
                 : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-white shadow-md cursor-pointer'
             }`}
           >
+            {!dailyFreeClaimed && (
+              <span
+                aria-hidden="true"
+                className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+              />
+            )}
             {dailyFreeClaimed ? (
               <>
                 <Check className="w-4 h-4" />
@@ -332,8 +406,8 @@ export function ShopScreen({
               </>
             ) : (
               <>
-                <Gift className="w-4 h-4" />
-                <span>RECLAMAR GRATIS</span>
+                <Gift className="relative z-10 w-4 h-4" />
+                <span className="relative z-10">RECLAMAR GRATIS</span>
               </>
             )}
           </button>
@@ -378,7 +452,7 @@ export function ShopScreen({
                 compact ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
               }`}
             >
-              {dailyOffers.map((offer) => {
+              {dailyOffers.map((offer, idx) => {
                 const char = ANIMAL_BY_ID[offer.playerId];
                 if (!char) return null;
                 const meta = RARITY_META[char.rarity];
@@ -390,14 +464,27 @@ export function ShopScreen({
                 );
                 const canBuy = !bought && !dailyLimitReached && coins >= offer.coinCost;
                 const ownedPts = avengerPoints[char.id] ?? 0;
+                const isHoveredOffer = hoveredOfferId === offer.offerId && !bought;
+                const offerAura =
+                  char.costume.auraColor ||
+                  char.ability?.color ||
+                  char.costume.suitAccent ||
+                  meta.color;
 
                 return (
                   <div
                     key={offer.offerId}
-                    style={{ borderColor: bought ? 'rgba(52,211,153,0.45)' : `${meta.color}88` }}
-                    className={`flex flex-col items-center justify-between rounded-sm border-2 bg-[#181D38]/95 ${
+                    onMouseEnter={() => setHoveredOfferId(offer.offerId)}
+                    onMouseLeave={() =>
+                      setHoveredOfferId((prev) => (prev === offer.offerId ? null : prev))
+                    }
+                    style={{
+                      borderColor: bought ? 'rgba(52,211,153,0.45)' : `${meta.color}88`,
+                      animationDelay: `${idx * 45}ms`,
+                    }}
+                    className={`animate-stat-tile relative overflow-hidden flex flex-col items-center justify-between rounded-sm border-2 bg-[#181D38]/95 transition-transform duration-150 ${
                       compact ? 'p-1.5' : 'p-2.5'
-                    } ${bought ? 'opacity-65' : ''}`}
+                    } ${bought ? 'opacity-65' : 'hover:-translate-y-1 hover:scale-[1.03]'}`}
                   >
                     <div className="w-full flex items-center justify-between text-[9px] font-mono">
                       <span style={{ color: meta.text }} className="font-bold truncate">
@@ -409,11 +496,25 @@ export function ShopScreen({
                       </span>
                     </div>
 
-                    <PixelAnimalCanvas
-                      player={char}
-                      size={compact ? 48 : 66}
-                      animate={!bought}
-                    />
+                    <div className="relative flex items-center justify-center">
+                      {isHoveredOffer && (
+                        <span
+                          aria-hidden="true"
+                          className="animate-hero-halo pointer-events-none absolute -inset-1 rounded-full blur-md"
+                          style={{
+                            background: `radial-gradient(circle, ${offerAura}77 0%, transparent 72%)`,
+                          }}
+                        />
+                      )}
+                      <PixelAnimalCanvas
+                        player={char}
+                        size={compact ? 48 : 66}
+                        animate={!bought}
+                        action={isHoveredOffer ? 'showcase' : 'idle'}
+                        abilityActive={isHoveredOffer}
+                        className="relative z-10"
+                      />
+                    </div>
 
                     <div className="w-full text-center mt-0.5">
                       <div
@@ -437,7 +538,7 @@ export function ShopScreen({
                         onBuyDailyOffer(offer);
                       }}
                       disabled={!canBuy}
-                      className={`w-full mt-1.5 flex items-center justify-center gap-1 font-pixel rounded-sm border transition-colors ${
+                      className={`relative overflow-hidden w-full mt-1.5 flex items-center justify-center gap-1 font-pixel rounded-sm border transition-transform active:scale-95 ${
                         compact ? 'py-1 text-[8px]' : 'py-1.5 text-[10px]'
                       } ${
                         bought
@@ -447,6 +548,12 @@ export function ShopScreen({
                             : 'bg-slate-800 text-slate-400 border-slate-700 cursor-not-allowed'
                       }`}
                     >
+                      {canBuy && (
+                        <span
+                          aria-hidden="true"
+                          className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/50 to-transparent"
+                        />
+                      )}
                       {bought ? (
                         <>
                           <Check className="w-3 h-3" />
@@ -454,8 +561,8 @@ export function ShopScreen({
                         </>
                       ) : (
                         <>
-                          <Coins className="w-3 h-3" />
-                          <span className="tabular-nums">{offer.coinCost}</span>
+                          <Coins className="relative z-10 w-3 h-3" />
+                          <span className="relative z-10 tabular-nums">{offer.coinCost}</span>
                         </>
                       )}
                     </button>

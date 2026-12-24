@@ -56,6 +56,7 @@ import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 import { ModifierCardView } from './ModifierCardView';
 import { CardRevealShowcase } from './CardRevealShowcase';
 import { ThorDoubleGoalsOverlay } from './ThorDoubleGoalsOverlay';
+import { PixelAnimalCanvas } from './PixelAnimalCanvas';
 import {
   InteractiveTutorialOverlay,
   TUTORIAL_STEPS,
@@ -251,6 +252,32 @@ interface AbilityVfx {
   radius: number;
   createdAt: number;
   expiresAt: number;
+}
+
+interface FloatingCallout {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  bg: string;
+  life: number;
+  maxLife: number;
+  scale: number;
+}
+
+interface GoalConfettiPiece {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vRot: number;
+  color: string;
+  w: number;
+  h: number;
+  life: number;
+  maxLife: number;
 }
 
 interface JoystickState {
@@ -923,6 +950,9 @@ export function HockeyMatchScreen({
     lastExciteAt: number;
     skateMarks: SkateMark[];
     goalRipple: GoalNetRipple | null;
+    floatingCallouts: FloatingCallout[];
+    goalConfetti: GoalConfettiPiece[];
+    screenFlash: { color: string; alpha: number; decay: number } | null;
     timedFinishFlash: { x: number; y: number; until: number } | null;
     // Input state
     keys: Set<string>;
@@ -1285,6 +1315,9 @@ export function HockeyMatchScreen({
       lastExciteAt: 0,
       skateMarks: [],
       goalRipple: null,
+      floatingCallouts: [],
+      goalConfetti: [],
+      screenFlash: null,
       timedFinishFlash: null,
       keys: new Set(),
       sprintHeld: false,
@@ -1345,6 +1378,90 @@ export function HockeyMatchScreen({
     },
     [],
   );
+
+  // Spawn punchy arcade-broadcast callout above the ice (strictly capped for 60fps!)
+  const spawnCallout = useCallback(
+    (x: number, y: number, text: string, color: string, bg = '#07101F', scale = 1) => {
+      const sim = simRef.current;
+      if (!sim) return;
+      if (sim.floatingCallouts.length >= 10) {
+        sim.floatingCallouts.shift();
+      }
+      sim.floatingCallouts.push({
+        x,
+        y: y - 42,
+        vy: -56,
+        text,
+        color,
+        bg,
+        life: 1.05,
+        maxLife: 1.05,
+        scale,
+      });
+    },
+    [],
+  );
+
+  // Explosive stadium confetti & triple shockwave celebration on GOALS!
+  const spawnGoalCelebration = useCallback((x: number, y: number, isFriendlyScore: boolean) => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const now = performance.now();
+    const tier = perfTierRef.current;
+    const palette = isFriendlyScore
+      ? ['#FACC15', '#38BDF8', '#34D399', '#FFFFFF', '#F59E0B']
+      : ['#FB7185', '#FACC15', '#FFFFFF', '#F43F5E', '#38BDF8'];
+
+    // Triple expanding goal-mouth shockwave rings
+    sim.activeVfx.push(
+      {
+        kind: 'nova',
+        x,
+        y,
+        color: isFriendlyScore ? '#FACC15' : '#FB7185',
+        color2: '#FFFFFF',
+        radius: 240,
+        createdAt: now,
+        expiresAt: now + 760,
+      },
+      {
+        kind: 'ring',
+        x,
+        y,
+        color: isFriendlyScore ? '#38BDF8' : '#F43F5E',
+        radius: 340,
+        createdAt: now + 70,
+        expiresAt: now + 920,
+      },
+    );
+
+    sim.screenFlash = {
+      color: isFriendlyScore ? '#FACC15' : '#FB7185',
+      alpha: 0.34,
+      decay: 1.15,
+    };
+
+    const maxConfetti = tier === 0 ? 68 : tier === 1 ? 34 : 16;
+    const inwardX = x < WORLD_W / 2 ? 1 : -1;
+    const emit = Math.min(maxConfetti, Math.max(0, maxConfetti - sim.goalConfetti.length));
+    for (let i = 0; i < emit; i++) {
+      const spread = (Math.random() - 0.5) * Math.PI * 1.15;
+      const spd = 190 + Math.random() * 380;
+      sim.goalConfetti.push({
+        x: x + (Math.random() - 0.5) * 26,
+        y: y + (Math.random() - 0.5) * 90,
+        vx: inwardX * Math.cos(spread) * spd * 0.85 + (Math.random() - 0.5) * 160,
+        vy: Math.sin(spread) * spd - 90 - Math.random() * 140,
+        rot: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 14,
+        color: palette[i % palette.length],
+        w: 5 + Math.floor(Math.random() * 5),
+        h: 3 + Math.floor(Math.random() * 4),
+        life: 1.55 + Math.random() * 0.85,
+        maxLife: 2.4,
+      });
+    }
+  }, []);
 
   // Trigger Gemini Decision 2 Referee Review on hard slide tackles!
   const requestRefereeDecision = useCallback(
@@ -1628,13 +1745,42 @@ export function HockeyMatchScreen({
 
       if (isTimedPerfect) {
         sim.timedFinishFlash = { x: shooter.x, y: shooter.y, until: now + 520 };
-        sim.camShake = Math.max(sim.camShake, 3.2);
+        sim.camShake = Math.max(sim.camShake, 3.8);
         sim.lastExciteAt = now;
+        sim.screenFlash = { color: '#34D399', alpha: 0.2, decay: 1.8 };
+        sim.activeVfx.push({
+          kind: 'ring',
+          x: shooter.x,
+          y: shooter.y,
+          color: '#34D399',
+          radius: 110,
+          createdAt: now,
+          expiresAt: now + 380,
+        });
         soundEngine.playTimedFinish();
-        spawnParticles(shooter.x, shooter.y, '#34D399', 12, 165);
+        spawnParticles(shooter.x, shooter.y, '#34D399', 14, 180);
       } else if (clampedPower > 0.72 || isAbilityShot || hasGammaShot) {
-        sim.camShake = Math.max(sim.camShake, isAbilityShot || hasGammaShot ? 5.2 : 2.2);
+        sim.camShake = Math.max(sim.camShake, isAbilityShot || hasGammaShot ? 5.6 : 2.8);
         sim.lastExciteAt = now;
+        sim.activeVfx.push({
+          kind: 'ring',
+          x: shooter.x,
+          y: shooter.y,
+          color: hasGammaShot ? '#22C55E' : isAbilityShot && shooter.data.ability ? shooter.data.ability.color : '#FACC15',
+          radius: isAbilityShot || hasGammaShot ? 130 : 88,
+          createdAt: now,
+          expiresAt: now + 340,
+        });
+        if (clampedPower > 0.82 || isAbilityShot || hasGammaShot) {
+          spawnCallout(
+            shooter.x,
+            shooter.y,
+            hasGammaShot ? '¡TIRO GAMMA!' : isAbilityShot ? '¡SUPER TIRO!' : '¡BOMBAZO!',
+            hasGammaShot ? '#4ADE80' : '#FDE047',
+            '#07101F',
+            1.02,
+          );
+        }
       }
 
       if (wasCutbackFinish && clampedPower > 0.32) {
@@ -1726,7 +1872,7 @@ export function HockeyMatchScreen({
         180,
       );
     },
-    [spawnParticles, emitNetSfx, isOnline],
+    [spawnParticles, spawnCallout, emitNetSfx, isOnline],
   );
 
   // Trigger Slide Tackle / Racha lunge
@@ -1798,7 +1944,11 @@ export function HockeyMatchScreen({
 
       soundEngine.playAbility();
       emitNetSfx('ability', skater.x, skater.y, ab.color);
-      spawnParticles(skater.x, skater.y, ab.color, 22, 220);
+      spawnParticles(skater.x, skater.y, ab.color, 24, 235);
+      sim.camShake = Math.max(sim.camShake, 4.6);
+      sim.lastExciteAt = now;
+      sim.screenFlash = { color: ab.color, alpha: 0.24, decay: 1.5 };
+      spawnCallout(skater.x, skater.y - 10, `¡${ab.name.toUpperCase()}!`, '#FFFFFF', ab.color, 1.12);
 
       const eff = ab.effectType;
       const oppGoalX =
@@ -1809,16 +1959,27 @@ export function HockeyMatchScreen({
         (other) => other.team !== skater.team && now >= other.penalizedUntil,
       );
 
-      // Default activation ring VFX
-      sim.activeVfx.push({
-        kind: 'ring',
-        x: skater.x,
-        y: skater.y,
-        color: ab.color,
-        radius: 170,
-        createdAt: now,
-        expiresAt: now + 520,
-      });
+      // Default double activation shockwave ring VFX
+      sim.activeVfx.push(
+        {
+          kind: 'ring',
+          x: skater.x,
+          y: skater.y,
+          color: ab.color,
+          radius: 175,
+          createdAt: now,
+          expiresAt: now + 520,
+        },
+        {
+          kind: 'ring',
+          x: skater.x,
+          y: skater.y,
+          color: '#FFFFFF',
+          radius: 115,
+          createdAt: now + 45,
+          expiresAt: now + 420,
+        },
+      );
 
       if (eff === 'shield') {
         skater.shieldUntil = now + ab.durationMs;
@@ -2234,7 +2395,7 @@ export function HockeyMatchScreen({
         }
       }
     },
-    [spawnParticles, firePuck, emitNetSfx],
+    [spawnParticles, spawnCallout, firePuck, emitNetSfx],
   );
 
   // Guest action queue helper (reliable ring-buffer + instant optimistic local animation!)
@@ -3216,13 +3377,16 @@ export function HockeyMatchScreen({
           if (!isRecentEcho) {
             if (snap.ev.sfx === 'goal') {
               soundEngine.playGoalHorn();
-              sim.camShake = 9.5;
+              sim.camShake = 9.8;
               sim.lastExciteAt = now;
+              const gx = snap.ev.px ?? sim.puck.x;
+              const gy = snap.ev.py ?? WORLD_H / 2;
               sim.goalRipple = {
-                side: (snap.ev.px ?? sim.puck.x) < WORLD_W / 2 ? 'left' : 'right',
-                impactY: snap.ev.py ?? WORLD_H / 2,
+                side: gx < WORLD_W / 2 ? 'left' : 'right',
+                impactY: gy,
                 startedAt: now,
               };
+              spawnGoalCelebration(gx, gy, snap.sg > prevGuestGoals);
             }
             else if (snap.ev.sfx === 'pass') soundEngine.playPass();
             else if (snap.ev.sfx === 'shoot') soundEngine.playShot(0.75);
@@ -3979,7 +4143,7 @@ export function HockeyMatchScreen({
           return;
         }
 
-        // Update visual particles on Guest
+        // Update visual particles, confetti, callouts & flash on Guest
         for (let i = sim.particles.length - 1; i >= 0; i--) {
           const pt = sim.particles[i];
           pt.x += pt.vx * dt;
@@ -3988,6 +4152,32 @@ export function HockeyMatchScreen({
           pt.vy *= 0.94;
           pt.life -= dt;
           if (pt.life <= 0) sim.particles.splice(i, 1);
+        }
+        for (let i = sim.activeVfx.length - 1; i >= 0; i--) {
+          if (now >= sim.activeVfx[i].expiresAt) {
+            sim.activeVfx.splice(i, 1);
+          }
+        }
+        for (let i = sim.goalConfetti.length - 1; i >= 0; i--) {
+          const cf = sim.goalConfetti[i];
+          cf.x += cf.vx * dt;
+          cf.y += cf.vy * dt;
+          cf.vx *= 0.965;
+          cf.vy += 280 * dt;
+          cf.rot += cf.vRot * dt;
+          cf.life -= dt;
+          if (cf.life <= 0) sim.goalConfetti.splice(i, 1);
+        }
+        for (let i = sim.floatingCallouts.length - 1; i >= 0; i--) {
+          const fc = sim.floatingCallouts[i];
+          fc.y += fc.vy * dt;
+          fc.vy *= 0.93;
+          fc.life -= dt;
+          if (fc.life <= 0) sim.floatingCallouts.splice(i, 1);
+        }
+        if (sim.screenFlash) {
+          sim.screenFlash.alpha -= sim.screenFlash.decay * dt;
+          if (sim.screenFlash.alpha <= 0) sim.screenFlash = null;
         }
         if (sim.setPieceBanner && now > sim.setPieceBanner.expiresAt) {
           sim.setPieceBanner = null;
@@ -4727,6 +4917,16 @@ export function HockeyMatchScreen({
                         s.gkHoldSince = now;
                         soundEngine.playPass();
                         spawnParticles(s.x, s.y, '#38BDF8', 16, 145);
+                        sim.activeVfx.push({
+                          kind: 'ring',
+                          x: s.x,
+                          y: s.y,
+                          color: '#38BDF8',
+                          radius: 82,
+                          createdAt: now,
+                          expiresAt: now + 380,
+                        });
+                        spawnCallout(s.x, s.y, '¡ATRAPADA!', '#7DD3FC', '#07101F', 0.96);
                         if (s.team === 'player') {
                           sim.controlledId = s.id;
                           sim.mouseAiming = false;
@@ -4756,8 +4956,20 @@ export function HockeyMatchScreen({
                         sim.puck.lastTouchName = s.data.name;
                         s.vx = inwardDir * 85;
                         s.vy = deflectY * (240 + gkStats.diving * 1.4);
+                        sim.camShake = Math.max(sim.camShake, 4.2);
+                        sim.lastExciteAt = now;
                         soundEngine.playBoardHit();
-                        spawnParticles(s.x, s.y, '#FBBF24', 22, 240);
+                        spawnParticles(s.x, s.y, '#FBBF24', 24, 250);
+                        sim.activeVfx.push({
+                          kind: 'ring',
+                          x: s.x,
+                          y: s.y,
+                          color: '#FACC15',
+                          radius: 120,
+                          createdAt: now,
+                          expiresAt: now + 420,
+                        });
+                        spawnCallout(s.x, s.y, '¡PARADÓN!', '#FDE047', '#07101F', 1.1);
                       }
                     }
                   } else {
@@ -5486,6 +5698,17 @@ export function HockeyMatchScreen({
                         sim.heroStats[tackler.data.id] ??
                         (sim.heroStats[tackler.data.id] = { goals: 0, shots: 0, tackles: 0, abilities: 0, saves: 0 });
                       tStat.tackles += 1;
+                      sim.camShake = Math.max(sim.camShake, 3.2);
+                      sim.activeVfx.push({
+                        kind: 'ring',
+                        x: victim.x,
+                        y: victim.y,
+                        color: '#38BDF8',
+                        radius: 85,
+                        createdAt: now,
+                        expiresAt: now + 340,
+                      });
+                      spawnCallout(victim.x, victim.y, '¡PLACAJE!', '#7DD3FC', '#07101F', 0.95);
                       if (tackler.team === 'player') {
                         sim.cleanTackles += 1;
                         tackler.abilityCharge = Math.min(100, tackler.abilityCharge + 14);
@@ -5677,12 +5900,21 @@ export function HockeyMatchScreen({
                 impactY: puck.y,
                 startedAt: now,
               };
-              sim.camShake = 9.5;
+              sim.camShake = 10.5;
               sim.lastExciteAt = now;
               soundEngine.playGoalHorn();
               emitNetSfx('goal', puck.x, puck.y, '#FBBF24');
-              spawnParticles(puck.x, puck.y, '#FBBF24', 28, 260);
-              spawnParticles(puck.x, puck.y, '#38BDF8', 22, 220);
+              spawnParticles(puck.x, puck.y, '#FBBF24', 32, 275);
+              spawnParticles(puck.x, puck.y, '#38BDF8', 24, 235);
+              spawnGoalCelebration(puck.x, puck.y, scoringTeam === localTeam);
+              spawnCallout(
+                puck.x + (scoredInLeft ? 60 : -60),
+                puck.y - 20,
+                pointsAwarded > 1 ? `¡GOL x${pointsAwarded}!` : '¡GOOOOL!',
+                '#FDE047',
+                '#07101F',
+                1.35,
+              );
             } else {
               // ==================== OUT-OF-BOUNDS LINES: SAQUE DE BANDA / CÓRNER / SAQUE DE PUERTA ====================
               const outTopOrBottom = puck.y < FIELD_TOP - 4 || puck.y > FIELD_BOTTOM + 4;
@@ -5752,11 +5984,22 @@ export function HockeyMatchScreen({
                   puck.vy = -puck.vy * 0.78;
                   puck.vx = -puck.vx * 0.35;
                   puck.spin = 0;
-                  sim.camShake = Math.max(sim.camShake, 6.2);
+                  sim.camShake = Math.max(sim.camShake, 6.4);
                   sim.lastExciteAt = now;
+                  sim.screenFlash = { color: '#FDE047', alpha: 0.2, decay: 2.2 };
+                  sim.activeVfx.push({
+                    kind: 'ring',
+                    x: puck.x,
+                    y: puck.y,
+                    color: '#FDE047',
+                    radius: 105,
+                    createdAt: now,
+                    expiresAt: now + 380,
+                  });
+                  spawnCallout(puck.x, puck.y, '¡AL PALO!', '#FDE047', '#07101F', 1.06);
                   soundEngine.playPostClang();
                   soundEngine.playCrowdOoh();
-                  spawnParticles(puck.x, puck.y, '#FDE047', 14, 190);
+                  spawnParticles(puck.x, puck.y, '#FDE047', 16, 200);
                 }
 
                 // Skater puck pickup (if puck isn't flying too high above sticks!)
@@ -5856,6 +6099,27 @@ export function HockeyMatchScreen({
           if (now >= sim.activeVfx[i].expiresAt) {
             sim.activeVfx.splice(i, 1);
           }
+        }
+        for (let i = sim.goalConfetti.length - 1; i >= 0; i--) {
+          const cf = sim.goalConfetti[i];
+          cf.x += cf.vx * dt;
+          cf.y += cf.vy * dt;
+          cf.vx *= 0.965;
+          cf.vy += 280 * dt;
+          cf.rot += cf.vRot * dt;
+          cf.life -= dt;
+          if (cf.life <= 0) sim.goalConfetti.splice(i, 1);
+        }
+        for (let i = sim.floatingCallouts.length - 1; i >= 0; i--) {
+          const fc = sim.floatingCallouts[i];
+          fc.y += fc.vy * dt;
+          fc.vy *= 0.93;
+          fc.life -= dt;
+          if (fc.life <= 0) sim.floatingCallouts.splice(i, 1);
+        }
+        if (sim.screenFlash) {
+          sim.screenFlash.alpha -= sim.screenFlash.decay * dt;
+          if (sim.screenFlash.alpha <= 0) sim.screenFlash = null;
         }
 
         // ONLINE HOST: Adaptive 30Hz broadcast over WebRTC or WebSocket Relay (instant flush on goals/shots/tackles!)
@@ -6060,15 +6324,26 @@ export function HockeyMatchScreen({
         ctx.restore();
       }
 
-      // 5. Realistic Puck Motion Trail
-      for (let i = 0; i < sim.puck.trail.length; i++) {
-        const tr = sim.puck.trail[i];
-        const frac = (i + 1) / sim.puck.trail.length;
-        ctx.fillStyle = tr.color;
-        ctx.globalAlpha = frac * 0.36;
-        ctx.beginPath();
-        ctx.arc(tr.x, tr.y - tr.z * 0.75, 4 + frac * 4.5, 0, Math.PI * 2);
-        ctx.fill();
+      // 5. Realistic Multi-Layer Glowing Puck Comet Trail
+      if (sim.puck.trail.length > 1) {
+        ctx.save();
+        for (let i = 0; i < sim.puck.trail.length; i++) {
+          const tr = sim.puck.trail[i];
+          const frac = (i + 1) / sim.puck.trail.length;
+          // Outer soft energy aura
+          ctx.fillStyle = tr.color;
+          ctx.globalAlpha = frac * 0.24;
+          ctx.beginPath();
+          ctx.arc(tr.x, tr.y - tr.z * 0.75, 6.5 + frac * 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          // Crisp hot inner streak core
+          ctx.fillStyle = '#FFFFFF';
+          ctx.globalAlpha = frac * 0.44;
+          ctx.beginPath();
+          ctx.arc(tr.x, tr.y - tr.z * 0.75, 2.2 + frac * 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
       ctx.globalAlpha = 1;
 
@@ -6464,7 +6739,75 @@ export function HockeyMatchScreen({
       }
       ctx.globalAlpha = 1;
 
+      // Draw tumbling multi-color stadium goal confetti
+      for (const cf of sim.goalConfetti) {
+        ctx.save();
+        ctx.translate(cf.x, cf.y);
+        ctx.rotate(cf.rot);
+        ctx.globalAlpha = Math.min(1, cf.life / 0.45);
+        ctx.fillStyle = cf.color;
+        ctx.fillRect(-cf.w / 2, -cf.h / 2, cf.w, cf.h);
+        ctx.restore();
+      }
+
+      // Draw punchy arcade-broadcast floating callouts (¡PARADÓN!, ¡PLACAJE!, ¡BOMBAZO!, abilities!)
+      for (const fc of sim.floatingCallouts) {
+        const lifeFrac = Math.max(0, fc.life / fc.maxLife);
+        const popScale = lifeFrac > 0.82 ? 1 + (1 - lifeFrac) * 1.4 : 1;
+        ctx.save();
+        ctx.translate(fc.x, fc.y);
+        ctx.scale(fc.scale * popScale, fc.scale * popScale);
+        ctx.globalAlpha = Math.min(1, lifeFrac * 2.2);
+        ctx.font = '900 13px "Barlow Condensed", sans-serif';
+        const tw = ctx.measureText(fc.text).width + 14;
+        ctx.fillStyle = fc.bg;
+        ctx.strokeStyle = fc.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-tw / 2, -11, tw, 20, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = fc.color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fc.text, 0, -0.5);
+        ctx.restore();
+      }
+
       ctx.restore();
+
+      // ==================== GOAL CELEBRATION SWEEPING STADIUM SIREN LIGHTS ====================
+      if (inGoalFreeze && sim.goalBanner && perfTierRef.current < 2) {
+        const isLocalGoal = sim.goalBanner.team === localTeam;
+        const sirenA = 0.14 + Math.sin(now * 0.018) * 0.08;
+        ctx.save();
+        const beamSweepX = targetW * (0.5 + Math.sin(now * 0.0055) * 0.36);
+        const beamGrad = ctx.createRadialGradient(
+          beamSweepX,
+          0,
+          10,
+          beamSweepX,
+          targetH * 0.55,
+          targetW * 0.48,
+        );
+        beamGrad.addColorStop(
+          0,
+          isLocalGoal ? `rgba(250, 204, 21, ${sirenA.toFixed(2)})` : `rgba(244, 63, 94, ${sirenA.toFixed(2)})`,
+        );
+        beamGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.restore();
+      }
+
+      // ==================== IMPACT / ABILITY / GOAL SCREEN FLASH ====================
+      if (sim.screenFlash && sim.screenFlash.alpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.42, sim.screenFlash.alpha);
+        ctx.fillStyle = sim.screenFlash.color;
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.restore();
+      }
 
       // ==================== SUBTLE BROADCAST LENS VIGNETTE (TV CAMERA DEPTH) ====================
       if (perfTierRef.current < 2) {
@@ -7704,52 +8047,75 @@ export function HockeyMatchScreen({
         </div>
       )}
 
-      {/* ==================== FIFA TV BROADCAST GOAL RIBBON (ULTRA-COMPACT ON MOBILE!) ==================== */}
-      {hudState.goalBanner && (
-        <div
-          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
-            compact ? 'top-10' : 'top-16 sm:top-20'
-          }`}
-        >
+      {/* ==================== FIFA TV BROADCAST GOAL RIBBON WITH CELEBRATING SCORER ==================== */}
+      {hudState.goalBanner && (() => {
+        const scoringSquad = hudState.goalBanner.team === 'player' ? playerTeam : aiTeam;
+        const scorerSprite =
+          scoringSquad.find((c) => c.name === hudState.goalBanner?.scorer) ??
+          scoringSquad[scoringSquad.length - 1];
+        const isMyGoal = hudState.goalBanner.team === localTeam;
+        return (
           <div
-            className={`flex items-center rounded-xs shadow-[0_12px_36px_rgba(0,0,0,0.65)] overflow-hidden border ${
-              hudState.goalBanner.team === localTeam
-                ? 'bg-[#071324]/94 border-sky-400/75'
-                : 'bg-[#1D0812]/94 border-rose-400/75'
+            className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
+              compact ? 'top-9' : 'top-14 sm:top-18'
             }`}
           >
             <div
-              className={`font-broadcast font-extrabold italic tracking-wider text-slate-950 ${
-                compact ? 'px-2.5 py-0.5 text-sm' : 'px-4 py-1.5 text-2xl sm:text-3xl'
-              } ${hudState.goalBanner.team === localTeam ? 'bg-amber-400' : 'bg-rose-400'}`}
+              key={`goal-${hudState.playerGoals}-${hudState.aiGoals}`}
+              className={`animate-goal-slam relative flex items-center rounded-xs shadow-[0_14px_42px_rgba(0,0,0,0.75)] overflow-hidden border-2 ${
+                isMyGoal
+                  ? 'bg-[#071324]/96 border-amber-400 shadow-[0_0_28px_rgba(250,204,21,0.45)]'
+                  : 'bg-[#1D0812]/96 border-rose-400 shadow-[0_0_28px_rgba(244,63,94,0.45)]'
+              }`}
             >
-              {hudState.goalBanner.pointsAwarded && hudState.goalBanner.pointsAwarded > 1
-                ? `¡GOL x${hudState.goalBanner.pointsAwarded}!`
-                : '¡GOOOOL!'}
-            </div>
-            <div className={`${compact ? 'px-2.5 py-0.5' : 'px-4 py-1.5'} text-left`}>
+              {/* Sweeping metallic highlight across goal ribbon */}
+              <span
+                aria-hidden="true"
+                className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/35 to-transparent"
+              />
               <div
-                className={`font-broadcast font-extrabold uppercase tracking-wide text-white leading-tight ${
-                  compact ? 'text-xs' : 'text-lg sm:text-xl'
-                }`}
+                className={`relative z-10 font-broadcast font-extrabold italic tracking-wider text-slate-950 ${
+                  compact ? 'px-2.5 py-1 text-sm' : 'px-4 py-2 text-2xl sm:text-3xl'
+                } ${isMyGoal ? 'bg-amber-400' : 'bg-rose-400'}`}
               >
-                {hudState.goalBanner.scorer}
+                {hudState.goalBanner.pointsAwarded && hudState.goalBanner.pointsAwarded > 1
+                  ? `¡GOL x${hudState.goalBanner.pointsAwarded}!`
+                  : '¡GOOOOL!'}
               </div>
-              {!isTraining &&
-                !isTutorial &&
-                (hudState.playerGoals >= FIRST_TO_GOALS || hudState.aiGoals >= FIRST_TO_GOALS) && (
-                  <div
-                    className={`font-broadcast font-bold tracking-wider text-emerald-300 leading-tight ${
-                      compact ? 'text-[9px]' : 'text-xs'
-                    }`}
-                  >
-                    FINAL DEL PARTIDO · {FIRST_TO_GOALS} GOLES
-                  </div>
-                )}
+              {scorerSprite && (
+                <div className="relative z-10 pl-2 shrink-0">
+                  <PixelAnimalCanvas
+                    player={scorerSprite}
+                    size={compact ? 30 : 48}
+                    animate
+                    action="celebrate"
+                  />
+                </div>
+              )}
+              <div className={`relative z-10 ${compact ? 'px-2.5 py-0.5' : 'px-4 py-1.5'} text-left`}>
+                <div
+                  className={`font-broadcast font-extrabold uppercase tracking-wide text-white leading-tight ${
+                    compact ? 'text-xs' : 'text-lg sm:text-xl'
+                  }`}
+                >
+                  {hudState.goalBanner.scorer}
+                </div>
+                {!isTraining &&
+                  !isTutorial &&
+                  (hudState.playerGoals >= FIRST_TO_GOALS || hudState.aiGoals >= FIRST_TO_GOALS) && (
+                    <div
+                      className={`font-broadcast font-bold tracking-wider text-emerald-300 leading-tight ${
+                        compact ? 'text-[9px]' : 'text-xs'
+                      }`}
+                    >
+                      FINAL DEL PARTIDO · {FIRST_TO_GOALS} GOLES
+                    </div>
+                  )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ==================== INTERACTIVE DOCTOR DOOM & THOR SPEECH BUBBLE TUTORIAL ==================== */}
       {isTutorial && !cardReveal && (

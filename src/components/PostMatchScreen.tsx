@@ -133,22 +133,73 @@ export function PostMatchScreen({
 
   const heroPlayer = summary.playerTeam[summary.playerTeam.length - 1] ?? summary.playerTeam[0];
 
+  const victoryConfetti = won
+    ? [
+        { left: '6%', color: '#FACC15', dur: '3.2s', delay: '0s', x: '24px', rot: '520deg', w: 7, h: 12 },
+        { left: '14%', color: '#38BDF8', dur: '3.8s', delay: '0.4s', x: '-22px', rot: '-460deg', w: 6, h: 10 },
+        { left: '23%', color: '#34D399', dur: '3.1s', delay: '0.9s', x: '32px', rot: '610deg', w: 8, h: 6 },
+        { left: '34%', color: '#FFFFFF', dur: '4.0s', delay: '0.2s', x: '-16px', rot: '420deg', w: 6, h: 11 },
+        { left: '45%', color: '#F59E0B', dur: '3.4s', delay: '1.2s', x: '20px', rot: '-540deg', w: 7, h: 9 },
+        { left: '56%', color: '#38BDF8', dur: '3.6s', delay: '0.6s', x: '-28px', rot: '490deg', w: 8, h: 6 },
+        { left: '67%', color: '#FACC15', dur: '3.0s', delay: '1.4s', x: '18px', rot: '580deg', w: 6, h: 12 },
+        { left: '78%', color: '#34D399', dur: '3.9s', delay: '0.3s', x: '-24px', rot: '-510deg', w: 7, h: 8 },
+        { left: '87%', color: '#FB7185', dur: '3.3s', delay: '1.0s', x: '26px', rot: '460deg', w: 6, h: 10 },
+        { left: '94%', color: '#FACC15', dur: '3.7s', delay: '0.5s', x: '-18px', rot: '600deg', w: 8, h: 7 },
+      ]
+    : [];
+
   return (
-    <div className="relative z-20 flex items-center justify-center h-full w-full p-4 bg-[#061120]/90 backdrop-blur-xs overflow-y-auto">
+    <div className="relative z-20 flex items-center justify-center h-full w-full p-4 bg-[#061120]/92 backdrop-blur-xs overflow-y-auto overflow-x-hidden">
+      {/* Celebratory Victory Confetti Cascade (compositor-only transforms) */}
+      {won && (
+        <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+          {victoryConfetti.map((c, idx) => (
+            <span
+              key={idx}
+              className="animate-confetti-fall absolute top-0 rounded-[1px]"
+              style={
+                {
+                  left: c.left,
+                  width: c.w,
+                  height: c.h,
+                  backgroundColor: c.color,
+                  animationDelay: c.delay,
+                  '--cf-dur': c.dur,
+                  '--cf-x': c.x,
+                  '--cf-r': c.rot,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+
       <div
-        className={`w-full max-w-3xl bg-[#0D1E34] border-2 ${accentBorder} rounded-sm p-5 sm:p-7 shadow-2xl space-y-5`}
+        className={`animate-modal-pop relative z-10 w-full max-w-3xl bg-[#0D1E34] border-2 ${accentBorder} rounded-sm p-5 sm:p-7 shadow-2xl space-y-5`}
       >
         {/* Top Banner */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pb-4 border-b border-sky-400/20">
           <div className="flex items-center gap-4">
             {heroPlayer && (
-              <div className="bg-[#081526] border border-sky-400/25 p-2 rounded-sm shrink-0">
-                <PixelAnimalCanvas
-                  player={heroPlayer}
-                  size={84}
-                  animate
-                  action={won ? 'celebrate' : 'look_at_user'}
-                />
+              <div className="relative overflow-hidden bg-[#081526] border border-sky-400/35 p-2 rounded-sm shrink-0">
+                {won && (
+                  <div
+                    aria-hidden="true"
+                    className="animate-victory-rays pointer-events-none absolute -inset-8 opacity-35"
+                    style={{
+                      background:
+                        'repeating-conic-gradient(from 0deg, rgba(250,204,21,0.65) 0deg 15deg, transparent 15deg 30deg)',
+                    }}
+                  />
+                )}
+                <div className="relative z-10">
+                  <PixelAnimalCanvas
+                    player={heroPlayer}
+                    size={84}
+                    animate
+                    action={won ? 'celebrate' : 'look_at_user'}
+                  />
+                </div>
               </div>
             )}
             <div>
@@ -180,7 +231,7 @@ export function PostMatchScreen({
           </div>
 
           {/* Final Scorebox */}
-          <div className="flex items-center gap-4 bg-[#081424] border border-sky-400/30 px-5 py-3 rounded-sm shrink-0">
+          <div className="animate-score-pop flex items-center gap-4 bg-[#081424] border border-sky-400/35 px-5 py-3 rounded-sm shrink-0 shadow-[0_0_20px_rgba(56,189,248,0.16)]">
             <div className="text-center">
               <div className="text-[10px] font-mono text-sky-300">TÚ</div>
               <div className="font-pixel text-3xl text-white tabular-nums">
@@ -273,10 +324,11 @@ export function PostMatchScreen({
             ['ENTRADAS', String(summary.cleanTackles), 'text-emerald-300'],
             ['FALTAS', String(summary.foulsCommitted), 'text-rose-300'],
             ['HABILIDADES', String(summary.abilitiesUsed), 'text-violet-300'],
-          ].map(([label, val, cls]) => (
+          ].map(([label, val, cls], idx) => (
             <div
               key={label}
-              className="bg-[#091526] border border-sky-400/15 py-2 px-1.5 rounded-sm"
+              style={{ animationDelay: `${80 + idx * 45}ms` }}
+              className="animate-stat-tile bg-[#091526] border border-sky-400/15 py-2 px-1.5 rounded-sm"
             >
               <div className="text-[9px] text-sky-300/65">{label}</div>
               <div className={`text-base sm:text-lg font-bold mt-0.5 ${cls}`}>{val}</div>
@@ -458,16 +510,20 @@ export function PostMatchScreen({
               soundEngine.playClick();
               onPlayAgain();
             }}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 font-pixel text-xs bg-sky-500 hover:bg-sky-400 text-slate-950 border-2 border-sky-200 cursor-pointer whitespace-nowrap"
+            className="relative overflow-hidden w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 font-pixel text-xs bg-sky-500 hover:bg-sky-400 text-slate-950 border-2 border-sky-200 cursor-pointer whitespace-nowrap active:translate-y-0.5 transition-transform"
           >
+            <span
+              aria-hidden="true"
+              className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+            />
             {isFriendly ? (
-              <Swords className="w-4 h-4" />
+              <Swords className="relative z-10 w-4 h-4" />
             ) : isOnline ? (
-              <Globe className="w-4 h-4" />
+              <Globe className="relative z-10 w-4 h-4" />
             ) : (
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="relative z-10 w-4 h-4" />
             )}
-            <span>
+            <span className="relative z-10">
               {isFriendly
                 ? 'VOLVER A LA SALA'
                 : isOnline

@@ -321,7 +321,7 @@ export function FriendsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl max-h-[94dvh] flex flex-col bg-[#0D182C] border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_8px_0_#040914,0_22px_50px_rgba(0,0,0,0.85)] overflow-hidden"
+        className="animate-modal-pop relative w-full max-w-2xl max-h-[94dvh] flex flex-col bg-[#0D182C] border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_8px_0_#040914,0_22px_50px_rgba(0,0,0,0.85)] overflow-hidden"
       >
         {/* ==================== TOP BAR ==================== */}
         <div
@@ -521,7 +521,7 @@ export function FriendsModal({
                 <Inbox className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">RECIBIDAS ({receivedRequests.length})</span>
                 {receivedRequests.length > 0 && activeTab !== 'received' && (
-                  <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.5 bg-[#EF4444] text-white border border-[#040914] font-mono font-extrabold text-[9px] leading-none">
+                  <span className="animate-badge-wobble absolute -top-1.5 -right-1.5 px-1.5 py-0.5 bg-[#EF4444] text-white border border-[#040914] font-mono font-extrabold text-[9px] leading-none">
                     {receivedRequests.length}
                   </span>
                 )}
@@ -754,7 +754,8 @@ export function FriendsModal({
                               key={item.pairId}
                               type="button"
                               onClick={() => void handleOpenProfile(item.friendUid, item.pairId)}
-                              className="w-full group flex items-center justify-between gap-2.5 p-2.5 bg-[#11203B] hover:bg-[#192F57] border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.08),0_3px_0_#040914] active:translate-y-0.5 transition-transform cursor-pointer text-left"
+                              style={{ animationDelay: `${Math.min(idx, 10) * 35}ms` }}
+                              className="animate-stat-tile w-full group flex items-center justify-between gap-2.5 p-2.5 bg-[#11203B] hover:bg-[#192F57] hover:-translate-y-0.5 border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.08),0_3px_0_#040914] active:translate-y-0.5 transition-all duration-150 cursor-pointer text-left"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
                                 {/* Trophy Leaderboard Rank */}
@@ -1173,12 +1174,26 @@ function FriendProfileDetail({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 bg-[#101C33] border-2 border-[#040914] p-2">
-            <div className="shrink-0">
+          <div className="relative overflow-hidden flex items-center gap-2 bg-[#101C33] border-2 border-[#040914] p-2">
+            <div className="relative flex items-center justify-center shrink-0">
+              <span
+                aria-hidden="true"
+                className="animate-hero-halo pointer-events-none absolute -inset-1 rounded-full blur-md"
+                style={{
+                  background: `radial-gradient(circle, ${
+                    topAvenger.character.costume.auraColor ||
+                    topAvenger.character.ability?.color ||
+                    '#FACC15'
+                  }77 0%, transparent 72%)`,
+                }}
+              />
               <PixelAnimalCanvas
                 player={topAvenger.character}
-                size={compact ? 38 : 48}
+                size={compact ? 42 : 52}
                 animate
+                action="showcase"
+                abilityActive
+                className="relative z-10"
               />
             </div>
             <div className="min-w-0 flex-1">
@@ -1218,16 +1233,20 @@ function FriendProfileDetail({
                   soundEngine.playClick();
                   setChallengeOptionsOpen(true);
                 }}
-                className="flex items-center gap-1.5 px-4 py-2 bg-[#10B981] hover:bg-[#34D399] text-[#051018] border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.45),0_3px_0_#040914] active:translate-y-0.5 font-pixel text-[9px] sm:text-[10px] cursor-pointer shrink-0"
+                className="relative overflow-hidden flex items-center gap-1.5 px-4 py-2 bg-[#10B981] hover:bg-[#34D399] text-[#051018] border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.45),0_3px_0_#040914] active:translate-y-0.5 font-pixel text-[9px] sm:text-[10px] cursor-pointer shrink-0"
               >
-                <Swords className="w-4 h-4 stroke-[2.5]" />
-                <span>RETAR 1V1</span>
+                <span
+                  aria-hidden="true"
+                  className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/50 to-transparent"
+                />
+                <Swords className="relative z-10 w-4 h-4 stroke-[2.5]" />
+                <span className="relative z-10">RETAR 1V1</span>
               </button>
             )}
           </div>
 
           {challengeOptionsOpen && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-sky-400/20">
+            <div className="animate-modal-pop grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-sky-400/20">
               <button
                 type="button"
                 disabled={challengeBusy !== null}
@@ -1271,12 +1290,19 @@ function FriendProfileDetail({
           <span>EQUIPO TITULAR (5V5)</span>
         </div>
         <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-          {activeSquad.map((char) => (
+          {activeSquad.map((char, idx) => (
             <div
               key={char.id}
-              className="flex flex-col items-center bg-[#11203B] border border-[#243B63] p-1.5"
+              style={{ animationDelay: `${idx * 45}ms` }}
+              className="animate-stat-tile relative flex flex-col items-center bg-[#11203B] border border-[#243B63] p-1.5"
             >
-              <PixelAnimalCanvas player={char} size={compact ? 36 : 46} animate={false} />
+              <PixelAnimalCanvas
+                player={char}
+                size={compact ? 36 : 46}
+                animate
+                action={idx === 2 ? 'showcase' : 'idle'}
+                abilityActive={idx === 2}
+              />
               <span className="font-pixel text-[7px] sm:text-[8px] text-white truncate w-full text-center mt-1">
                 {char.name}
               </span>

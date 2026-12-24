@@ -2211,59 +2211,67 @@ export default function App() {
           )}
 
         {screen === 'SHOP' && (
-          <ShopScreen
-            coins={coins}
-            avengerPoints={avengerPoints}
-            unlockedIds={unlockedIds}
-            leveledById={leveledById}
-            todayKey={todayKey}
-            dailyOffers={dailyOffers}
-            purchasedOfferIds={purchasedDailyOffers[todayKey] ?? []}
-            dailyFreeReward={dailyFreeReward}
-            dailyFreeClaimed={dailyFreeClaimed}
-            onBuyPack={handleBuyPack}
-            onClaimDailyFree={handleClaimDailyFree}
-            onBuyDailyOffer={handleBuyDailyOffer}
-          />
+          <div className="w-full h-full animate-screen-enter">
+            <ShopScreen
+              coins={coins}
+              avengerPoints={avengerPoints}
+              unlockedIds={unlockedIds}
+              leveledById={leveledById}
+              todayKey={todayKey}
+              dailyOffers={dailyOffers}
+              purchasedOfferIds={purchasedDailyOffers[todayKey] ?? []}
+              dailyFreeReward={dailyFreeReward}
+              dailyFreeClaimed={dailyFreeClaimed}
+              onBuyPack={handleBuyPack}
+              onClaimDailyFree={handleClaimDailyFree}
+              onBuyDailyOffer={handleBuyDailyOffer}
+            />
+          </div>
         )}
 
         {screen === 'PLAYERS' && (
-          <PlayersScreen
-            animals={leveledAnimals}
-            unlockedIds={unlockedIds}
-            newUnlockedIds={newUnlockedIds}
-            lineup={lineup}
-            coins={coins}
-            avengerPoints={avengerPoints}
-            heroTrophies={heroTrophies}
-            claimedHeroRewards={claimedHeroRewards}
-            onClaimHeroMilestone={handleClaimHeroMilestone}
-            onUpgradeCharacter={handleUpgradeCharacter}
-            onToggleLineup={handleToggleLineup}
-            onMarkAvengerSeen={handleMarkAvengerSeen}
-            onGoToShop={() => setScreen('SHOP')}
-          />
+          <div className="w-full h-full animate-screen-enter">
+            <PlayersScreen
+              animals={leveledAnimals}
+              unlockedIds={unlockedIds}
+              newUnlockedIds={newUnlockedIds}
+              lineup={lineup}
+              coins={coins}
+              avengerPoints={avengerPoints}
+              heroTrophies={heroTrophies}
+              claimedHeroRewards={claimedHeroRewards}
+              onClaimHeroMilestone={handleClaimHeroMilestone}
+              onUpgradeCharacter={handleUpgradeCharacter}
+              onToggleLineup={handleToggleLineup}
+              onMarkAvengerSeen={handleMarkAvengerSeen}
+              onGoToShop={() => setScreen('SHOP')}
+            />
+          </div>
         )}
 
         {screen === 'TROPHY_ROAD' && (
-          <GlobalTrophyRoadScreen
-            globalTrophies={globalTrophies}
-            highestGlobalTrophies={highestGlobalTrophies}
-            claimedGlobalRewards={claimedGlobalRewards}
-            unlockedIds={unlockedIds}
-            onClaimMilestone={handleClaimGlobalMilestone}
-            onBack={() => setScreen('MENU')}
-          />
+          <div className="w-full h-full animate-screen-enter">
+            <GlobalTrophyRoadScreen
+              globalTrophies={globalTrophies}
+              highestGlobalTrophies={highestGlobalTrophies}
+              claimedGlobalRewards={claimedGlobalRewards}
+              unlockedIds={unlockedIds}
+              onClaimMilestone={handleClaimGlobalMilestone}
+              onBack={() => setScreen('MENU')}
+            />
+          </div>
         )}
 
         {screen === 'LINEUP' && (
-          <LineupScreen
-            lineup={lineup}
-            unlockedIds={unlockedIds}
-            difficulty={difficulty}
-            leveledById={leveledById}
-            onChangeLineup={setLineup}
-          />
+          <div className="w-full h-full animate-screen-enter">
+            <LineupScreen
+              lineup={lineup}
+              unlockedIds={unlockedIds}
+              difficulty={difficulty}
+              leveledById={leveledById}
+              onChangeLineup={setLineup}
+            />
+          </div>
         )}
 
         {screen === 'PRE_MATCH' && (

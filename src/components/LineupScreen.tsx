@@ -41,6 +41,7 @@ export function LineupScreen({
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const [lookingSlotIdx, setLookingSlotIdx] = useState<number | null>(null);
   const [activeSwapSlot, setActiveSwapSlot] = useState<number>(0);
+  const [hoveredBenchId, setHoveredBenchId] = useState<string | null>(null);
 
   // Gemini Decision 2 Tactical Lineup Review state
   const [reviewLoading, setReviewLoading] = useState(false);
@@ -49,6 +50,33 @@ export function LineupScreen({
 
   const lookTimeoutRef = useRef<number | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const swapBurstRef = useRef<
+    Array<{
+      nx: number;
+      ny: number;
+      color: string;
+      bornAt: number;
+      particles: Array<{ angle: number; speed: number; size: number }>;
+    }>
+  >([]);
+
+  const spawnRinkBurst = (nx: number, ny: number, color: string) => {
+    const particles = Array.from({ length: 14 }, (_, i) => ({
+      angle: (Math.PI * 2 * i) / 14 + (i % 2 === 0 ? 0.12 : -0.08),
+      speed: 38 + (i % 4) * 14,
+      size: i % 3 === 0 ? 4 : 3,
+    }));
+    swapBurstRef.current.push({
+      nx,
+      ny,
+      color,
+      bornAt: performance.now(),
+      particles,
+    });
+    if (swapBurstRef.current.length > 6) {
+      swapBurstRef.current.shift();
+    }
+  };
 
   const lineupPlayers = useMemo(
     () =>
@@ -187,6 +215,36 @@ export function LineupScreen({
       ctx.fillText('TU PORTERÍA', ix + 56, iy + 18);
       ctx.fillText('MEDIO CAMPO →', ix + iw - 124, iy + 18);
 
+      // Animated flowing tactical formation links between your 5 Avengers
+      if (lineupPlayers.length >= 2) {
+        const pts = lineupPlayers.map(({ slot }) => ({
+          x: ix + slot.x * iw,
+          y: iy + slot.y * ih + 18,
+        }));
+        const linkPairs: Array<[number, number]> = [
+          [0, 1],
+          [0, 2],
+          [1, 2],
+          [1, 3],
+          [2, 4],
+          [3, 4],
+        ];
+        ctx.save();
+        ctx.strokeStyle = 'rgba(2, 132, 199, 0.34)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 7]);
+        ctx.lineDashOffset = -t * 32;
+        for (const [a, b] of linkPairs) {
+          if (!pts[a] || !pts[b]) continue;
+          ctx.beginPath();
+          ctx.moveTo(pts[a].x, pts[a].y);
+          ctx.lineTo(pts[b].x, pts[b].y);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
       // Draw all 5 players sorted by Y for crisp overlap depth
       const sorted = lineupPlayers
         .map((item, idx) => ({ ...item, idx }))
@@ -198,27 +256,70 @@ export function LineupScreen({
         const isSelected = idx === activeSwapSlot;
         const isLooking = idx === lookingSlotIdx;
         const isDragging = idx === draggingIdx;
+        const heroAura =
+          player.costume.auraColor ||
+          player.ability?.color ||
+          player.costume.suitAccent ||
+          '#38BDF8';
+        const pulse = 0.5 + 0.5 * Math.sin(t * 5.2 + idx * 1.1);
 
-        // Selection ring on ice
+        // Pulsing tactical aura halo & rotating reticle on ice for selected/active Avenger
         ctx.save();
+        if (isSelected || isDragging || isLooking) {
+          ctx.globalAlpha = 0.24 + pulse * 0.16;
+          ctx.fillStyle = isDragging ? '#FBBF24' : heroAura;
+          ctx.beginPath();
+          ctx.ellipse(px, py + 20, 28 + pulse * 4, 11 + pulse * 2, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Rotating tactical reticle arcs around active Avenger
+          ctx.globalAlpha = 0.85;
+          ctx.strokeStyle = isDragging ? '#FDE047' : idx === 0 ? '#F59E0B' : heroAura;
+          ctx.lineWidth = 2.5;
+          const rot = t * 2.4;
+          for (let seg = 0; seg < 2; seg++) {
+            const start = rot + seg * Math.PI;
+            ctx.beginPath();
+            ctx.ellipse(px, py + 20, 26, 10.5, 0, start, start + Math.PI * 0.6);
+            ctx.stroke();
+          }
+        }
+
+        // Base selection ring on ice
+        ctx.globalAlpha = 1;
         ctx.strokeStyle = isDragging
           ? '#FBBF24'
           : idx === 0
             ? '#F59E0B'
             : isSelected
               ? '#0284C7'
-              : 'rgba(14, 116, 144, 0.4)';
+              : 'rgba(14, 116, 144, 0.42)';
         ctx.lineWidth = isSelected || isDragging || idx === 0 ? 3 : 1.5;
         ctx.beginPath();
         ctx.ellipse(px, py + 20, 22, 9, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
 
-        // Draw animated ultra-HD 96x96 Marvel pixel sprite!
-        drawAnimalHockeySprite(ctx, player, px, py - 6, isDragging ? 2.3 : 2.1, t, {
-          action: isDragging ? 'skate' : isLooking ? 'look_at_user' : 'idle',
-          facing: 1,
-        });
+        // Draw animated ultra-HD 96x96 Marvel pixel sprite with live showcase & power aura!
+        drawAnimalHockeySprite(
+          ctx,
+          player,
+          px,
+          py - 6,
+          isDragging ? 2.38 : isSelected ? 2.24 : 2.08,
+          t,
+          {
+            action: isDragging
+              ? 'skate'
+              : isLooking
+                ? 'celebrate'
+                : isSelected
+                  ? 'showcase'
+                  : 'idle',
+            facing: 1,
+            abilityActive: isSelected || isLooking || isDragging,
+          },
+        );
 
         // Name plate underneath
         const tag = idx === 0 ? `POR · ${player.name}` : player.name;
@@ -231,13 +332,14 @@ export function LineupScreen({
         ctx.fillText(tag, Math.round(px), Math.round(py + 35));
         ctx.textAlign = 'left';
 
-        // Speech bubble when tapped & looking at user!
+        // Speech bubble when tapped or swapped in!
         if (isLooking) {
           const msg = player.animation.greeting;
           ctx.font = 'bold 10px "Silkscreen", monospace';
           const mw = ctx.measureText(msg).width + 14;
+          const floatOffset = Math.round(Math.sin(t * 7.5) * 2);
           const bx = Math.max(ix + 6, Math.min(ix + iw - mw - 6, Math.round(px - mw / 2)));
-          const by = Math.max(iy + 6, Math.round(py - 56));
+          const by = Math.max(iy + 6, Math.round(py - 58 + floatOffset));
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(bx, by, mw, 20);
           ctx.strokeStyle = '#09111E';
@@ -248,6 +350,36 @@ export function LineupScreen({
           ctx.fillText(msg, bx + mw / 2, by + 13);
           ctx.textAlign = 'left';
         }
+      }
+
+      // Draw & decay swap/tap shockwave + ice sparkle bursts
+      if (swapBurstRef.current.length > 0) {
+        const activeBursts = [];
+        for (const burst of swapBurstRef.current) {
+          const age = (now - burst.bornAt) / 620;
+          if (age >= 1) continue;
+          activeBursts.push(burst);
+          const bx = ix + burst.nx * iw;
+          const by = iy + burst.ny * ih + 16;
+          const ease = 1 - Math.pow(1 - age, 3);
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - age);
+          ctx.strokeStyle = burst.color;
+          ctx.lineWidth = 3 * (1 - age * 0.6);
+          ctx.beginPath();
+          ctx.ellipse(bx, by, 14 + ease * 42, 6 + ease * 18, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          for (const p of burst.particles) {
+            const dist = ease * p.speed;
+            const sx = Math.round(bx + Math.cos(p.angle) * dist);
+            const sy = Math.round(by + Math.sin(p.angle) * dist * 0.62 - ease * 16);
+            ctx.fillStyle = p.size === 4 ? '#FFFFFF' : burst.color;
+            ctx.fillRect(sx, sy, p.size, p.size);
+          }
+          ctx.restore();
+        }
+        swapBurstRef.current = activeBursts;
       }
 
       rafId = requestAnimationFrame(drawRink);
@@ -293,7 +425,16 @@ export function LineupScreen({
       setDraggingIdx(bestIdx);
       setActiveSwapSlot(bestIdx);
       pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
-      // Immediately trigger look-at-user animation & greeting sound!
+      const pickedSlot = lineup[bestIdx];
+      const pickedPlayer = lineupPlayers[bestIdx]?.player;
+      if (pickedSlot && pickedPlayer) {
+        spawnRinkBurst(
+          pickedSlot.x,
+          pickedSlot.y,
+          pickedPlayer.costume.auraColor || pickedPlayer.ability?.color || '#38BDF8',
+        );
+      }
+      // Immediately trigger celebration & greeting sound!
       soundEngine.playGreet();
       setLookingSlotIdx(bestIdx);
       if (lookTimeoutRef.current) window.clearTimeout(lookTimeoutRef.current);
@@ -330,15 +471,23 @@ export function LineupScreen({
     // Strict rule: ONLY goalkeepers in slot 0, ONLY outfield players in slots 1-4!
     if (activeSwapSlot === 0 && !candidate.isGoalkeeper) return;
     if (activeSwapSlot > 0 && candidate.isGoalkeeper) return;
-    soundEngine.playClick();
+    soundEngine.playAbility();
     if (lineupIds.has(newPlayerId)) return;
+    const targetSlot = lineup[activeSwapSlot];
     const next = lineup.map((slot, idx) =>
       idx === activeSwapSlot ? { ...slot, playerId: newPlayerId } : slot,
     );
     onChangeLineup(next);
+    if (targetSlot) {
+      spawnRinkBurst(
+        targetSlot.x,
+        targetSlot.y,
+        candidate.costume.auraColor || candidate.ability?.color || RARITY_META[candidate.rarity].color,
+      );
+    }
     setLookingSlotIdx(activeSwapSlot);
     if (lookTimeoutRef.current) window.clearTimeout(lookTimeoutRef.current);
-    lookTimeoutRef.current = window.setTimeout(() => setLookingSlotIdx(null), 1600);
+    lookTimeoutRef.current = window.setTimeout(() => setLookingSlotIdx(null), 1800);
   };
 
   const handleResetFormation = () => {
@@ -349,6 +498,7 @@ export function LineupScreen({
       y: DEFAULT_LINEUP[idx]?.y ?? 0.5,
     }));
     onChangeLineup(next);
+    next.forEach((slot) => spawnRinkBurst(slot.x, slot.y, '#38BDF8'));
   };
 
   const handleAnalyzeTactics = async () => {
@@ -422,22 +572,28 @@ export function LineupScreen({
         <div className="flex items-center gap-1.5">
           <button
             onClick={handleResetFormation}
-            className={`flex items-center gap-1 font-semibold bg-[#171C36] hover:bg-[#222B52] text-sky-100 border border-sky-400/35 rounded-sm cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`group flex items-center gap-1 font-semibold bg-[#171C36] hover:bg-[#222B52] text-sky-100 border border-sky-400/35 rounded-sm cursor-pointer whitespace-nowrap shrink-0 transition-transform active:scale-95 ${
               compact ? 'px-2 py-1 text-[10px]' : 'px-3 py-2 text-xs'
             }`}
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <RotateCcw className="w-3.5 h-3.5 transition-transform duration-300 group-hover:-rotate-180" />
             <span>Resetear</span>
           </button>
           <button
             onClick={handleAnalyzeTactics}
             disabled={reviewLoading || lineupPlayers.length !== 5}
-            className={`flex items-center gap-1 font-pixel bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 border-2 border-white cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`relative overflow-hidden flex items-center gap-1 font-pixel bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 border-2 border-white cursor-pointer whitespace-nowrap shrink-0 transition-transform active:translate-y-0.5 ${
               compact ? 'px-2 py-1 text-[9px]' : 'px-3.5 py-2 text-xs'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{reviewLoading ? 'EVALUANDO...' : 'ANALIZAR TÁCTICA'}</span>
+            {!reviewLoading && lineupPlayers.length === 5 && (
+              <span
+                aria-hidden="true"
+                className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+              />
+            )}
+            <Sparkles className="relative z-10 w-3.5 h-3.5" />
+            <span className="relative z-10">{reviewLoading ? 'EVALUANDO...' : 'ANALIZAR TÁCTICA'}</span>
           </button>
         </div>
       </div>
@@ -446,7 +602,7 @@ export function LineupScreen({
       <div className={`flex-1 grid grid-cols-12 overflow-hidden ${compact ? 'gap-2 pt-1.5' : 'gap-3 sm:gap-4 pt-2.5'}`}>
         {/* Half-Rink Interactive Board */}
         <div className="col-span-7 flex flex-col gap-2 min-h-0 overflow-y-auto">
-          <div className="relative w-full aspect-[14/9] max-h-[68vh] bg-[#071324] border-2 border-sky-400/35 rounded-sm overflow-hidden shadow-lg shrink-0">
+          <div className="relative w-full aspect-[14/9] max-h-[68vh] bg-[#071324] border-2 border-sky-400/45 rounded-sm overflow-hidden shadow-[0_0_24px_rgba(56,189,248,0.18)] shrink-0">
             <canvas
               ref={canvasRef}
               onPointerDown={handlePointerDown}
@@ -459,14 +615,14 @@ export function LineupScreen({
 
           {/* Gemini Decision 2 Tactical Analysis Panel */}
           {reviewError && (
-            <div className="flex items-center gap-2 p-3 bg-rose-950/70 border border-rose-400/50 text-rose-200 text-xs rounded-sm">
+            <div className="animate-modal-pop flex items-center gap-2 p-3 bg-rose-950/70 border border-rose-400/50 text-rose-200 text-xs rounded-sm">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{reviewError}</span>
             </div>
           )}
 
           {reviewResult && (
-            <div className="bg-[#0F233C]/95 border border-sky-400/35 p-3.5 rounded-sm space-y-2">
+            <div className="animate-modal-pop bg-[#0F233C]/95 border border-sky-400/35 p-3.5 rounded-sm space-y-2 shadow-xl">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-pixel text-sky-300">
                   INFORME TÁCTICO · {STYLE_LABELS[reviewResult.tacticalStyle] ?? reviewResult.tacticalStyle}
@@ -519,37 +675,53 @@ export function LineupScreen({
             TITULARES (ELIGE PORTERO O CAMPO PARA CAMBIAR)
           </div>
           <div className="grid grid-cols-5 gap-1.5 mb-2.5 shrink-0">
-            {lineupPlayers.map(({ player }, idx) => (
-              <button
-                key={player.id}
-                onClick={() => {
-                  soundEngine.playClick();
-                  setActiveSwapSlot(idx);
-                  setLookingSlotIdx(idx);
-                }}
-                className={`flex flex-col items-center p-1.5 rounded-sm border transition-colors cursor-pointer ${
-                  activeSwapSlot === idx
-                    ? idx === 0
-                      ? 'bg-amber-500/25 border-amber-400'
-                      : 'bg-sky-500/20 border-sky-400'
-                    : idx === 0
-                      ? 'bg-[#171B24] border-amber-400/40 hover:border-amber-300'
-                      : 'bg-[#091526] border-sky-400/15 hover:border-sky-400/40'
-                }`}
-              >
-                <span
-                  className={`font-mono text-[8px] font-bold leading-none mb-0.5 ${
-                    idx === 0 ? 'text-amber-300' : 'text-sky-300/60'
+            {lineupPlayers.map(({ slot, player }, idx) => {
+              const isSlotActive = activeSwapSlot === idx;
+              return (
+                <button
+                  key={player.id}
+                  onClick={() => {
+                    soundEngine.playGreet();
+                    setActiveSwapSlot(idx);
+                    setLookingSlotIdx(idx);
+                    spawnRinkBurst(
+                      slot.x,
+                      slot.y,
+                      player.costume.auraColor || player.ability?.color || '#38BDF8',
+                    );
+                    if (lookTimeoutRef.current) window.clearTimeout(lookTimeoutRef.current);
+                    lookTimeoutRef.current = window.setTimeout(() => setLookingSlotIdx(null), 1600);
+                  }}
+                  className={`relative flex flex-col items-center p-1.5 rounded-sm border transition-all duration-150 cursor-pointer ${
+                    isSlotActive
+                      ? idx === 0
+                        ? 'bg-amber-500/25 border-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.45)] -translate-y-0.5 scale-[1.03]'
+                        : 'bg-sky-500/25 border-sky-300 shadow-[0_0_14px_rgba(56,189,248,0.45)] -translate-y-0.5 scale-[1.03]'
+                      : idx === 0
+                        ? 'bg-[#171B24] border-amber-400/40 hover:border-amber-300 hover:-translate-y-0.5'
+                        : 'bg-[#091526] border-sky-400/15 hover:border-sky-400/50 hover:-translate-y-0.5'
                   }`}
                 >
-                  {idx === 0 ? 'POR' : `J${idx}`}
-                </span>
-                <PixelAnimalCanvas player={player} size={40} animate={false} />
-                <span className="text-[9px] text-white truncate w-full text-center mt-0.5">
-                  {player.name}
-                </span>
-              </button>
-            ))}
+                  <span
+                    className={`font-mono text-[8px] font-bold leading-none mb-0.5 ${
+                      idx === 0 ? 'text-amber-300' : isSlotActive ? 'text-sky-200' : 'text-sky-300/60'
+                    }`}
+                  >
+                    {idx === 0 ? 'POR' : `J${idx}`}
+                  </span>
+                  <PixelAnimalCanvas
+                    player={player}
+                    size={42}
+                    animate={isSlotActive}
+                    action={isSlotActive ? (lookingSlotIdx === idx ? 'celebrate' : 'showcase') : 'idle'}
+                    abilityActive={isSlotActive}
+                  />
+                  <span className="text-[9px] text-white truncate w-full text-center mt-0.5">
+                    {player.name}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {selectedSlotPlayer && (
@@ -586,19 +758,28 @@ export function LineupScreen({
               .map((p) => {
                 const inTeam = lineupIds.has(p.id);
                 const meta = RARITY_META[p.rarity];
+                const isHoveredBench = hoveredBenchId === p.id && !inTeam;
                 return (
                   <button
                     key={p.id}
                     disabled={inTeam}
+                    onMouseEnter={() => setHoveredBenchId(p.id)}
+                    onMouseLeave={() => setHoveredBenchId((prev) => (prev === p.id ? null : prev))}
                     onClick={() => handleSwapPlayer(p.id)}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm border text-left transition-colors ${
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm border text-left transition-all duration-150 ${
                       inTeam
                         ? 'bg-[#081220]/70 border-sky-400/10 opacity-55 cursor-default'
-                        : 'bg-[#10243E] border-sky-400/20 hover:border-sky-400 cursor-pointer'
+                        : 'bg-[#10243E] border-sky-400/20 hover:border-sky-300 hover:bg-[#173257] hover:translate-x-0.5 cursor-pointer'
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <PixelAnimalCanvas player={p} size={compact ? 28 : 36} animate={false} />
+                      <PixelAnimalCanvas
+                        player={p}
+                        size={compact ? 28 : 36}
+                        animate={isHoveredBench}
+                        action={isHoveredBench ? 'showcase' : 'idle'}
+                        abilityActive={isHoveredBench}
+                      />
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-white truncate">
                           {p.name}{' '}

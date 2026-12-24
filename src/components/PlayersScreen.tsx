@@ -24,12 +24,15 @@ import {
   type HeroRoadMilestone,
 } from '../game/trophies';
 import type { AnimalPlayer, LineupSlot, Rarity } from '../types/game';
+import type { SpriteAction } from '../game/pixelSpriteEngine';
 import { PixelAnimalCanvas } from './PixelAnimalCanvas';
 import { MjolnirIcon } from './MjolnirIcon';
 import { AvengerRankCrest } from './AvengerRankCrest';
 import { HeroTrophyRoadModal } from './HeroTrophyRoadModal';
 import { soundEngine } from '../game/soundEngine';
 import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
+
+const INSPECT_POSE_CYCLE: SpriteAction[] = ['celebrate', 'shoot', 'look_at_user', 'showcase'];
 
 interface PlayersScreenProps {
   animals: AnimalPlayer[];
@@ -69,7 +72,12 @@ export function PlayersScreen({
   >('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [trophyRoadHeroId, setTrophyRoadHeroId] = useState<string | null>(null);
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [greetingActive, setGreetingActive] = useState(false);
+  const [inspectPoseIdx, setInspectPoseIdx] = useState(0);
+  const [poseBurstKey, setPoseBurstKey] = useState(0);
+  const [levelUpBurstKey, setLevelUpBurstKey] = useState(0);
+  const [levelUpCelebrating, setLevelUpCelebrating] = useState(false);
 
   const unlockedSet = useMemo(() => new Set(unlockedIds), [unlockedIds]);
   const newSet = useMemo(() => new Set(newUnlockedIds), [newUnlockedIds]);
@@ -133,12 +141,16 @@ export function PlayersScreen({
     }
     setSelectedId(player.id);
     setGreetingActive(false);
+    setInspectPoseIdx(0);
+    setPoseBurstKey(0);
   };
 
   const handleTapModalSprite = () => {
     soundEngine.playGreet();
+    setInspectPoseIdx((prev) => (prev + 1) % INSPECT_POSE_CYCLE.length);
+    setPoseBurstKey((k) => k + 1);
     setGreetingActive(true);
-    setTimeout(() => setGreetingActive(false), 1600);
+    window.setTimeout(() => setGreetingActive(false), 1650);
   };
 
   const selectedCost = selected
@@ -153,11 +165,18 @@ export function PlayersScreen({
     coins >= selectedCost.coins &&
     selectedPts >= selectedCost.points;
 
-  const renderPlayerCard = (player: AnimalPlayer) => {
+  const renderPlayerCard = (player: AnimalPlayer, idx: number) => {
     const isUnlocked = unlockedSet.has(player.id);
     const isNew = isUnlocked && newSet.has(player.id);
     const inLineup = lineupSet.has(player.id);
+    const isHovered = hoveredCardId === player.id;
+    const isLiveShowcase = isUnlocked && (inLineup || isHovered);
     const meta = RARITY_META[player.rarity];
+    const heroAura =
+      player.costume.auraColor ||
+      player.ability?.color ||
+      player.costume.suitAccent ||
+      meta.color;
     const pts = avengerPoints[player.id] ?? 0;
     const upCost = getUpgradeCost(player.level, player.isGoalkeeper);
     const canUpgrade =
@@ -191,7 +210,11 @@ export function PlayersScreen({
           : `${meta.color}77`;
 
     return (
-      <div key={player.id} className="flex flex-col">
+      <div
+        key={player.id}
+        style={{ animationDelay: `${Math.min(idx, 10) * 26}ms` }}
+        className="animate-stat-tile flex flex-col"
+      >
         {/* Ornate Per-Avenger Rank Frame crowning each unlocked Avenger (click to open Hero Trophy Road) */}
         {isUnlocked && (
           <button
@@ -213,11 +236,26 @@ export function PlayersScreen({
 
         <button
           onClick={() => handleOpenModal(player)}
-          style={{ borderColor: cardBorderColor }}
-          className={`group relative flex-1 flex flex-col items-center text-left rounded-sm border-2 transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer ${
+          onMouseEnter={() => setHoveredCardId(player.id)}
+          onMouseLeave={() => setHoveredCardId((prev) => (prev === player.id ? null : prev))}
+          style={{
+            borderColor: cardBorderColor,
+            boxShadow:
+              inLineup && !isMax && !canUpgrade
+                ? `0 0 18px ${heroAura}40`
+                : undefined,
+          }}
+          className={`group relative overflow-hidden flex-1 flex flex-col items-center text-left rounded-sm border-2 transition-transform duration-150 hover:-translate-y-1 hover:scale-[1.025] active:scale-[0.98] cursor-pointer ${
             compact ? 'p-1.5' : 'p-2.5'
           } ${cardSurfaceClass}`}
         >
+          {/* Holographic foil shimmer sweep for MAX, Legendario, Mitico, or active Titular Avengers */}
+          {isUnlocked && (isMax || inLineup || player.rarity === 'legendario' || player.rarity === 'mitico') && (
+            <span
+              aria-hidden="true"
+              className="animate-holo-sheen pointer-events-none absolute -inset-y-6 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/30 to-transparent"
+            />
+          )}
           {/* Top-Right Notification Badge: RED DOT (new Avenger, highest priority!) OR GREEN UP ARROW (can upgrade!) */}
           {isNew ? (
             <span
@@ -227,7 +265,7 @@ export function PlayersScreen({
           ) : canUpgrade ? (
             <span
               title="¡Listo para mejorar!"
-              className="absolute -top-2 -right-1.5 z-20 flex items-center justify-center w-5 h-5 rounded-full bg-emerald-400 text-slate-950 border-2 border-white shadow-[0_0_10px_rgba(52,211,153,0.9)] animate-bounce"
+              className="animate-badge-wobble absolute -top-2 -right-1.5 z-20 flex items-center justify-center w-5 h-5 rounded-full bg-emerald-400 text-slate-950 border-2 border-white shadow-[0_0_10px_rgba(52,211,153,0.9)]"
             >
               <ArrowUp className="w-3.5 h-3.5 stroke-[3]" />
             </span>
@@ -279,13 +317,25 @@ export function PlayersScreen({
           )}
         </div>
 
-        {/* Ultra-HD pixel sprite */}
-        <div className="relative my-0.5">
+        {/* Ultra-HD pixel sprite with glowing hero halo for selected lineup & hovered Avengers */}
+        <div className="relative my-0.5 flex items-center justify-center">
+          {isLiveShowcase && (
+            <span
+              aria-hidden="true"
+              className="animate-hero-halo pointer-events-none absolute -inset-1 rounded-full blur-md"
+              style={{
+                background: `radial-gradient(circle, ${heroAura}66 0%, transparent 72%)`,
+              }}
+            />
+          )}
           <PixelAnimalCanvas
             player={player}
             size={compact ? 56 : 86}
             animate={isUnlocked}
+            action={isLiveShowcase ? 'showcase' : 'idle'}
+            abilityActive={isLiveShowcase}
             locked={!isUnlocked}
+            className="relative z-10"
           />
         </div>
 
@@ -419,12 +469,16 @@ export function PlayersScreen({
             soundEngine.playClick();
             onGoToShop();
           }}
-          className={`flex items-center gap-1.5 font-pixel bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-white transition-transform active:translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`relative overflow-hidden flex items-center gap-1.5 font-pixel bg-amber-400 hover:bg-amber-300 text-slate-950 border-2 border-white transition-transform active:translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer ${
             compact ? 'px-2 py-1 text-[9px]' : 'px-3.5 py-2 text-xs'
           }`}
         >
-          <ShoppingBag className={compact ? 'w-3 h-3' : 'w-4 h-4'} />
-          <span>IR A LA TIENDA</span>
+          <span
+            aria-hidden="true"
+            className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/50 to-transparent"
+          />
+          <ShoppingBag className={`relative z-10 ${compact ? 'w-3 h-3' : 'w-4 h-4'}`} />
+          <span className="relative z-10">IR A LA TIENDA</span>
         </button>
       </div>
 
@@ -583,7 +637,7 @@ export function PlayersScreen({
                   ? '#FACC15'
                   : RARITY_META[selected.rarity].color,
             }}
-            className={`relative w-full max-w-2xl bg-gradient-to-br from-[#161933] to-[#0D1326] border-2 rounded-sm shadow-2xl max-h-[94vh] overflow-y-auto ${
+            className={`animate-modal-pop relative w-full max-w-2xl bg-gradient-to-br from-[#161933] to-[#0D1326] border-2 rounded-sm shadow-2xl max-h-[94vh] overflow-y-auto ${
               compact ? 'p-3' : 'p-5 sm:p-6'
             }`}
           >
@@ -599,83 +653,180 @@ export function PlayersScreen({
             </button>
 
             <div className="grid grid-cols-12 gap-3 sm:gap-5 items-center">
-              {/* Left: Live animated HD pixel sprite + Level / Fixed GK Badge */}
-              <div
-                className={`col-span-5 flex flex-col items-center justify-center border rounded-sm p-3 relative ${
-                  !selected.isGoalkeeper && selected.level >= MAX_CHARACTER_LEVEL
-                    ? 'bg-gradient-to-b from-amber-500/30 via-yellow-500/15 to-[#0B0F21] border-yellow-400'
-                    : 'bg-[#0B0F21] border-slate-500/25'
-                }`}
-              >
-                {/* Avenger Rank Crest above sprite inside inspect modal */}
-                {unlockedSet.has(selected.id) && (
-                  <div className="w-full max-w-[165px] mb-1.5">
-                    <AvengerRankCrest
-                      trophies={heroTrophies[selected.id] ?? 0}
-                      size={compact ? 'xs' : 'sm'}
-                      hasClaimable={
-                        countUnclaimedHeroRewards(
-                          selected.id,
-                          heroTrophies[selected.id] ?? 0,
-                          claimedHeroRewards[selected.id] ?? [],
-                        ) > 0
-                      }
-                    />
-                  </div>
-                )}
+              {/* Left: Live animated HD pixel sprite + Hero Showcase Stage */}
+              {(() => {
+                const selectedUnlocked = unlockedSet.has(selected.id);
+                const stageAura =
+                  selected.costume.auraColor ||
+                  selected.ability?.color ||
+                  selected.costume.suitAccent ||
+                  RARITY_META[selected.rarity].color;
+                const activeModalPose: SpriteAction = levelUpCelebrating
+                  ? 'celebrate'
+                  : greetingActive
+                    ? INSPECT_POSE_CYCLE[inspectPoseIdx] ?? 'celebrate'
+                    : selectedUnlocked
+                      ? 'showcase'
+                      : 'idle';
 
-                <div className="text-[10px] font-mono text-slate-300 mb-1 text-center">
-                  <span style={{ color: RARITY_META[selected.rarity].color }} className="font-bold">
-                    {RARITY_META[selected.rarity].shortLabel}
-                  </span>{' '}
-                  ·{' '}
-                  {selected.isGoalkeeper ? (
-                    <span className="text-amber-300 font-bold">STATS FIJAS</span>
-                  ) : (
-                    <span
-                      className={
-                        selected.level >= MAX_CHARACTER_LEVEL
-                          ? 'text-yellow-300 font-bold'
-                          : 'text-emerald-300 font-bold'
-                      }
+                return (
+                  <div
+                    className={`col-span-5 flex flex-col items-center justify-center border rounded-sm p-3 relative overflow-hidden ${
+                      !selected.isGoalkeeper && selected.level >= MAX_CHARACTER_LEVEL
+                        ? 'bg-gradient-to-b from-amber-500/30 via-yellow-500/15 to-[#0B0F21] border-yellow-400'
+                        : 'bg-[#0B0F21] border-slate-500/25'
+                    }`}
+                  >
+                    {/* Ambient rotating hero rarity spotlight & rising energy sparks */}
+                    {selectedUnlocked && (
+                      <>
+                        <div
+                          aria-hidden="true"
+                          className="animate-victory-rays pointer-events-none absolute -inset-12 opacity-22"
+                          style={{
+                            background: `repeating-conic-gradient(from 0deg, ${stageAura}77 0deg 14deg, transparent 14deg 30deg)`,
+                          }}
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="animate-hero-halo pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 w-32 h-10 rounded-full blur-md"
+                          style={{
+                            background: `radial-gradient(ellipse, ${stageAura}99 0%, transparent 72%)`,
+                          }}
+                        />
+                        {[0, 1, 2, 3].map((spIdx) => (
+                          <span
+                            key={`stage-sp-${spIdx}`}
+                            aria-hidden="true"
+                            className="animate-hero-spark pointer-events-none absolute bottom-12 w-1.5 h-1.5 rounded-full"
+                            style={{
+                              left: `${24 + spIdx * 17}%`,
+                              backgroundColor: spIdx % 2 === 0 ? stageAura : '#FFFFFF',
+                              boxShadow: `0 0 8px ${stageAura}`,
+                              animationDelay: `${spIdx * 0.42}s`,
+                              animationDuration: `${1.5 + (spIdx % 2) * 0.35}s`,
+                            }}
+                          />
+                        ))}
+                      </>
+                    )}
+
+                    {/* Avenger Rank Crest above sprite inside inspect modal */}
+                    {selectedUnlocked && (
+                      <div className="relative z-10 w-full max-w-[165px] mb-1.5">
+                        <AvengerRankCrest
+                          trophies={heroTrophies[selected.id] ?? 0}
+                          size={compact ? 'xs' : 'sm'}
+                          hasClaimable={
+                            countUnclaimedHeroRewards(
+                              selected.id,
+                              heroTrophies[selected.id] ?? 0,
+                              claimedHeroRewards[selected.id] ?? [],
+                            ) > 0
+                          }
+                        />
+                      </div>
+                    )}
+
+                    <div className="relative z-10 text-[10px] font-mono text-slate-300 mb-1 text-center">
+                      <span style={{ color: RARITY_META[selected.rarity].color }} className="font-bold">
+                        {RARITY_META[selected.rarity].shortLabel}
+                      </span>{' '}
+                      ·{' '}
+                      {selected.isGoalkeeper ? (
+                        <span className="text-amber-300 font-bold">STATS FIJAS</span>
+                      ) : (
+                        <span
+                          className={
+                            selected.level >= MAX_CHARACTER_LEVEL
+                              ? 'text-yellow-300 font-bold'
+                              : 'text-emerald-300 font-bold'
+                          }
+                        >
+                          {selected.level >= MAX_CHARACTER_LEVEL
+                            ? 'NIVEL MAX'
+                            : `NIVEL ${selected.level}/${MAX_CHARACTER_LEVEL}`}
+                        </span>
+                      )}
+                    </div>
+
+                    {levelUpCelebrating && levelUpBurstKey > 0 && (
+                      <>
+                        <div
+                          key={`lv-rays-${levelUpBurstKey}`}
+                          aria-hidden="true"
+                          className="animate-victory-rays pointer-events-none absolute -inset-10 opacity-45"
+                          style={{
+                            background:
+                              'repeating-conic-gradient(from 0deg, rgba(250,204,21,0.7) 0deg 16deg, transparent 16deg 32deg)',
+                          }}
+                        />
+                        <span
+                          key={`lv-ring-${levelUpBurstKey}`}
+                          aria-hidden="true"
+                          className="animate-levelup-ring pointer-events-none absolute inset-6 rounded-full border-4 border-yellow-300 z-20"
+                        />
+                        <div
+                          key={`lv-tag-${levelUpBurstKey}`}
+                          className="animate-levelup-tag pointer-events-none absolute top-7 px-2.5 py-1 bg-yellow-300 text-slate-950 border-2 border-white font-pixel text-[9px] sm:text-[10px] rounded-sm shadow-lg z-30 whitespace-nowrap"
+                        >
+                          ¡NIVEL {selected.level}!
+                        </div>
+                      </>
+                    )}
+
+                    {/* Pose tap shockwave ring */}
+                    {poseBurstKey > 0 && greetingActive && !levelUpCelebrating && (
+                      <span
+                        key={`pose-ring-${poseBurstKey}`}
+                        aria-hidden="true"
+                        style={{ borderColor: stageAura }}
+                        className="animate-levelup-ring pointer-events-none absolute inset-8 rounded-full border-4 z-20"
+                      />
+                    )}
+
+                    {greetingActive && !levelUpCelebrating && (
+                      <div
+                        key={`quip-${poseBurstKey}`}
+                        className="animate-hero-quip pointer-events-none absolute top-9 px-2.5 py-0.5 bg-white text-slate-950 border border-slate-900 font-pixel text-[9px] rounded-sm shadow-md z-30 whitespace-nowrap"
+                      >
+                        {selected.animation.greeting}
+                      </div>
+                    )}
+
+                    <button
+                      onClick={handleTapModalSprite}
+                      title="Toca para cambiar de pose"
+                      className="relative z-10 cursor-pointer rounded-sm transition-transform hover:scale-105 active:scale-95"
                     >
-                      {selected.level >= MAX_CHARACTER_LEVEL
-                        ? 'NIVEL MAX'
-                        : `NIVEL ${selected.level}/${MAX_CHARACTER_LEVEL}`}
-                    </span>
-                  )}
-                </div>
+                      <PixelAnimalCanvas
+                        player={selected}
+                        size={compact ? 104 : 152}
+                        animate
+                        action={activeModalPose}
+                        abilityActive={selectedUnlocked}
+                        locked={!selectedUnlocked}
+                      />
+                    </button>
 
-                {greetingActive && (
-                  <div className="absolute top-8 px-2 py-0.5 bg-white text-slate-950 font-pixel text-[9px] rounded-sm shadow-md z-10">
-                    {selected.animation.greeting}
+                    {selectedUnlocked && (
+                      <div className="relative z-10 font-mono text-[8px] text-sky-200/70 tracking-wider mt-0.5">
+                        TOCA PARA POSE
+                      </div>
+                    )}
+
+                    {/* Avenger Points pill (only for upgradeable outfield Avengers) */}
+                    {!selected.isGoalkeeper && (
+                      <div className="relative z-10 mt-1.5 flex items-center gap-1.5 bg-[#151B36] border border-sky-400/35 px-2.5 py-1 rounded-sm">
+                        <MjolnirIcon size={15} />
+                        <span className="font-mono text-xs font-bold text-sky-300 tabular-nums">
+                          {selectedPts} pts
+                        </span>
+                      </div>
+                    )}
                   </div>
-                )}
-
-                <button
-                  onClick={handleTapModalSprite}
-                  title="Toca para saludar"
-                  className="cursor-pointer rounded-sm"
-                >
-                  <PixelAnimalCanvas
-                    player={selected}
-                    size={compact ? 104 : 152}
-                    animate
-                    action={greetingActive ? 'look_at_user' : 'idle'}
-                    locked={!unlockedSet.has(selected.id)}
-                  />
-                </button>
-
-                {/* Avenger Points pill (only for upgradeable outfield Avengers) */}
-                {!selected.isGoalkeeper && (
-                  <div className="mt-1.5 flex items-center gap-1.5 bg-[#151B36] border border-sky-400/35 px-2.5 py-1 rounded-sm">
-                    <MjolnirIcon size={15} />
-                    <span className="font-mono text-xs font-bold text-sky-300 tabular-nums">
-                      {selectedPts} pts
-                    </span>
-                  </div>
-                )}
-              </div>
+                );
+              })()}
 
               {/* Right: Stats, Rarity Ability, Upgrade Button & Lineup Button */}
               <div className="col-span-7 flex flex-col gap-2.5">
@@ -740,11 +891,16 @@ export function PlayersScreen({
                             <span className="text-slate-400"> / 100</span>
                           </span>
                         </div>
-                        <div className="w-full h-2 bg-[#080C1A] border border-slate-600/35 overflow-hidden">
+                        <div className="relative w-full h-2 bg-[#080C1A] border border-slate-600/35 overflow-hidden">
                           <div
-                            className="h-full transition-all duration-300"
+                            className="relative h-full overflow-hidden transition-all duration-300"
                             style={{ width: `${value}%`, backgroundColor: color }}
-                          />
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="animate-progress-glint pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                            />
+                          </div>
                         </div>
                       </div>
                     );
@@ -813,23 +969,34 @@ export function PlayersScreen({
                               if (!canUpgradeSelected) return;
                               soundEngine.playAbility();
                               onUpgradeCharacter(selected.id);
+                              setLevelUpBurstKey((k) => k + 1);
+                              setLevelUpCelebrating(true);
                               setGreetingActive(true);
-                              setTimeout(() => setGreetingActive(false), 1200);
+                              window.setTimeout(() => {
+                                setLevelUpCelebrating(false);
+                                setGreetingActive(false);
+                              }, 1550);
                             }}
                             disabled={!canUpgradeSelected}
-                            className={`w-full flex items-center justify-center flex-wrap gap-2 py-2 px-3 font-pixel text-[10px] sm:text-xs border-2 transition-colors ${
+                            className={`relative overflow-hidden w-full flex items-center justify-center flex-wrap gap-2 py-2 px-3 font-pixel text-[10px] sm:text-xs border-2 transition-transform active:translate-y-0.5 ${
                               canUpgradeSelected
                                 ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-white cursor-pointer'
                                 : 'bg-slate-800/90 text-slate-400 border-slate-700 cursor-not-allowed'
                             }`}
                           >
-                            <ArrowUpCircle className="w-4 h-4 shrink-0" />
-                            <span>MEJORAR A NV {selected.level + 1}</span>
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
+                            {canUpgradeSelected && (
+                              <span
+                                aria-hidden="true"
+                                className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+                              />
+                            )}
+                            <ArrowUpCircle className="relative z-10 w-4 h-4 shrink-0" />
+                            <span className="relative z-10">MEJORAR A NV {selected.level + 1}</span>
+                            <span className="relative z-10 inline-flex items-center gap-1 font-mono text-[11px] font-bold">
                               <Coins className="w-3 h-3" />
                               {selectedCost.coins}
                             </span>
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
+                            <span className="relative z-10 inline-flex items-center gap-1 font-mono text-[11px] font-bold">
                               <MjolnirIcon size={13} />
                               {selectedPts}/{selectedCost.points}
                             </span>

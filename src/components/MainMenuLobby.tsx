@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
@@ -34,6 +34,7 @@ import type {
 } from '../types/game';
 import { PixelAnimalCanvas } from './PixelAnimalCanvas';
 import { PlayerAvatarBadge } from './PlayerAvatarBadge';
+import type { SpriteAction } from '../game/pixelSpriteEngine';
 import arenaBackdropUrl from '../assets/images/main_menu_ice_arena_1798041524002.jpg';
 
 interface MainMenuLobbyProps {
@@ -107,7 +108,72 @@ export function MainMenuLobby({
   const [playMode, setPlayMode] = useState<LobbyPlayMode>('ai');
   const [difficultyPickerOpen, setDifficultyPickerOpen] = useState(false);
   const [featuredSlotIdx, setFeaturedSlotIdx] = useState<number | null>(null);
+  const [celebratingHeroId, setCelebratingHeroId] = useState<string | null>(null);
+  const [captainBurstKey, setCaptainBurstKey] = useState(0);
+  const [hoveredHeroId, setHoveredHeroId] = useState<string | null>(null);
+  const [autoSpot, setAutoSpot] = useState<{
+    heroId: string;
+    action: SpriteAction;
+    quip: string;
+    tick: number;
+  } | null>(null);
   const [backdropLoaded, setBackdropLoaded] = useState(true);
+
+  const iceMotes = useMemo(
+    () => [
+      { left: '12%', bottom: '18%', size: 4, dur: '5.4s', delay: '0s', drift: '22px' },
+      { left: '24%', bottom: '26%', size: 3, dur: '6.2s', delay: '1.1s', drift: '-18px' },
+      { left: '36%', bottom: '16%', size: 5, dur: '4.9s', delay: '0.5s', drift: '28px' },
+      { left: '49%', bottom: '22%', size: 3, dur: '5.8s', delay: '2.2s', drift: '-14px' },
+      { left: '58%', bottom: '15%', size: 4, dur: '4.6s', delay: '1.7s', drift: '24px' },
+      { left: '70%', bottom: '24%', size: 5, dur: '6.0s', delay: '0.8s', drift: '-22px' },
+      { left: '81%', bottom: '19%', size: 3, dur: '5.1s', delay: '2.7s', drift: '16px' },
+      { left: '89%', bottom: '28%', size: 4, dur: '6.5s', delay: '1.4s', drift: '-20px' },
+    ],
+    [],
+  );
+
+  // Autonomous Brawl-Stars-style choreography: every 3.2s one of your 5 selected Avengers
+  // performs a signature action (power flex, slapshot, cheer, or wave) with aura burst & quip!
+  useEffect(() => {
+    if (playerTeam.length === 0) return;
+    let step = 0;
+    const actions: SpriteAction[] = ['celebrate', 'shoot', 'look_at_user', 'showcase'];
+    let clearTimer: number | null = null;
+
+    const runSpot = () => {
+      const hero = playerTeam[step % playerTeam.length];
+      if (!hero) return;
+      const act = actions[step % actions.length];
+      const quip =
+        act === 'shoot' && hero.ability
+          ? `¡${hero.ability.name}!`
+          : hero.animation.greeting;
+      step += 1;
+      setAutoSpot({ heroId: hero.id, action: act, quip, tick: step });
+      if (clearTimer) window.clearTimeout(clearTimer);
+      clearTimer = window.setTimeout(() => {
+        setAutoSpot((cur) => (cur && cur.tick === step ? null : cur));
+      }, 2100);
+    };
+
+    const startTimer = window.setTimeout(runSpot, 1400);
+    const interval = window.setInterval(runSpot, 3400);
+    return () => {
+      window.clearTimeout(startTimer);
+      window.clearInterval(interval);
+      if (clearTimer) window.clearTimeout(clearTimer);
+    };
+  }, [playerTeam]);
+
+  const triggerCaptainSpotlight = (origIdx: number, heroId: string) => {
+    setFeaturedSlotIdx(origIdx);
+    setCelebratingHeroId(heroId);
+    setCaptainBurstKey((k) => k + 1);
+    window.setTimeout(() => {
+      setCelebratingHeroId((curr) => (curr === heroId ? null : curr));
+    }, 1450);
+  };
 
   const prevStep = Math.floor(globalTrophies / GLOBAL_ROAD_STEP) * GLOBAL_ROAD_STEP;
   const trophyStepPct = Math.min(
@@ -233,11 +299,49 @@ export function MainMenuLobby({
               'radial-gradient(ellipse 68% 48% at 50% 62%, rgba(224,244,255,0.12) 0%, rgba(5,12,24,0.42) 100%)',
           }}
         />
+
+        {/* Animated Stadium Rafter Searchlight Beams (compositor-only transforms) */}
+        <div className="absolute inset-0 pointer-events-none overflow-hidden">
+          <div
+            className="animate-stadium-beam absolute -top-24 left-[18%] w-[26vw] max-w-[340px] h-[115%] origin-top"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(125,211,252,0.34) 0%, rgba(56,189,248,0.09) 46%, rgba(56,189,248,0) 100%)',
+              clipPath: 'polygon(40% 0%, 60% 0%, 100% 100%, 0% 100%)',
+            }}
+          />
+          <div
+            className="animate-stadium-beam-alt absolute -top-24 right-[16%] w-[26vw] max-w-[340px] h-[115%] origin-top"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(250,204,21,0.24) 0%, rgba(186,230,253,0.08) 46%, rgba(56,189,248,0) 100%)',
+              clipPath: 'polygon(40% 0%, 60% 0%, 100% 100%, 0% 100%)',
+            }}
+          />
+          {/* Drifting Frost / Ice Crystal Sparkles rising from center ice */}
+          {iceMotes.map((m, idx) => (
+            <span
+              key={idx}
+              className="animate-ice-drift absolute rounded-xs bg-sky-100/85 shadow-[0_0_8px_rgba(186,230,253,0.9)]"
+              style={
+                {
+                  left: m.left,
+                  bottom: m.bottom,
+                  width: compact ? Math.max(2, m.size - 1) : m.size,
+                  height: compact ? Math.max(2, m.size - 1) : m.size,
+                  animationDelay: m.delay,
+                  '--drift-dur': m.dur,
+                  '--drift-x': m.drift,
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
       </div>
 
       {/* ==================== TOP ARCADE HUD BAR ==================== */}
       <header
-        className={`relative z-20 flex items-center justify-between ${
+        className={`animate-top-hud-drop relative z-20 flex items-center justify-between ${
           compact ? 'gap-2 px-3 pt-1.5' : 'items-start gap-3 px-4 sm:px-6 pt-3 sm:pt-4'
         }`}
         style={
@@ -359,16 +463,21 @@ export function MainMenuLobby({
               </div>
 
               <div
-                className={`w-full bg-[#060D1A] border border-[#24385A] overflow-hidden ${
+                className={`relative w-full bg-[#060D1A] border border-[#24385A] overflow-hidden ${
                   compact ? 'mt-0.5 h-1.5' : 'mt-1 h-2'
                 }`}
               >
                 <div
-                  className="h-full bg-[#F59E0B] transition-all duration-300"
+                  className="relative h-full bg-gradient-to-r from-[#F59E0B] via-[#FDE047] to-[#F59E0B] transition-all duration-300 overflow-hidden"
                   style={{
                     width: `${unclaimedGlobalCount > 0 ? 100 : Math.max(6, trophyStepPct)}%`,
                   }}
-                />
+                >
+                  <span
+                    aria-hidden="true"
+                    className="animate-progress-glint pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/65 to-transparent"
+                  />
+                </div>
               </div>
 
               {!compact && (
@@ -485,13 +594,13 @@ export function MainMenuLobby({
 
       {/* ==================== CENTER-TOP STADIUM JUMBOTRON TITLE MARK (DESKTOP / IPAD) ==================== */}
       {!compact && (
-        <div className="pointer-events-none absolute inset-x-0 top-16 sm:top-18 z-10 flex flex-col items-center">
+        <div className="animate-top-hud-drop pointer-events-none absolute inset-x-0 top-16 sm:top-18 z-10 flex flex-col items-center">
           <div className="flex items-center gap-2 sm:gap-3">
             <img
               src="/assets/aistudio/7950A517-ECA3-425F-A272-8E16FB0A730C_7412b41e.jpeg"
               alt="Escudo Avengers Hockey"
               draggable={false}
-              className="w-10 h-10 sm:w-12 sm:h-12 border-2 border-[#040914] shadow-[0_4px_0_#040914] object-cover shrink-0"
+              className="animate-float-gentle w-10 h-10 sm:w-12 sm:h-12 border-2 border-[#040914] shadow-[0_4px_0_#040914] object-cover shrink-0"
             />
             <h1
               className="font-pixel tracking-tight leading-none text-white text-2xl sm:text-4xl lg:text-[42px] [text-wrap:balance]"
@@ -525,14 +634,15 @@ export function MainMenuLobby({
             soundEngine.playClick();
             onNavigate('PLAYERS');
           }}
-          className={`relative group flex items-center bg-[#101C33] hover:bg-[#192B4D] text-white border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_3px_0_#040914] active:translate-y-0.5 active:shadow-[0_1px_0_#040914] transition-transform cursor-pointer ${
+          style={{ animationDelay: '30ms' }}
+          className={`animate-dock-slide relative group flex items-center bg-[#101C33] hover:bg-[#192B4D] hover:translate-x-1 text-white border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_3px_0_#040914] active:translate-y-0.5 active:shadow-[0_1px_0_#040914] transition-transform cursor-pointer ${
             compact
               ? 'gap-1.5 px-1.5 py-1 min-w-[82px]'
               : 'gap-2.5 px-3.5 py-2.5 min-w-[132px] sm:min-w-[144px]'
           }`}
         >
           <div
-            className={`flex items-center justify-center bg-[#DC2626] text-white border border-[#040914] shrink-0 ${
+            className={`flex items-center justify-center bg-[#DC2626] text-white border border-[#040914] shrink-0 transition-transform group-hover:scale-110 group-hover:-rotate-6 ${
               compact ? 'w-5 h-5' : 'w-9 h-9 border-2'
             }`}
           >
@@ -551,7 +661,7 @@ export function MainMenuLobby({
           {hasNewAvengers && (
             <span
               title="Nuevo Vengador desbloqueado"
-              className={`absolute -top-1.5 -right-1.5 bg-[#EF4444] text-white border border-[#040914] font-pixel leading-none ${
+              className={`animate-badge-wobble absolute -top-1.5 -right-1.5 bg-[#EF4444] text-white border border-[#040914] font-pixel leading-none ${
                 compact ? 'px-1 py-0.5 text-[6px]' : 'px-1.5 py-0.5 text-[7px] border-2'
               }`}
             >
@@ -561,7 +671,7 @@ export function MainMenuLobby({
           {!hasNewAvengers && unclaimedAnyHeroCount > 0 && (
             <span
               title="Recompensas de Camino de Trofeos de Vengador listas"
-              className={`absolute -top-1.5 -right-1.5 bg-[#FACC15] text-[#07101E] border border-[#040914] font-pixel leading-none flex items-center gap-0.5 ${
+              className={`animate-badge-wobble absolute -top-1.5 -right-1.5 bg-[#FACC15] text-[#07101E] border border-[#040914] font-pixel leading-none flex items-center gap-0.5 ${
                 compact ? 'px-1 py-0.5 text-[6px]' : 'px-1.5 py-0.5 text-[7px] border-2'
               }`}
             >
@@ -572,7 +682,7 @@ export function MainMenuLobby({
           {!hasNewAvengers && unclaimedAnyHeroCount === 0 && hasUpgradeableAvenger && (
             <span
               title="Tienes un Vengador listo para mejorar"
-              className={`absolute -top-1.5 -right-1.5 flex items-center justify-center bg-[#10B981] text-[#051018] border border-[#040914] ${
+              className={`animate-bounce absolute -top-1.5 -right-1.5 flex items-center justify-center bg-[#10B981] text-[#051018] border border-[#040914] ${
                 compact ? 'w-4 h-4' : 'w-5 h-5 border-2'
               }`}
             >
@@ -588,14 +698,15 @@ export function MainMenuLobby({
             soundEngine.playClick();
             onNavigate('LINEUP');
           }}
-          className={`relative group flex items-center bg-[#101C33] hover:bg-[#192B4D] text-white border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_3px_0_#040914] active:translate-y-0.5 active:shadow-[0_1px_0_#040914] transition-transform cursor-pointer ${
+          style={{ animationDelay: '80ms' }}
+          className={`animate-dock-slide relative group flex items-center bg-[#101C33] hover:bg-[#192B4D] hover:translate-x-1 text-white border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_3px_0_#040914] active:translate-y-0.5 active:shadow-[0_1px_0_#040914] transition-transform cursor-pointer ${
             compact
               ? 'gap-1.5 px-1.5 py-1 min-w-[82px]'
               : 'gap-2.5 px-3.5 py-2.5 min-w-[132px] sm:min-w-[144px]'
           }`}
         >
           <div
-            className={`flex items-center justify-center bg-[#0284C7] text-white border border-[#040914] shrink-0 ${
+            className={`flex items-center justify-center bg-[#0284C7] text-white border border-[#040914] shrink-0 transition-transform group-hover:scale-110 group-hover:rotate-6 ${
               compact ? 'w-5 h-5' : 'w-9 h-9 border-2'
             }`}
           >
@@ -620,14 +731,15 @@ export function MainMenuLobby({
             soundEngine.playClick();
             onNavigate('SHOP');
           }}
-          className={`relative group flex items-center bg-[#101C33] hover:bg-[#192B4D] text-white border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_3px_0_#040914] active:translate-y-0.5 active:shadow-[0_1px_0_#040914] transition-transform cursor-pointer ${
+          style={{ animationDelay: '130ms' }}
+          className={`animate-dock-slide relative group flex items-center bg-[#101C33] hover:bg-[#192B4D] hover:translate-x-1 text-white border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_3px_0_#040914] active:translate-y-0.5 active:shadow-[0_1px_0_#040914] transition-transform cursor-pointer ${
             compact
               ? 'gap-1.5 px-1.5 py-1 min-w-[82px]'
               : 'gap-2.5 px-3.5 py-2.5 min-w-[132px] sm:min-w-[144px]'
           }`}
         >
           <div
-            className={`flex items-center justify-center bg-[#F59E0B] text-[#08101E] border border-[#040914] shrink-0 ${
+            className={`flex items-center justify-center bg-[#F59E0B] text-[#08101E] border border-[#040914] shrink-0 transition-transform group-hover:scale-110 group-hover:-rotate-6 ${
               compact ? 'w-5 h-5' : 'w-9 h-9 border-2'
             }`}
           >
@@ -646,7 +758,7 @@ export function MainMenuLobby({
           {!dailyFreeClaimed && (
             <span
               title="Regalo diario gratuito disponible"
-              className={`absolute -top-1.5 -right-1.5 bg-[#10B981] text-[#051018] border border-[#040914] font-pixel leading-none ${
+              className={`animate-badge-wobble absolute -top-1.5 -right-1.5 bg-[#10B981] text-[#051018] border border-[#040914] font-pixel leading-none ${
                 compact ? 'px-1 py-0.5 text-[6px]' : 'px-1.5 py-0.5 text-[7px] border-2'
               }`}
             >
@@ -662,19 +774,20 @@ export function MainMenuLobby({
             soundEngine.playClick();
             onOpenFriends();
           }}
+          style={{ animationDelay: '180ms' }}
           title={
             authMode === 'google'
               ? 'Lista de amigos y solicitudes por #ID'
               : 'Amigos (solo para cuentas de Google)'
           }
-          className={`relative group flex items-center bg-[#101C33] hover:bg-[#192B4D] text-white border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_3px_0_#040914] active:translate-y-0.5 active:shadow-[0_1px_0_#040914] transition-transform cursor-pointer ${
+          className={`animate-dock-slide relative group flex items-center bg-[#101C33] hover:bg-[#192B4D] hover:translate-x-1 text-white border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.14),0_3px_0_#040914] active:translate-y-0.5 active:shadow-[0_1px_0_#040914] transition-transform cursor-pointer ${
             compact
               ? 'gap-1.5 px-1.5 py-1 min-w-[82px]'
               : 'gap-2.5 px-3.5 py-2.5 min-w-[132px] sm:min-w-[144px]'
           }`}
         >
           <div
-            className={`flex items-center justify-center border border-[#040914] shrink-0 ${
+            className={`flex items-center justify-center border border-[#040914] shrink-0 transition-transform group-hover:scale-110 group-hover:rotate-6 ${
               authMode === 'google'
                 ? 'bg-[#10B981] text-[#051018]'
                 : 'bg-[#334155] text-slate-300'
@@ -699,7 +812,7 @@ export function MainMenuLobby({
           {authMode === 'google' && pendingFriendRequestsCount > 0 && (
             <span
               title={`${pendingFriendRequestsCount} solicitud(es) de amistad pendiente(s)`}
-              className={`absolute -top-1.5 -right-1.5 bg-[#EF4444] text-white border border-[#040914] font-pixel leading-none ${
+              className={`animate-badge-wobble absolute -top-1.5 -right-1.5 bg-[#EF4444] text-white border border-[#040914] font-pixel leading-none ${
                 compact ? 'px-1 py-0.5 text-[6px]' : 'px-1.5 py-0.5 text-[8px] border-2'
               }`}
             >
@@ -722,7 +835,7 @@ export function MainMenuLobby({
             compact ? 'gap-2.5 max-w-xl' : 'gap-2 md:gap-4 max-w-4xl'
           }`}
         >
-          {iceStageFormation.map(({ player, origIdx, tier, facing }) => {
+          {iceStageFormation.map(({ player, origIdx, tier, facing }, stageIdx) => {
             const isCaptain = tier === 'captain';
             const isWing = tier === 'wing';
             const isMaxed = !player.isGoalkeeper && player.level >= MAX_CHARACTER_LEVEL;
@@ -750,44 +863,145 @@ export function MainMenuLobby({
                   ? 'z-10 -translate-y-3.5'
                   : 'z-10 -translate-y-9';
 
+            const isCelebrating = celebratingHeroId === player.id;
+            const isHovered = hoveredHeroId === player.id;
+            const isAutoSpotted = autoSpot?.heroId === player.id && !isCelebrating;
+            const rarityColor = RARITY_META[player.rarity].color;
+            const auraColor =
+              player.costume.auraColor || player.ability?.color || rarityColor;
+
+            const liveAction: SpriteAction = isCelebrating
+              ? 'celebrate'
+              : isHovered
+                ? 'showcase'
+                : isAutoSpotted && autoSpot
+                  ? autoSpot.action
+                  : isCaptain
+                    ? 'showcase'
+                    : 'idle';
+            const showPowerAura =
+              isCelebrating || isHovered || isAutoSpotted || (isCaptain && isMaxed);
+
             return (
               <button
                 key={player.id}
                 type="button"
+                onMouseEnter={() => setHoveredHeroId(player.id)}
+                onMouseLeave={() => setHoveredHeroId((cur) => (cur === player.id ? null : cur))}
                 onClick={() => {
-                  soundEngine.playClick();
                   if (isCaptain) {
+                    soundEngine.playClick();
                     onNavigate('LINEUP');
                   } else {
-                    setFeaturedSlotIdx(origIdx);
+                    soundEngine.playAbility();
+                    triggerCaptainSpotlight(origIdx, player.id);
                   }
                 }}
+                style={{ animationDelay: `${stageIdx * 70}ms` }}
                 title={
                   isCaptain
                     ? `${player.name} — Pulsa para editar la alineación`
                     : `Destacar a ${player.name} en el centro del hielo`
                 }
-                className={`group pointer-events-auto relative flex flex-col items-center cursor-pointer transition-transform duration-150 hover:scale-[1.05] focus-visible:outline-2 focus-visible:outline-amber-300 ${depthOffsetClass}`}
+                className={`animate-hero-stage-drop group pointer-events-auto relative flex flex-col items-center cursor-pointer transition-transform duration-200 hover:scale-[1.09] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-amber-300 ${depthOffsetClass}`}
               >
-                {/* Subtle golden captain spotlight glow on the ice floor */}
-                {isCaptain && (
+                {/* Captain-swap expanding golden shockwave burst + greeting pop */}
+                {isCaptain && captainBurstKey > 0 && isCelebrating && (
+                  <>
+                    <div
+                      key={`burst-${captainBurstKey}`}
+                      className="animate-levelup-ring pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full border-2 border-amber-300"
+                      style={{
+                        width: compact ? 54 : 112,
+                        height: compact ? 16 : 32,
+                      }}
+                    />
+                    <div
+                      key={`greet-${captainBurstKey}`}
+                      className="animate-levelup-tag pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 bg-amber-300 text-[#051018] border border-[#040914] font-pixel text-[8px] sm:text-[9px] shadow-md z-40"
+                    >
+                      {player.animation.greeting}
+                    </div>
+                  </>
+                )}
+
+                {/* Autonomous Hero Choreography Quip & Ice Shockwave Ring */}
+                {isAutoSpotted && autoSpot && (
+                  <>
+                    <div
+                      key={`autoring-${autoSpot.tick}`}
+                      className="animate-levelup-ring pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full border-2"
+                      style={{
+                        borderColor: auraColor,
+                        width: compact ? 42 : 94,
+                        height: compact ? 12 : 24,
+                      }}
+                    />
+                    <div
+                      key={`autoquip-${autoSpot.tick}`}
+                      style={{ borderColor: auraColor }}
+                      className="animate-hero-quip pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 bg-[#071226]/95 text-white border font-pixel text-[7px] sm:text-[8px] shadow-lg z-40"
+                    >
+                      {autoSpot.quip}
+                    </div>
+                  </>
+                )}
+
+                {/* Animated Captain Golden Ice Pedestal / Living Rarity Ice Halos for ALL 5 Selected Avengers */}
+                {isCaptain ? (
+                  <>
+                    <div
+                      className="animate-captain-ring pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full"
+                      style={{
+                        width: compact ? 78 : 158,
+                        height: compact ? 19 : 40,
+                        background: `radial-gradient(ellipse at center, rgba(250,204,21,0.56) 0%, ${auraColor}38 48%, transparent 76%)`,
+                      }}
+                    />
+                    {/* Rising hero-colored energy sparks around your Captain */}
+                    {!compact &&
+                      [
+                        { left: '22%', dur: '2.1s', delay: '0s' },
+                        { left: '50%', dur: '2.6s', delay: '0.7s' },
+                        { left: '78%', dur: '2.3s', delay: '1.3s' },
+                      ].map((sp, spIdx) => (
+                        <span
+                          key={spIdx}
+                          aria-hidden="true"
+                          className="animate-hero-spark pointer-events-none absolute bottom-6 w-1.5 h-1.5 rounded-[1px]"
+                          style={
+                            {
+                              left: sp.left,
+                              backgroundColor: spIdx === 1 ? '#FDE047' : auraColor,
+                              boxShadow: `0 0 8px ${auraColor}`,
+                              animationDelay: sp.delay,
+                              '--sp-dur': sp.dur,
+                            } as React.CSSProperties
+                          }
+                        />
+                      ))}
+                  </>
+                ) : (
                   <div
-                    className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full"
+                    className={`pointer-events-none absolute -bottom-0.5 left-1/2 -translate-x-1/2 rounded-full transition-opacity ${
+                      isHovered || isAutoSpotted ? 'animate-captain-ring opacity-100' : 'animate-hero-halo opacity-65'
+                    }`}
                     style={{
-                      width: compact ? 68 : 138,
-                      height: compact ? 16 : 34,
-                      background:
-                        'radial-gradient(ellipse at center, rgba(250,204,21,0.42) 0%, rgba(250,204,21,0) 72%)',
+                      width: compact ? 44 : 96,
+                      height: compact ? 11 : 22,
+                      background: `radial-gradient(ellipse at center, ${auraColor}80 0%, transparent 74%)`,
                     }}
                   />
                 )}
 
-                {/* Live Pixel-Art Marvel Skater directly on the ice */}
+                {/* Live Pixel-Art Marvel Skater directly on the ice (ALL 5 ALIVE & EXPRESSIVE!) */}
                 <div className="relative">
                   <PixelAnimalCanvas
                     player={player}
                     size={spriteSize}
-                    animate={isCaptain}
+                    animate
+                    action={liveAction}
+                    abilityActive={showPowerAura}
                     facing={facing}
                   />
                   {/* Grounded ice floor contact shadow */}
@@ -857,7 +1071,7 @@ export function MainMenuLobby({
 
       {/* ==================== BOTTOM LAUNCH DOCK (MODE SELECTOR + ONE HERO JUGAR CTA) ==================== */}
       <footer
-        className={`absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 ${
+        className={`animate-bottom-dock-rise absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 ${
           compact ? 'px-3 pb-1.5' : 'px-4 sm:px-6 pb-3 sm:pb-4 gap-1.5'
         }`}
         style={
@@ -1058,7 +1272,7 @@ export function MainMenuLobby({
             <button
               type="button"
               onClick={playMode === 'ai' ? onLaunchMatch : onLaunchOnline}
-              className={`group relative -skew-x-6 border-2 border-[#040914] hover:brightness-105 active:translate-y-0.5 transition-transform cursor-pointer ${
+              className={`group relative overflow-hidden -skew-x-6 border-2 border-[#040914] hover:brightness-110 hover:scale-[1.025] active:translate-y-0.5 active:scale-[0.98] transition-transform cursor-pointer ${
                 playMode === 'ai'
                   ? 'bg-[#F59E0B] text-[#07101E]'
                   : 'bg-[#0EA5E9] text-[#04101E]'
@@ -1068,7 +1282,12 @@ export function MainMenuLobby({
                   : 'border-[3px] px-9 sm:px-12 py-3.5 sm:py-4 min-w-[200px] sm:min-w-[244px] shadow-[inset_0_3px_0_rgba(255,255,255,0.45),0_6px_0_#040914]'
               }`}
             >
-              <div className={`skew-x-6 flex items-center justify-center ${compact ? 'gap-1.5' : 'gap-2.5'}`}>
+              {/* Metallic arcade sheen sweep across CTA */}
+              <span
+                aria-hidden="true"
+                className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+              />
+              <div className={`relative z-10 skew-x-6 flex items-center justify-center ${compact ? 'gap-1.5' : 'gap-2.5'}`}>
                 {playMode === 'ai' ? (
                   <Play
                     className={`fill-current shrink-0 ${
@@ -1112,7 +1331,7 @@ export function MainMenuLobby({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-2xl bg-[#0D182C] border-[3px] border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.12),0_10px_0_#040914] ${
+            className={`animate-modal-pop w-full max-w-2xl bg-[#0D182C] border-[3px] border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.12),0_10px_0_#040914] ${
               compact ? 'p-3 max-h-[92vh] overflow-y-auto' : 'p-5'
             }`}
           >

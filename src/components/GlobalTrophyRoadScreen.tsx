@@ -208,14 +208,20 @@ export function GlobalTrophyRoadScreen({
               type="button"
               onClick={handleJumpToProgress}
               title="Ir a tu capítulo actual o siguiente recompensa lista"
-              className={`flex items-center gap-1 font-pixel rounded-sm border-2 cursor-pointer transition-transform active:scale-95 ${
+              className={`relative overflow-hidden flex items-center gap-1 font-pixel rounded-sm border-2 cursor-pointer transition-transform active:scale-95 ${
                 totalUnclaimed > 0
                   ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 border-white shadow-[0_0_14px_rgba(250,204,21,0.55)]'
                   : 'bg-[#192347] hover:bg-[#233163] text-sky-200 border-sky-400/50'
               } ${compact ? 'px-2 py-1.5 text-[8px]' : 'px-3 py-2 text-[9px]'}`}
             >
-              <Compass className="w-3.5 h-3.5 shrink-0" />
-              <span>
+              {totalUnclaimed > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                />
+              )}
+              <Compass className="relative z-10 w-3.5 h-3.5 shrink-0" />
+              <span className="relative z-10">
                 {totalUnclaimed > 0 ? `RECLAMAR (${totalUnclaimed})` : 'MI PROGRESO'}
               </span>
             </button>
@@ -230,11 +236,16 @@ export function GlobalTrophyRoadScreen({
               Reclamadas: {claimedGlobalRewards.length} / {allMilestones.length}
             </span>
           </div>
-          <div className="w-full h-2 bg-[#070B1A] border border-amber-400/40 rounded-sm overflow-hidden">
+          <div className="relative w-full h-2.5 bg-[#070B1A] border border-amber-400/40 rounded-sm overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-amber-500 via-yellow-300 to-emerald-400 transition-all duration-300"
+              className="relative h-full overflow-hidden bg-gradient-to-r from-amber-500 via-yellow-300 to-emerald-400 transition-all duration-300"
               style={{ width: `${Math.max(0.6, overallPct)}%` }}
-            />
+            >
+              <span
+                aria-hidden="true"
+                className="animate-progress-glint pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/60 to-transparent"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -272,7 +283,7 @@ export function GlobalTrophyRoadScreen({
                 </span>
               )}
               {readyCount > 0 && (
-                <span className="px-1.5 py-0.5 bg-amber-400 text-slate-950 font-mono font-bold text-[8px] rounded-sm shadow">
+                <span className="animate-badge-wobble px-1.5 py-0.5 bg-amber-400 text-slate-950 font-mono font-bold text-[8px] rounded-sm shadow">
                   {readyCount}
                 </span>
               )}
@@ -290,7 +301,7 @@ export function GlobalTrophyRoadScreen({
               : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5'
           }`}
         >
-          {visibleMilestones.map((m) => {
+          {visibleMilestones.map((m, idx) => {
             const reached = safePeak >= m.trophies;
             const claimed = claimedSet.has(m.trophies);
             const canClaim = reached && !claimed;
@@ -315,9 +326,12 @@ export function GlobalTrophyRoadScreen({
 
             return (
               <div
-                key={m.trophies}
-                style={{ borderColor: borderCol }}
-                className={`relative flex flex-col justify-between rounded-sm border-2 transition-transform ${
+                key={`${activeChapter.id}-${m.trophies}`}
+                style={{
+                  borderColor: borderCol,
+                  animationDelay: `${Math.min(idx, 12) * 24}ms`,
+                }}
+                className={`animate-stat-tile relative overflow-hidden flex flex-col justify-between rounded-sm border-2 transition-transform duration-150 hover:-translate-y-0.5 ${
                   compact ? 'p-1.5' : 'p-2.5'
                 } ${
                   canClaim
@@ -329,8 +343,20 @@ export function GlobalTrophyRoadScreen({
                         : 'bg-[#10152B]/90'
                 }`}
               >
+                {/* Rotating golden rays on claimable or special milestones */}
+                {(canClaim || m.kind === 'mega') && (
+                  <div
+                    aria-hidden="true"
+                    className="animate-victory-rays pointer-events-none absolute -inset-10 opacity-20"
+                    style={{
+                      background:
+                        'repeating-conic-gradient(from 0deg, rgba(250,204,21,0.7) 0deg 15deg, transparent 15deg 32deg)',
+                    }}
+                  />
+                )}
+
                 {/* Top checkpoint trophy bar */}
-                <div className="flex items-center justify-between gap-1 border-b border-slate-600/30 pb-1 mb-1.5">
+                <div className="relative z-10 flex items-center justify-between gap-1 border-b border-slate-600/30 pb-1 mb-1.5">
                   <span
                     className={`inline-flex items-center gap-1 font-mono font-bold tabular-nums ${
                       reached ? 'text-amber-300' : 'text-slate-300'
@@ -357,7 +383,7 @@ export function GlobalTrophyRoadScreen({
                 </div>
 
                 {/* Center reward showcase */}
-                <div className="flex flex-col items-center text-center my-1 min-h-[68px] justify-center">
+                <div className="relative z-10 flex flex-col items-center text-center my-1 min-h-[68px] justify-center">
                   {m.kind === 'hero' && rewardHero && heroRarityMeta ? (
                     <>
                       <span
@@ -367,11 +393,23 @@ export function GlobalTrophyRoadScreen({
                         <Shield className="w-2.5 h-2.5 inline mr-0.5" />
                         {heroRarityMeta.label.toUpperCase()}
                       </span>
-                      <PixelAnimalCanvas
-                        player={rewardHero}
-                        size={compact ? 42 : 56}
-                        animate={canClaim}
-                      />
+                      <div className="relative flex items-center justify-center">
+                        <span
+                          aria-hidden="true"
+                          className="animate-hero-halo pointer-events-none absolute -inset-1 rounded-full blur-md"
+                          style={{
+                            background: `radial-gradient(circle, ${heroRarityMeta.color}66 0%, transparent 72%)`,
+                          }}
+                        />
+                        <PixelAnimalCanvas
+                          player={rewardHero}
+                          size={compact ? 42 : 56}
+                          animate
+                          action={canClaim ? 'celebrate' : 'showcase'}
+                          abilityActive={canClaim}
+                          className="relative z-10"
+                        />
+                      </div>
                       <div
                         className={`font-pixel text-white truncate w-full mt-0.5 ${
                           compact ? 'text-[8px]' : 'text-[10px]'
@@ -387,7 +425,7 @@ export function GlobalTrophyRoadScreen({
                     </>
                   ) : m.kind === 'mega' ? (
                     <>
-                      <div className="w-11 h-11 rounded-sm bg-gradient-to-br from-amber-400 via-yellow-300 to-rose-500 flex items-center justify-center border-2 border-white shadow-lg mb-1">
+                      <div className="animate-float-gentle w-11 h-11 rounded-sm bg-gradient-to-br from-amber-400 via-yellow-300 to-rose-500 flex items-center justify-center border-2 border-white shadow-[0_0_16px_rgba(250,204,21,0.6)] mb-1">
                         <Crown className="w-6 h-6 text-slate-950" />
                       </div>
                       <div
@@ -407,7 +445,11 @@ export function GlobalTrophyRoadScreen({
                     </>
                   ) : m.kind === 'pack' ? (
                     <>
-                      <div className="w-10 h-10 rounded-sm bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center border-2 border-sky-200 shadow-md mb-1">
+                      <div
+                        className={`w-10 h-10 rounded-sm bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center border-2 border-sky-200 shadow-md mb-1 ${
+                          canClaim ? 'animate-float-gentle shadow-[0_0_16px_rgba(56,189,248,0.65)]' : ''
+                        }`}
+                      >
                         <Package className="w-5 h-5 text-white" />
                       </div>
                       <div
@@ -420,7 +462,11 @@ export function GlobalTrophyRoadScreen({
                     </>
                   ) : (
                     <>
-                      <div className="w-9 h-9 rounded-sm bg-amber-500/20 border border-amber-400/70 flex items-center justify-center mb-1">
+                      <div
+                        className={`w-9 h-9 rounded-sm bg-amber-500/20 border border-amber-400/70 flex items-center justify-center mb-1 ${
+                          canClaim ? 'animate-float-gentle shadow-[0_0_14px_rgba(251,191,36,0.55)]' : ''
+                        }`}
+                      >
                         <Coins className="w-5 h-5 text-amber-300" />
                       </div>
                       <div
@@ -435,7 +481,7 @@ export function GlobalTrophyRoadScreen({
                 </div>
 
                 {/* Bottom Action Button / Status */}
-                <div className="mt-1.5">
+                <div className="relative z-10 mt-1.5">
                   {canClaim ? (
                     <button
                       type="button"
@@ -443,12 +489,16 @@ export function GlobalTrophyRoadScreen({
                         soundEngine.playAbility();
                         onClaimMilestone(m);
                       }}
-                      className={`w-full flex items-center justify-center gap-1 font-pixel bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 hover:brightness-110 active:translate-y-0.5 text-slate-950 border-2 border-white rounded-sm shadow-md cursor-pointer ${
+                      className={`relative overflow-hidden w-full flex items-center justify-center gap-1 font-pixel bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 hover:brightness-110 active:translate-y-0.5 text-slate-950 border-2 border-white rounded-sm shadow-md cursor-pointer ${
                         compact ? 'py-1 text-[8px]' : 'py-1.5 text-[9px]'
                       }`}
                     >
-                      <Sparkles className="w-3 h-3 shrink-0" />
-                      <span>RECLAMAR</span>
+                      <span
+                        aria-hidden="true"
+                        className="animate-cta-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/60 to-transparent"
+                      />
+                      <Sparkles className="relative z-10 w-3 h-3 shrink-0" />
+                      <span className="relative z-10">RECLAMAR</span>
                     </button>
                   ) : claimed ? (
                     <div
