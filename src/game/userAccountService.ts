@@ -325,11 +325,27 @@ export async function syncPublicProfileDoc(
       heroTrophies: sanitized.heroTrophies,
       unlockedIds: sanitized.unlockedIds,
       lineup: sanitized.lineup,
+      isOnline: typeof document === 'undefined' ? true : !document.hidden,
+      lastSeenAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     // Non-fatal during background backfill, but log structured error context
     console.error('Public profile sync error:', path, error);
+  }
+}
+
+/** Lightweight presence heartbeat updating only online/offline status & server lastSeenAt on /publicProfiles/{uid} */
+export async function updateUserPresence(uid: string, isOnline: boolean): Promise<void> {
+  if (!uid) return;
+  try {
+    await updateDoc(doc(db, 'publicProfiles', uid), {
+      isOnline: Boolean(isOnline),
+      lastSeenAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal if doc is still being created or browser is unloading
   }
 }
 
@@ -647,6 +663,8 @@ export async function registerNewGoogleAccount(params: {
           heroTrophies: sanitizedProgress.heroTrophies,
           unlockedIds: sanitizedProgress.unlockedIds,
           lineup: sanitizedProgress.lineup,
+          isOnline: true,
+          lastSeenAt: nowTs,
           updatedAt: nowTs,
         });
 

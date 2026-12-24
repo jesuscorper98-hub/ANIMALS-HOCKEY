@@ -201,7 +201,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'playerTag', 'username', 'avatarType', 'avatarValue',
           'titles', 'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
-          'unlockedIds', 'lineup', 'updatedAt'
+          'unlockedIds', 'lineup', 'isOnline', 'lastSeenAt', 'updatedAt'
         ])
         && data.uid == uid
         && (data.uid == request.auth.uid || isAdmin())
@@ -215,6 +215,8 @@ service cloud.firestore {
         && data.heroTrophies is map
         && isValidUnlockedIds(data.unlockedIds)
         && isValidLineup(data.lineup)
+        && (!('isOnline' in data) || data.isOnline is bool)
+        && (!('lastSeenAt' in data) || data.lastSeenAt is timestamp)
         && data.updatedAt is timestamp;
     }
 
@@ -363,6 +365,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFriendlyRoomDoc(data, roomId) {
+      return data is map
+        && data.keys().hasAll([
+          'roomId', 'status', 'hostUid', 'hostProfile', 'hostReady',
+          'invitedUid', 'invitedUsername', 'guestId', 'guestProfile',
+          'guestReady', 'matchId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'status', 'hostUid', 'hostProfile', 'hostReady',
+          'invitedUid', 'invitedUsername', 'guestId', 'guestProfile',
+          'guestReady', 'matchId', 'createdAt', 'updatedAt'
+        ])
+        && data.roomId == roomId
+        && data.roomId.size() >= 8
+        && data.status is string && data.status in ['waiting', 'starting', 'closed']
+        && isValidId(data.hostUid)
+        && isValidPublicMatchProfile(data.hostProfile)
+        && data.hostProfile.playerId == data.hostUid
+        && data.hostProfile.isGuest == false
+        && data.hostReady is bool
+        && data.invitedUid is string && data.invitedUid.size() <= 128 && (data.invitedUid == '' || isValidId(data.invitedUid))
+        && data.invitedUsername is string && data.invitedUsername.size() <= 20
+        && data.guestId is string && data.guestId.size() <= 128 && (data.guestId == '' || (isValidId(data.guestId) && data.guestId != data.hostUid))
+        && (
+          (data.guestId == '' && data.guestProfile == null)
+          || (data.guestId != '' && isValidPublicMatchProfile(data.guestProfile) && data.guestProfile.playerId == data.guestId)
+        )
+        && data.guestReady is bool
+        && data.matchId is string && data.matchId.size() <= 128 && (data.matchId == '' || isValidId(data.matchId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. Private User Accounts & Cross-Device Progress (Owner + Super-Admin Panel)
@@ -435,7 +470,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 1B. PII-Free Public Player Profiles (For Friend Lists & Viewing Friend Profiles)
+    // 1B. PII-Free Public Player Profiles (For Friend Lists, Presence & Viewing Friend Profiles)
     match /publicProfiles/{uid} {
       allow get: if isVerified() && isValidId(uid);
       allow list: if false;
@@ -443,6 +478,7 @@ service cloud.firestore {
         && isValidId(uid)
         && isValidPublicProfileDoc(incoming(), uid)
         && (isOwner(uid) || isAdmin())
+        && (!('lastSeenAt' in incoming()) || incoming().lastSeenAt == request.time)
         && incoming().updatedAt == request.time;
       allow update: if isVerified()
         && isValidId(uid)
@@ -451,11 +487,28 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().playerTag == existing().playerTag
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'username', 'avatarType', 'avatarValue', 'titles',
-          'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
-          'unlockedIds', 'lineup', 'updatedAt'
-        ]);
+        && (
+          // Action 1: Owner updates live online/offline presence heartbeat
+          (
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lastSeenAt', 'updatedAt'])
+            && incoming().lastSeenAt == request.time
+          )
+          ||
+          // Action 2: Owner or Admin syncs public profile & trophy showcase
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'username', 'avatarType', 'avatarValue', 'titles',
+              'globalTrophies', 'highestGlobalTrophies', 'heroTrophies',
+              'unlockedIds', 'lineup', 'isOnline', 'lastSeenAt', 'updatedAt'
+            ])
+            && (
+              !('lastSeenAt' in incoming())
+              || incoming().lastSeenAt == request.time
+              || ('lastSeenAt' in existing() && incoming().lastSeenAt == existing().lastSeenAt)
+            )
+          )
+        );
       allow delete: if false;
     }
 
@@ -677,6 +730,112 @@ service cloud.firestore {
           || existing().userB == request.auth.uid
           || isAdmin()
         );
+    }
+
+    // 9. Live 1v1 Friendly Match Waiting Rooms (PII-free, shareable room link, live lineup & dual-ready launch)
+    match /friendlyRooms/{roomId} {
+      allow get: if isValidId(roomId);
+      allow list: if isVerified()
+        && (
+          resource.data.invitedUid == request.auth.uid
+          || resource.data.hostUid == request.auth.uid
+        );
+      allow create: if isVerified()
+        && isValidId(roomId)
+        && isValidFriendlyRoomDoc(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().hostReady == false
+        && incoming().guestId == ''
+        && incoming().guestProfile == null
+        && incoming().guestReady == false
+        && incoming().matchId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(roomId)
+        && isValidFriendlyRoomDoc(incoming(), roomId)
+        && existing().status != 'closed'
+        && incoming().roomId == existing().roomId
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Host updates own lineup/ready status or invites a friend while waiting
+          (
+            isVerified()
+            && request.auth.uid == existing().hostUid
+            && existing().status == 'waiting'
+            && incoming().status == 'waiting'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hostProfile', 'hostReady', 'invitedUid', 'invitedUsername', 'updatedAt'])
+          )
+          ||
+          // Action 2: Host closes the room
+          (
+            isVerified()
+            && request.auth.uid == existing().hostUid
+            && incoming().status == 'closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          // Action 3: Guest joins an open friendly room via friend invite or shared link
+          (
+            existing().status == 'waiting'
+            && existing().guestId == ''
+            && incoming().guestId != ''
+            && incoming().guestId != existing().hostUid
+            && incoming().guestReady == false
+            && isOnlineActorFor(incoming().guestId, incoming().guestProfile.isGuest)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestId', 'guestProfile', 'guestReady', 'updatedAt'])
+          )
+          ||
+          // Action 4: Joined guest edits lineup or toggles ready while waiting
+          (
+            existing().status == 'waiting'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && isOnlineActorFor(existing().guestId, existing().guestProfile.isGuest)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestProfile', 'guestReady', 'updatedAt'])
+          )
+          ||
+          // Action 5: Joined guest leaves the room, resetting ready states
+          (
+            existing().status == 'waiting'
+            && existing().guestId != ''
+            && isOnlineActorFor(existing().guestId, existing().guestProfile.isGuest)
+            && incoming().guestId == ''
+            && incoming().guestProfile == null
+            && incoming().guestReady == false
+            && incoming().hostReady == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestId', 'guestProfile', 'guestReady', 'hostReady', 'updatedAt'])
+          )
+          ||
+          // Action 6: Host atomically launches the 1v1 friendly match once both players are ready
+          (
+            isVerified()
+            && request.auth.uid == existing().hostUid
+            && existing().status == 'waiting'
+            && existing().guestId != ''
+            && existing().hostReady == true
+            && existing().guestReady == true
+            && incoming().status == 'starting'
+            && incoming().matchId.size() >= 8
+            && existsAfter(/databases/$(database)/documents/onlineMatches/$(incoming().matchId))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchId', 'updatedAt'])
+          )
+          ||
+          // Action 7: Host resets the room back to waiting for a friendly rematch
+          (
+            isVerified()
+            && request.auth.uid == existing().hostUid
+            && existing().status == 'starting'
+            && incoming().status == 'waiting'
+            && incoming().hostReady == false
+            && incoming().guestReady == false
+            && incoming().matchId == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hostReady', 'guestReady', 'matchId', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
     }
   }
 }

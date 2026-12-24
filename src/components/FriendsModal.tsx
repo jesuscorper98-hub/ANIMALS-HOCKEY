@@ -7,11 +7,13 @@ import {
   Copy,
   Crown,
   Inbox,
+  Link2,
   Loader2,
   Lock,
   RefreshCw,
   Send,
   Shield,
+  Swords,
   Trophy,
   UserCheck,
   UserMinus,
@@ -27,14 +29,17 @@ import {
   deleteFriendRequest,
   fetchPublicPlayerProfile,
   fetchPublicProfilesMap,
+  formatFriendPresenceLabel,
   normalizeTagDigits,
   removeFriendship,
   sendFriendRequestByTag,
+  subscribePublicProfilesMap,
 } from '../game/friendsService';
 import { soundEngine } from '../game/soundEngine';
 import { getHeroRank, getTopAvengerByTrophies } from '../game/trophies';
 import { useIsCompactMobile } from '../hooks/useIsCompactMobile';
 import type {
+  FriendlyRoomDoc,
   FriendRequestRecord,
   FriendshipRecord,
   PlayerProfile,
@@ -53,6 +58,10 @@ interface FriendsModalProps {
   receivedRequests: FriendRequestRecord[];
   sentRequests: FriendRequestRecord[];
   friendships: FriendshipRecord[];
+  incomingFriendlyInvites: FriendlyRoomDoc[];
+  onChallengeFriendInvite: (friend: PublicPlayerProfile) => Promise<void>;
+  onChallengeFriendCopyLink: (friend: PublicPlayerProfile) => Promise<void>;
+  onJoinFriendlyRoom: (roomId: string) => Promise<void>;
   onSignInGoogle: () => void;
   onClose: () => void;
 }
@@ -64,6 +73,10 @@ export function FriendsModal({
   receivedRequests,
   sentRequests,
   friendships,
+  incomingFriendlyInvites,
+  onChallengeFriendInvite,
+  onChallengeFriendCopyLink,
+  onJoinFriendlyRoom,
   onSignInGoogle,
   onClose,
 }: FriendsModalProps) {
@@ -82,6 +95,8 @@ export function FriendsModal({
   // Cache of live public profiles for friends & request participants
   const [profilesByUid, setProfilesByUid] = useState<Record<string, PublicPlayerProfile>>({});
   const [loadingProfiles, setLoadingProfiles] = useState(false);
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
+  const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
 
   // Selected friend profile detail view
   const [viewingFriend, setViewingFriend] = useState<{
@@ -90,6 +105,8 @@ export function FriendsModal({
   } | null>(null);
   const [copiedFriendTag, setCopiedFriendTag] = useState(false);
   const [confirmRemovePairId, setConfirmRemovePairId] = useState<string | null>(null);
+  const [challengeBusy, setChallengeBusy] = useState<'invite' | 'link' | null>(null);
+  const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
 
   const allRelatedUids = useMemo(() => {
     const uids = new Set<string>();
@@ -99,30 +116,67 @@ export function FriendsModal({
     return Array.from(uids);
   }, [friendships, receivedRequests, sentRequests]);
 
+  const relatedUidsKey = useMemo(() => allRelatedUids.slice().sort().join(','), [allRelatedUids]);
+
   const refreshProfiles = useCallback(async () => {
     if (!isGoogleUser || allRelatedUids.length === 0) return;
     setLoadingProfiles(true);
     try {
       const map = await fetchPublicProfilesMap(allRelatedUids);
       setProfilesByUid((prev) => ({ ...prev, ...map }));
+      setPresenceNowMs(Date.now());
     } finally {
       setLoadingProfiles(false);
     }
   }, [isGoogleUser, allRelatedUids]);
 
+  // Calibrate server-clock offset once from own publicProfile so device clock skew never breaks En línea / Desconectado
   useEffect(() => {
-    void refreshProfiles();
-  }, [refreshProfiles]);
+    if (!isGoogleUser || !myProfile?.uid) return;
+    void fetchPublicPlayerProfile(myProfile.uid)
+      .then((mine) => {
+        if (mine?.lastSeenAtMs) {
+          const rawOffset = mine.lastSeenAtMs - Date.now();
+          if (Math.abs(rawOffset) > 15_000 && Math.abs(rawOffset) < 24 * 3600 * 1000) {
+            setServerOffsetMs(rawOffset);
+          }
+        }
+      })
+      .catch(() => {});
+  }, [isGoogleUser, myProfile?.uid]);
+
+  // Real-time subscription while Friends modal is open so En línea / Desconectado updates instantly!
+  useEffect(() => {
+    if (!isGoogleUser || !relatedUidsKey) return;
+    const uids = relatedUidsKey.split(',').filter(Boolean);
+    const unsub = subscribePublicProfilesMap(uids, (uid, freshProfile) => {
+      setProfilesByUid((prev) => ({ ...prev, [uid]: freshProfile }));
+      setViewingFriend((cur) =>
+        cur && cur.profile.uid === uid ? { ...cur, profile: freshProfile } : cur,
+      );
+    });
+    return unsub;
+  }, [isGoogleUser, relatedUidsKey]);
+
+  // Local 15s tick so stale heartbeats flip cleanly to Desconectado even without a new write
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Build friends list strictly sorted by highest Global Trophies descending
   const sortedFriends = useMemo(() => {
     return friendships
       .map((ship) => {
         const pub = profilesByUid[ship.friendUid] ?? createFallbackPublicProfile(ship.friendUid);
+        const presence = formatFriendPresenceLabel(pub, presenceNowMs, serverOffsetMs);
         return {
           pairId: ship.pairId,
           friendUid: ship.friendUid,
           profile: pub,
+          presence,
           loaded: Boolean(profilesByUid[ship.friendUid]),
         };
       })
@@ -131,7 +185,12 @@ export function FriendsModal({
           b.profile.globalTrophies - a.profile.globalTrophies ||
           a.profile.username.localeCompare(b.profile.username, 'es'),
       );
-  }, [friendships, profilesByUid]);
+  }, [friendships, profilesByUid, presenceNowMs, serverOffsetMs]);
+
+  const onlineFriendsCount = useMemo(
+    () => sortedFriends.filter((f) => f.presence.online).length,
+    [sortedFriends],
+  );
 
   const handleCopyMyTag = () => {
     if (!myProfile?.playerTag) return;
@@ -374,12 +433,34 @@ export function FriendsModal({
           /* ==================== FRIEND FULL PUBLIC PROFILE VIEW ==================== */
           <FriendProfileDetail
             profile={viewingFriend.profile}
+            presence={formatFriendPresenceLabel(viewingFriend.profile, presenceNowMs, serverOffsetMs)}
             pairId={viewingFriend.pairId}
             compact={compact}
             copiedTag={copiedFriendTag}
             confirmingRemove={confirmRemovePairId === viewingFriend.pairId}
             busy={busyActionId === viewingFriend.pairId}
+            challengeBusy={challengeBusy}
             onCopyTag={() => handleCopyFriendTag(viewingFriend.profile.playerTag)}
+            onChallengeInvite={async () => {
+              if (challengeBusy) return;
+              soundEngine.playClick();
+              setChallengeBusy('invite');
+              try {
+                await onChallengeFriendInvite(viewingFriend.profile);
+              } finally {
+                setChallengeBusy(null);
+              }
+            }}
+            onChallengeCopyLink={async () => {
+              if (challengeBusy) return;
+              soundEngine.playClick();
+              setChallengeBusy('link');
+              try {
+                await onChallengeFriendCopyLink(viewingFriend.profile);
+              } finally {
+                setChallengeBusy(null);
+              }
+            }}
             onRequestRemove={() => {
               soundEngine.playClick();
               setConfirmRemovePairId(viewingFriend.pairId);
@@ -471,6 +552,65 @@ export function FriendsModal({
               {/* ==================== TAB 1: LISTA DE AMIGOS + AGREGAR AMIGO POR #ID ==================== */}
               {activeTab === 'friends' && (
                 <>
+                  {/* LIVE INCOMING 1V1 FRIENDLY MATCH INVITATIONS */}
+                  {incomingFriendlyInvites.length > 0 && (
+                    <div className="bg-[#0B2239] border-2 border-[#38BDF8] p-2.5 sm:p-3 space-y-2 shadow-[0_4px_0_#040914]">
+                      <div className="flex items-center gap-1.5 font-pixel text-[9px] sm:text-[10px] text-sky-300">
+                        <Swords className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>INVITACIÓN A PARTIDO AMISTOSO 1V1</span>
+                      </div>
+                      {incomingFriendlyInvites.map((invite) => {
+                        const isJoining = joiningRoomId === invite.roomId;
+                        return (
+                          <div
+                            key={invite.roomId}
+                            className="flex items-center justify-between gap-2 bg-[#081526] border border-[#244370] p-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <PlayerAvatarBadge
+                                avatarType={invite.hostProfile.avatarType}
+                                avatarValue={invite.hostProfile.avatarValue}
+                                size={32}
+                              />
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs sm:text-sm text-white truncate">
+                                  @{invite.hostProfile.username}{' '}
+                                  <span className="font-mono text-[10px] text-amber-300">
+                                    {invite.hostProfile.playerTag}
+                                  </span>
+                                </div>
+                                <div className="font-mono text-[10px] text-sky-300/90 truncate">
+                                  Te reta a un amistoso 1v1 (sin copas)
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={Boolean(joiningRoomId)}
+                              onClick={async () => {
+                                soundEngine.playClick();
+                                setJoiningRoomId(invite.roomId);
+                                try {
+                                  await onJoinFriendlyRoom(invite.roomId);
+                                } finally {
+                                  setJoiningRoomId(null);
+                                }
+                              }}
+                              className="flex items-center gap-1.5 px-3 py-1.5 bg-[#10B981] hover:bg-[#34D399] text-[#051018] border-2 border-[#040914] shadow-[0_3px_0_#040914] active:translate-y-0.5 font-pixel text-[8px] sm:text-[9px] cursor-pointer disabled:opacity-50 shrink-0"
+                            >
+                              {isJoining ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Swords className="w-3.5 h-3.5" />
+                              )}
+                              <span>UNIRSE</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {/* ADD FRIEND BY #ID BAR (Automatic '#' prefix) */}
                   <form
                     onSubmit={handleSendRequest}
@@ -564,10 +704,18 @@ export function FriendsModal({
 
                   {/* FRIENDS LEADERBOARD LIST (SORTED BY HIGHEST GLOBAL TROPHIES) */}
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between px-0.5">
-                      <span className="font-pixel text-[9px] sm:text-[10px] text-sky-300">
-                        LISTA DE AMIGOS · ORDENADA POR TROFEOS
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-pixel text-[9px] sm:text-[10px] text-sky-300">
+                          LISTA DE AMIGOS · POR TROFEOS
+                        </span>
+                        {sortedFriends.length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#0A1D2A] border border-emerald-400/50 text-emerald-300 font-mono text-[10px] font-bold">
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
+                            <span>{onlineFriendsCount} en línea</span>
+                          </span>
+                        )}
+                      </div>
                       <span className="font-mono text-[10px] text-slate-400">
                         Toca un amigo para ver su perfil
                       </span>
@@ -592,6 +740,7 @@ export function FriendsModal({
                             item.profile.unlockedIds,
                             item.profile.heroTrophies,
                           );
+                          const isOnline = item.presence.online;
                           const medalStyle =
                             rankPos === 1
                               ? 'bg-[#FACC15] text-[#07101E]'
@@ -615,26 +764,47 @@ export function FriendsModal({
                                   {rankPos}
                                 </div>
 
-                                <div className="border-2 border-[#040914] bg-[#0B1426] shrink-0">
+                                <div className="relative border-2 border-[#040914] bg-[#0B1426] shrink-0">
                                   <PlayerAvatarBadge
                                     avatarType={item.profile.avatarType}
                                     avatarValue={item.profile.avatarValue}
                                     size={compact ? 34 : 42}
                                   />
+                                  <span
+                                    title={item.presence.label}
+                                    className={`absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-[#0B1426] ${
+                                      isOnline
+                                        ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]'
+                                        : 'bg-slate-500'
+                                    }`}
+                                  />
                                 </div>
 
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="font-bold text-white text-sm truncate max-w-[140px] sm:max-w-[200px]">
+                                    <span className="font-bold text-white text-sm truncate max-w-[130px] sm:max-w-[190px]">
                                       @{item.profile.username}
                                     </span>
                                     <span className="font-mono font-bold text-[10px] text-sky-300">
                                       {item.profile.playerTag}
                                     </span>
                                   </div>
-                                  <div className="flex items-center gap-2 text-[10px] text-slate-300/85 mt-0.5">
-                                    <span className="truncate">
-                                      Mejor héroe: <strong className="text-white">{topHero.character.name}</strong> (R{topHero.rank})
+                                  <div className="flex items-center gap-2 flex-wrap text-[10px] mt-0.5">
+                                    <span
+                                      className={`inline-flex items-center gap-1 font-bold ${
+                                        isOnline ? 'text-emerald-300' : 'text-slate-400'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                          isOnline ? 'bg-emerald-400' : 'bg-slate-500'
+                                        }`}
+                                      />
+                                      <span>{item.presence.label}</span>
+                                    </span>
+                                    <span className="text-slate-400/80 hidden sm:inline">·</span>
+                                    <span className="text-slate-300/85 truncate hidden sm:inline">
+                                      Mejor: <strong className="text-white">{topHero.character.name}</strong> (R{topHero.rank})
                                     </span>
                                   </div>
                                 </div>
@@ -845,12 +1015,16 @@ export function FriendsModal({
 
 interface FriendProfileDetailProps {
   profile: PublicPlayerProfile;
+  presence: { online: boolean; label: string };
   pairId: string | null;
   compact: boolean;
   copiedTag: boolean;
   confirmingRemove: boolean;
   busy: boolean;
+  challengeBusy: 'invite' | 'link' | null;
   onCopyTag: () => void;
+  onChallengeInvite: () => Promise<void>;
+  onChallengeCopyLink: () => Promise<void>;
   onRequestRemove: () => void;
   onCancelRemove: () => void;
   onConfirmRemove: () => void;
@@ -858,16 +1032,21 @@ interface FriendProfileDetailProps {
 
 function FriendProfileDetail({
   profile,
+  presence,
   pairId,
   compact,
   copiedTag,
   confirmingRemove,
   busy,
+  challengeBusy,
   onCopyTag,
+  onChallengeInvite,
+  onChallengeCopyLink,
   onRequestRemove,
   onCancelRemove,
   onConfirmRemove,
 }: FriendProfileDetailProps) {
+  const [challengeOptionsOpen, setChallengeOptionsOpen] = useState(false);
   const topAvenger = useMemo(
     () => getTopAvengerByTrophies(profile.unlockedIds, profile.heroTrophies),
     [profile.unlockedIds, profile.heroTrophies],
@@ -908,11 +1087,19 @@ function FriendProfileDetail({
       <div className="grid grid-cols-12 gap-2.5 bg-[#091224] border-2 border-[#040914] p-3">
         {/* Identity */}
         <div className="col-span-12 sm:col-span-6 flex items-center gap-3 min-w-0">
-          <div className="border-2 border-[#040914] bg-[#132340] shrink-0">
+          <div className="relative border-2 border-[#040914] bg-[#132340] shrink-0">
             <PlayerAvatarBadge
               avatarType={profile.avatarType}
               avatarValue={profile.avatarValue}
               size={compact ? 48 : 62}
+            />
+            <span
+              title={presence.label}
+              className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-[#091224] ${
+                presence.online
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]'
+                  : 'bg-slate-500'
+              }`}
             />
           </div>
           <div className="min-w-0 flex-1">
@@ -933,6 +1120,23 @@ function FriendProfileDetail({
                   <Copy className="w-2.5 h-2.5" />
                 )}
               </button>
+            </div>
+
+            <div className="mt-1">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 border font-mono text-[10px] font-bold ${
+                  presence.online
+                    ? 'bg-emerald-950/80 border-emerald-400/60 text-emerald-300'
+                    : 'bg-slate-900/80 border-slate-600/60 text-slate-400'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    presence.online ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                  }`}
+                />
+                <span>{presence.label}</span>
+              </span>
             </div>
 
             {resolvedTitles.length > 0 ? (
@@ -992,6 +1196,73 @@ function FriendProfileDetail({
           </div>
         </div>
       </div>
+
+      {/* 1V1 FRIENDLY CHALLENGE PANEL (ONLY FOR ACCEPTED FRIENDS) */}
+      {pairId && (
+        <div className="bg-[#0B1C34] border-2 border-[#38BDF8]/75 p-3 space-y-2.5 shadow-[0_4px_0_#040914]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-pixel text-[9px] sm:text-[10px] text-amber-300">
+                <Swords className="w-3.5 h-3.5 shrink-0" />
+                <span>PARTIDO AMISTOSO 1V1</span>
+              </div>
+              <p className="text-[11px] text-sky-200/85 mt-0.5">
+                Reta a <strong className="text-white">@{profile.username}</strong> a un duelo amistoso (sin copas ni recompensas).
+              </p>
+            </div>
+
+            {!challengeOptionsOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setChallengeOptionsOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-4 py-2 bg-[#10B981] hover:bg-[#34D399] text-[#051018] border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.45),0_3px_0_#040914] active:translate-y-0.5 font-pixel text-[9px] sm:text-[10px] cursor-pointer shrink-0"
+              >
+                <Swords className="w-4 h-4 stroke-[2.5]" />
+                <span>RETAR 1V1</span>
+              </button>
+            )}
+          </div>
+
+          {challengeOptionsOpen && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-sky-400/20">
+              <button
+                type="button"
+                disabled={challengeBusy !== null}
+                onClick={() => void onChallengeInvite()}
+                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-[#10B981] hover:bg-[#34D399] text-[#051018] border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.45),0_3px_0_#040914] active:translate-y-0.5 font-pixel text-[9px] sm:text-[10px] cursor-pointer disabled:opacity-55"
+              >
+                {challengeBusy === 'invite' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4 stroke-[2.5]" />
+                )}
+                <span>
+                  {challengeBusy === 'invite' ? 'CREANDO SALA...' : 'INVITAR A LA SALA'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={challengeBusy !== null}
+                onClick={() => void onChallengeCopyLink()}
+                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-[#F59E0B] hover:bg-[#FBBF24] text-[#08101E] border-2 border-[#040914] shadow-[inset_0_2px_0_rgba(255,255,255,0.45),0_3px_0_#040914] active:translate-y-0.5 font-pixel text-[9px] sm:text-[10px] cursor-pointer disabled:opacity-55"
+              >
+                {challengeBusy === 'link' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Link2 className="w-4 h-4 stroke-[2.5]" />
+                )}
+                <span>
+                  {challengeBusy === 'link' ? 'COPIANDO...' : 'ENVIAR ENLACE (COPIAR)'}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ACTIVE 5-AVENGER SQUAD */}
       <div className="bg-[#091224] border-2 border-[#040914] p-3">

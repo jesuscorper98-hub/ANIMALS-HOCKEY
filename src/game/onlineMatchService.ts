@@ -712,13 +712,17 @@ export interface OnlineMatchFinishPayload {
   forfeitBy: '' | 'host' | 'guest';
 }
 
-export type TransportMode = 'connecting' | 'webrtc' | 'firestore';
+export type TransportMode = 'connecting' | 'webrtc' | 'ws' | 'firestore';
 
 export interface OnlineMatchChannel {
   getTransportMode: () => TransportMode;
   isCongested: () => boolean;
+  isLocalConnected: () => boolean;
+  getEstimatedRttMs: () => number;
   sendWorldSnapshot: (snapshot: OnlineWorldSnapshot, priority?: boolean) => void;
   sendGuestInput: (input: OnlineGuestInputPacket, priority?: boolean) => void;
+  sendForfeitImmediate: (payload: OnlineMatchFinishPayload) => void;
+  notifyTabLeave: (payload: OnlineMatchFinishPayload) => void;
   commitMatchFinished: (payload: OnlineMatchFinishPayload) => Promise<void>;
   getLastPeerActivityMs: () => number;
   close: () => void;
@@ -898,18 +902,30 @@ function decodeGuestInputWire(parsed: Record<string, unknown>): OnlineGuestInput
 }
 
 /**
- * Establishes a low-latency WebRTC DataChannel (via Firestore signaling) between Host and Guest,
- * with compact MTU-sized packets, congestion control, fast ICE trickle, NAT keepalive, and
- * responsive automatic fallback to Firestore sync if strict NAT blocks P2P!
+ * Establishes a triple-tier ultra-low-latency channel between Host and Guest:
+ *  1) WebRTC P2P DataChannel (direct UDP, ordered:false, maxRetransmits:0 — zero server hops)
+ *  2) Dedicated WebSocket Match Relay (/ws/match on port 3000 — bypasses all mobile/CGNAT firewalls at 30-60Hz!)
+ *  3) Firestore Fallback (only if both WebRTC and WebSocket are unavailable)
+ * Includes live RTT ping/pong estimation, compact MTU-friendly packets, and congestion backpressure drops.
  */
 export function createOnlineMatchChannel(params: {
   session: OnlineMatchSession;
   onWorldSnapshot?: (snap: OnlineWorldSnapshot) => void;
   onGuestInput?: (input: OnlineGuestInputPacket) => void;
   onMatchFinished?: (payload: OnlineMatchFinishPayload) => void;
+  onPeerDisconnected?: (reason: 'leave' | 'disconnect') => void;
+  onLocalDisconnected?: () => void;
   onTransportChange?: (mode: TransportMode) => void;
 }): OnlineMatchChannel {
-  const { session, onWorldSnapshot, onGuestInput, onMatchFinished, onTransportChange } = params;
+  const {
+    session,
+    onWorldSnapshot,
+    onGuestInput,
+    onMatchFinished,
+    onPeerDisconnected,
+    onLocalDisconnected,
+    onTransportChange,
+  } = params;
   const matchRef = doc(db, 'onlineMatches', session.matchId);
   const isHost = session.role === 'host';
 
@@ -917,11 +933,20 @@ export function createOnlineMatchChannel(params: {
   let transport: TransportMode = 'connecting';
   let pc: RTCPeerConnection | null = null;
   let dc: RTCDataChannel | null = null;
+  let ws: WebSocket | null = null;
+  let wsPeerReady = false;
+  let wsEverOpened = false;
+  let wsReconnectAttempts = 0;
+  let wsReconnectTimer: number | null = null;
   let unsubMatch: (() => void) | null = null;
   let lastPeerActivityMs = Date.now();
+  let estimatedRttMs = 65;
   let lastProcessedSnapSeq = -1;
   let lastProcessedInputSeq = -1;
   let finishReported = false;
+  let localDisconnectReported = false;
+  let localOfflineSinceMs: number | null =
+    typeof navigator !== 'undefined' && navigator.onLine === false ? Date.now() : null;
   let remoteDescSet = false;
   let pendingRemoteIce: RTCIceCandidateInit[] = [];
   const addedRemoteIce = new Set<string>();
@@ -936,19 +961,123 @@ export function createOnlineMatchChannel(params: {
   let pendingFsPayload: { field: 'hostSnapshot' | 'guestInput'; encoded: string; priority: boolean } | null = null;
   let lastFsGuestSig = '';
 
+  const isWebRtcOpen = () => Boolean(dc && dc.readyState === 'open');
+  const isWsOpen = () => Boolean(ws && ws.readyState === WebSocket.OPEN);
+  const isNavigatorOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
+
   const setTransport = (next: TransportMode) => {
     if (transport === next) return;
     transport = next;
     onTransportChange?.(next);
   };
 
-  const handleIncomingJson = (raw: string) => {
+  const recalcTransport = () => {
+    if (closed) return;
+    if (isWebRtcOpen()) {
+      setTransport('webrtc');
+    } else if (isWsOpen() && wsPeerReady) {
+      setTransport('ws');
+    } else if (transport === 'webrtc' || transport === 'ws') {
+      setTransport(isWsOpen() ? 'ws' : 'firestore');
+    }
+  };
+
+  const sendRawFast = (payload: string, maxBuf = 8192): boolean => {
+    if (dc && dc.readyState === 'open') {
+      if (dc.bufferedAmount > maxBuf) return true; // Drop cleanly on congestion
+      try {
+        dc.send(payload);
+        return true;
+      } catch {
+        // Fall through to WebSocket
+      }
+    }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      if (ws.bufferedAmount > maxBuf) return true;
+      try {
+        ws.send(payload);
+        return true;
+      } catch {
+        // Fall through to Firestore
+      }
+    }
+    return false;
+  };
+
+  const handleIncomingJson = (raw: string, viaWs = false) => {
     if (closed || !raw) return;
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
+
+      // WebSocket relay control messages
+      if (viaWs && typeof parsed.t === 'string') {
+        if (parsed.t === 'ready') {
+          wsPeerReady = Boolean(parsed.peer);
+          if (wsPeerReady) {
+            lastPeerActivityMs = Date.now();
+            recalcTransport();
+          }
+          return;
+        }
+        if (parsed.t === 'peer') {
+          wsPeerReady = Boolean(parsed.ready);
+          if (wsPeerReady) {
+            lastPeerActivityMs = Date.now();
+          }
+          recalcTransport();
+          return;
+        }
+        if (parsed.t === 'peer_left') {
+          wsPeerReady = false;
+          if (!finishReported) {
+            const reason = parsed.reason === 'leave' ? 'leave' : 'disconnect';
+            onPeerDisconnected?.(reason);
+          }
+          return;
+        }
+        if (parsed.t === 'pong') {
+          return;
+        }
+      }
+
+      // Instant peer forfeit / match finish signal over WebRTC or WebSocket (<50ms!)
+      if (parsed.f === 1 && parsed.p && typeof parsed.p === 'object') {
+        if (!finishReported) {
+          finishReported = true;
+          const p = parsed.p as Record<string, unknown>;
+          const wsVal = p.winnerSide;
+          const winnerSide: 'host' | 'guest' | 'draw' =
+            wsVal === 'host' || wsVal === 'guest' || wsVal === 'draw' ? wsVal : 'draw';
+          const fb = p.forfeitBy;
+          const forfeitBy: '' | 'host' | 'guest' = fb === 'host' || fb === 'guest' ? fb : '';
+          onMatchFinished?.({
+            winnerSide,
+            finalHostGoals: typeof p.finalHostGoals === 'number' ? p.finalHostGoals : 0,
+            finalGuestGoals: typeof p.finalGuestGoals === 'number' ? p.finalGuestGoals : 0,
+            forfeitBy,
+          });
+        }
+        return;
+      }
+
       lastPeerActivityMs = Date.now();
-      // Ignore lightweight NAT keepalive pings after updating lastPeerActivityMs
+      if (viaWs && !wsPeerReady) {
+        wsPeerReady = true;
+        recalcTransport();
+      }
+
+      // Peer-to-peer RTT ping / pong (measures exact cross-region round-trip latency!)
+      if (parsed.p === 1 && typeof parsed.ts === 'number') {
+        sendRawFast(`{"p":2,"ts":${parsed.ts}}`, 24576);
+        return;
+      }
+      if (parsed.p === 2 && typeof parsed.ts === 'number') {
+        const sample = Math.max(8, Math.min(850, performance.now() - parsed.ts));
+        estimatedRttMs = estimatedRttMs * 0.72 + sample * 0.28;
+        return;
+      }
       if (parsed.ka === 1) return;
+
       if (isHost) {
         const input = decodeGuestInputWire(parsed);
         if (input && input.seq > lastProcessedInputSeq) {
@@ -964,6 +1093,70 @@ export function createOnlineMatchChannel(params: {
       }
     } catch {
       // Ignore malformed packet
+    }
+  };
+
+  // ==================== TIER 2: DEDICATED WEBSOCKET MATCH RELAY (/ws/match) ====================
+  const connectWebSocketRelay = () => {
+    if (closed || typeof window === 'undefined' || typeof WebSocket === 'undefined') return;
+    try {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/ws/match?matchId=${encodeURIComponent(
+        session.matchId,
+      )}&role=${isHost ? 'host' : 'guest'}`;
+      const sock = new WebSocket(url);
+      ws = sock;
+
+      sock.onopen = () => {
+        if (closed || ws !== sock) {
+          try {
+            sock.close();
+          } catch {
+            // Ignore
+          }
+          return;
+        }
+        wsEverOpened = true;
+        wsReconnectAttempts = 0;
+        localOfflineSinceMs = null;
+        // Immediately mark WS usable if WebRTC isn't open yet (zero 2.6s wait!)
+        if (!isWebRtcOpen()) {
+          setTransport('ws');
+        }
+        try {
+          sock.send(`{"p":1,"ts":${Math.round(performance.now())}}`);
+        } catch {
+          // Ignore
+        }
+      };
+
+      sock.onmessage = (ev) => {
+        if (typeof ev.data === 'string') {
+          handleIncomingJson(ev.data, true);
+        }
+      };
+
+      const scheduleReconnect = () => {
+        if (closed || ws !== sock) return;
+        ws = null;
+        wsPeerReady = false;
+        recalcTransport();
+        if (wsReconnectAttempts >= 6) return;
+        const delayMs = Math.min(4000, 800 * Math.pow(1.6, wsReconnectAttempts));
+        wsReconnectAttempts += 1;
+        if (wsReconnectTimer !== null) window.clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = window.setTimeout(() => {
+          wsReconnectTimer = null;
+          connectWebSocketRelay();
+        }, delayMs);
+      };
+
+      sock.onclose = scheduleReconnect;
+      sock.onerror = () => {
+        // onclose will handle cleanup/reconnect
+      };
+    } catch {
+      // WebSocket not available on this host; WebRTC + Firestore remain active
     }
   };
 
@@ -998,6 +1191,11 @@ export function createOnlineMatchChannel(params: {
       if (closed) return;
       lastPeerActivityMs = Date.now();
       setTransport('webrtc');
+      try {
+        channel.send(`{"p":1,"ts":${Math.round(performance.now())}}`);
+      } catch {
+        // Ignore
+      }
       void updateDoc(matchRef, {
         status: 'active',
         updatedAt: serverTimestamp(),
@@ -1005,19 +1203,19 @@ export function createOnlineMatchChannel(params: {
     };
     channel.onmessage = (ev) => {
       if (typeof ev.data === 'string') {
-        handleIncomingJson(ev.data);
+        handleIncomingJson(ev.data, false);
       }
     };
     channel.onclose = () => {
-      if (!closed && transport === 'webrtc') {
-        setTransport('firestore');
+      if (!closed) {
+        recalcTransport();
       }
     };
   };
 
   const initWebRTC = async () => {
     if (typeof RTCPeerConnection === 'undefined') {
-      setTransport('firestore');
+      if (!isWsOpen()) setTransport('firestore');
       return;
     }
 
@@ -1041,7 +1239,7 @@ export function createOnlineMatchChannel(params: {
         if (pc.connectionState === 'connected' && dc && dc.readyState === 'open') {
           setTransport('webrtc');
         } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-          if (transport !== 'firestore') setTransport('firestore');
+          recalcTransport();
         }
       };
 
@@ -1067,30 +1265,71 @@ export function createOnlineMatchChannel(params: {
         };
       }
     } catch {
-      setTransport('firestore');
+      recalcTransport();
     }
   };
 
-  // Fallback timer: if WebRTC hasn't opened in 2.6s, activate Firestore relay immediately
-  // so gameplay is live right away (and still upgrades to WebRTC automatically once it opens!).
+  // Fallback timer: if neither WebRTC nor WebSocket opened in 2.2s, activate Firestore relay immediately
   fallbackTimer = window.setTimeout(() => {
     if (!closed && transport === 'connecting') {
-      setTransport('firestore');
+      setTransport(isWsOpen() ? 'ws' : 'firestore');
     }
-  }, 2600);
+  }, 2200);
 
-  // NAT keepalive every 2.5s when WebRTC is open to keep mobile carrier mappings warm
+  const handleWindowOffline = () => {
+    if (localOfflineSinceMs === null) {
+      localOfflineSinceMs = Date.now();
+    }
+  };
+  const handleWindowOnline = () => {
+    localOfflineSinceMs = null;
+    if (!closed && !isWsOpen()) {
+      wsReconnectAttempts = 0;
+      connectWebSocketRelay();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('offline', handleWindowOffline);
+    window.addEventListener('online', handleWindowOnline);
+  }
+
+  // Active RTT ping + NAT/proxy keepalive + local disconnect watchdog every 1.2s
   keepaliveTimer = window.setInterval(() => {
-    if (closed || !dc || dc.readyState !== 'open') return;
-    if (dc.bufferedAmount < 2048) {
+    if (closed) return;
+    const nowMs = Date.now();
+
+    // Detect if OUR OWN internet dropped (offline or lost both WS + WebRTC after being connected)
+    const localDown =
+      !isNavigatorOnline() ||
+      (wsEverOpened && !isWsOpen() && !isWebRtcOpen() && wsReconnectAttempts >= 2);
+    if (localDown) {
+      if (localOfflineSinceMs === null) {
+        localOfflineSinceMs = nowMs;
+      } else if (!finishReported && !localDisconnectReported && nowMs - localOfflineSinceMs >= 4500) {
+        localDisconnectReported = true;
+        onLocalDisconnected?.();
+        return;
+      }
+    } else {
+      localOfflineSinceMs = null;
+    }
+
+    const ts = Math.round(performance.now());
+    if (isWebRtcOpen() || isWsOpen()) {
+      sendRawFast(`{"p":1,"ts":${ts}}`, 12288);
+    }
+    // Keep idle WebSocket warm even while WebRTC is primary for 0ms instant failover
+    if (isWebRtcOpen() && ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 1024) {
       try {
-        dc.send('{"ka":1}');
+        ws.send(`{"t":"ping","ts":${ts}}`);
       } catch {
-        // Ignore transient send error
+        // Ignore
       }
     }
-  }, 2500);
+  }, 1200);
 
+  // Boot BOTH WebSocket Relay (instant NAT traversal!) and WebRTC P2P (direct UDP!) in parallel
+  connectWebSocketRelay();
   void initWebRTC();
 
   // Listen to match room for WebRTC signaling, fallback sync payloads, and terminal finished state
@@ -1102,9 +1341,9 @@ export function createOnlineMatchChannel(params: {
 
       if (data.status === 'finished' && !finishReported) {
         finishReported = true;
-        const ws = data.winnerSide;
+        const wsVal = data.winnerSide;
         const winnerSide: 'host' | 'guest' | 'draw' =
-          ws === 'host' || ws === 'guest' || ws === 'draw' ? ws : 'draw';
+          wsVal === 'host' || wsVal === 'guest' || wsVal === 'draw' ? wsVal : 'draw';
         const fb = data.forfeitBy;
         const forfeitBy: '' | 'host' | 'guest' = fb === 'host' || fb === 'guest' ? fb : '';
         onMatchFinished?.({
@@ -1173,11 +1412,11 @@ export function createOnlineMatchChannel(params: {
         }
       }
 
-      // Fallback Firestore sync payloads (used only while WebRTC channel is not open)
-      if (transport !== 'webrtc') {
+      // Fallback Firestore sync payloads (ONLY used when neither WebRTC nor WS is active)
+      if (transport === 'firestore' || transport === 'connecting') {
         const payloadStr = isHost ? data.guestInput : data.hostSnapshot;
         if (typeof payloadStr === 'string' && payloadStr.length > 0) {
-          handleIncomingJson(payloadStr);
+          handleIncomingJson(payloadStr, false);
         }
       }
     },
@@ -1191,9 +1430,9 @@ export function createOnlineMatchChannel(params: {
     encoded: string,
     priority = false,
   ) => {
-    if (closed || transport === 'webrtc') return;
+    if (closed || isWebRtcOpen() || isWsOpen()) return;
     const nowMs = Date.now();
-    // Faster responsive fallback (~8-9Hz, or immediate on priority goals/shots/actions)
+    // Responsive fallback (~8-9Hz, or immediate on priority goals/shots/actions)
     const minGapMs = priority ? 55 : isHost ? 125 : 105;
     if (fsWriteInFlight || nowMs - lastFsWriteMs < minGapMs) {
       pendingFsPayload = {
@@ -1205,7 +1444,7 @@ export function createOnlineMatchChannel(params: {
         const waitMs = Math.max(25, minGapMs - (nowMs - lastFsWriteMs));
         fsRetryTimer = window.setTimeout(() => {
           fsRetryTimer = null;
-          if (pendingFsPayload && !closed && transport !== 'webrtc') {
+          if (pendingFsPayload && !closed && !isWebRtcOpen() && !isWsOpen()) {
             const next = pendingFsPayload;
             pendingFsPayload = null;
             flushFirestoreFallback(next.field, next.encoded, next.priority);
@@ -1224,7 +1463,7 @@ export function createOnlineMatchChannel(params: {
       .catch(() => {})
       .finally(() => {
         fsWriteInFlight = false;
-        if (pendingFsPayload && !closed && transport !== 'webrtc') {
+        if (pendingFsPayload && !closed && !isWebRtcOpen() && !isWsOpen()) {
           const next = pendingFsPayload;
           pendingFsPayload = null;
           const waitMs = next.priority ? 30 : 45;
@@ -1237,12 +1476,38 @@ export function createOnlineMatchChannel(params: {
       });
   };
 
+  const sendCriticalControl = (payload: OnlineMatchFinishPayload) => {
+    const encoded = JSON.stringify({ f: 1, p: payload });
+    if (dc && dc.readyState === 'open') {
+      try {
+        dc.send(encoded);
+      } catch {
+        // Ignore
+      }
+    }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(encoded);
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
   return {
     getTransportMode: () => transport,
+
+    getEstimatedRttMs: () => Math.round(estimatedRttMs),
+
+    isLocalConnected: () =>
+      isNavigatorOnline() && (isWebRtcOpen() || isWsOpen() || !wsEverOpened),
 
     isCongested: () => {
       if (dc && dc.readyState === 'open') {
         return dc.bufferedAmount > 6144;
+      }
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        return ws.bufferedAmount > 6144;
       }
       return fsWriteInFlight;
     },
@@ -1250,18 +1515,8 @@ export function createOnlineMatchChannel(params: {
     sendWorldSnapshot: (snapshot: OnlineWorldSnapshot, priority = false) => {
       if (closed || !isHost) return;
       const encoded = encodeWorldSnapshotWire(snapshot);
-      if (dc && dc.readyState === 'open') {
-        // Backpressure protection: skip non-priority frames if SCTP buffer is backed up
-        // so high-latency links NEVER accumulate snowballing multi-second lag!
-        const maxBuf = priority ? 24576 : 8192;
-        if (dc.bufferedAmount > maxBuf) return;
-        try {
-          dc.send(encoded);
-          return;
-        } catch {
-          // Fall through to Firestore fallback
-        }
-      }
+      const maxBuf = priority ? 24576 : 8192;
+      if (sendRawFast(encoded, maxBuf)) return;
       if (encoded.length <= 11800) {
         flushFirestoreFallback('hostSnapshot', encoded, priority);
       }
@@ -1270,16 +1525,8 @@ export function createOnlineMatchChannel(params: {
     sendGuestInput: (input: OnlineGuestInputPacket, priority = false) => {
       if (closed || isHost) return;
       const encoded = encodeGuestInputWire(input);
-      if (dc && dc.readyState === 'open') {
-        const maxBuf = priority ? 24576 : 8192;
-        if (dc.bufferedAmount > maxBuf) return;
-        try {
-          dc.send(encoded);
-          return;
-        } catch {
-          // Fall through to Firestore fallback
-        }
-      }
+      const maxBuf = priority ? 24576 : 8192;
+      if (sendRawFast(encoded, maxBuf)) return;
       // On Firestore fallback, skip writing identical unchanged input unless heartbeat > 750ms
       const sig = `${Math.round(input.mx * 20)},${Math.round(input.my * 20)},${input.sprint ? 1 : 0},${input.actions.length}`;
       const nowMs = Date.now();
@@ -1292,9 +1539,43 @@ export function createOnlineMatchChannel(params: {
       }
     },
 
+    sendForfeitImmediate: (payload: OnlineMatchFinishPayload) => {
+      sendCriticalControl(payload);
+    },
+
+    notifyTabLeave: (payload: OnlineMatchFinishPayload) => {
+      if (finishReported) return;
+      sendCriticalControl(payload);
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          const body = JSON.stringify({ matchId: session.matchId, role: session.role });
+          navigator.sendBeacon('/api/online/leave', new Blob([body], { type: 'text/plain' }));
+        }
+      } catch {
+        // Ignore beacon error
+      }
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.close(4001, 'player_left');
+        } catch {
+          // Ignore
+        }
+      }
+      // Best-effort Firestore terminal commit (may complete during pagehide)
+      void updateDoc(matchRef, {
+        status: 'finished',
+        winnerSide: payload.winnerSide,
+        finalHostGoals: Math.max(0, Math.min(99, Math.floor(payload.finalHostGoals))),
+        finalGuestGoals: Math.max(0, Math.min(99, Math.floor(payload.finalGuestGoals))),
+        forfeitBy: payload.forfeitBy,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    },
+
     commitMatchFinished: async (payload: OnlineMatchFinishPayload) => {
       if (finishReported) return;
       finishReported = true;
+      sendCriticalControl(payload);
       try {
         await updateDoc(matchRef, {
           status: 'finished',
@@ -1314,6 +1595,10 @@ export function createOnlineMatchChannel(params: {
     close: () => {
       if (closed) return;
       closed = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('offline', handleWindowOffline);
+        window.removeEventListener('online', handleWindowOnline);
+      }
       if (iceFlushTimer !== null) {
         window.clearTimeout(iceFlushTimer);
         iceFlushTimer = null;
@@ -1326,6 +1611,10 @@ export function createOnlineMatchChannel(params: {
         window.clearInterval(keepaliveTimer);
         keepaliveTimer = null;
       }
+      if (wsReconnectTimer !== null) {
+        window.clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = null;
+      }
       if (fsRetryTimer !== null) {
         window.clearTimeout(fsRetryTimer);
         fsRetryTimer = null;
@@ -1333,6 +1622,14 @@ export function createOnlineMatchChannel(params: {
       if (unsubMatch) {
         unsubMatch();
         unsubMatch = null;
+      }
+      if (ws) {
+        try {
+          ws.close(1000, 'match_end');
+        } catch {
+          // Ignore
+        }
+        ws = null;
       }
       if (dc) {
         try {
@@ -1352,4 +1649,124 @@ export function createOnlineMatchChannel(params: {
       }
     },
   };
+}
+
+// ==================== ABANDONED ONLINE MATCH TRACKING & PENALTY SETTLEMENT ====================
+// Ensures closing the tab, refreshing, or losing internet mid-match still deducts trophies like a normal defeat!
+
+const PENDING_ONLINE_KEY_PREFIX = 'avengers_hockey_pending_online_v1_';
+const SETTLED_ONLINE_KEY_PREFIX = 'avengers_hockey_settled_online_v1_';
+
+export interface PendingOnlineMatchRecord {
+  matchId: string;
+  role: 'host' | 'guest';
+  squadIds: string[];
+  opponentName: string;
+  opponentTag: string;
+  startedAt: number;
+}
+
+export function savePendingOnlineMatch(accountKey: string, record: PendingOnlineMatchRecord): void {
+  try {
+    localStorage.setItem(`${PENDING_ONLINE_KEY_PREFIX}${accountKey}`, JSON.stringify(record));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadPendingOnlineMatch(accountKey: string): PendingOnlineMatchRecord | null {
+  try {
+    const raw = localStorage.getItem(`${PENDING_ONLINE_KEY_PREFIX}${accountKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingOnlineMatchRecord>;
+    if (
+      typeof parsed.matchId === 'string' &&
+      parsed.matchId.length >= 8 &&
+      (parsed.role === 'host' || parsed.role === 'guest') &&
+      Array.isArray(parsed.squadIds)
+    ) {
+      return {
+        matchId: parsed.matchId,
+        role: parsed.role,
+        squadIds: parsed.squadIds.filter((id): id is string => typeof id === 'string'),
+        opponentName: typeof parsed.opponentName === 'string' ? parsed.opponentName : 'rival',
+        opponentTag: typeof parsed.opponentTag === 'string' ? parsed.opponentTag : '',
+        startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
+      };
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  return null;
+}
+
+export function clearPendingOnlineMatch(accountKey: string): void {
+  try {
+    localStorage.removeItem(`${PENDING_ONLINE_KEY_PREFIX}${accountKey}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function hasSettledOnlineMatch(accountKey: string, matchId: string): boolean {
+  if (!matchId) return false;
+  try {
+    const raw = localStorage.getItem(`${SETTLED_ONLINE_KEY_PREFIX}${accountKey}`);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.includes(matchId);
+  } catch {
+    return false;
+  }
+}
+
+export function markOnlineMatchSettled(accountKey: string, matchId: string): void {
+  if (!matchId) return;
+  try {
+    const key = `${SETTLED_ONLINE_KEY_PREFIX}${accountKey}`;
+    const raw = localStorage.getItem(key);
+    const prev: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+    const next = Array.isArray(prev)
+      ? Array.from(new Set([...prev.filter((s) => typeof s === 'string'), matchId])).slice(-30)
+      : [matchId];
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Inspects Firestore for an abandoned online match when the player returns after closing/refreshing/disconnecting.
+ * If the rival had not already forfeited first, commits our forfeit to Firestore and returns 'loss'.
+ */
+export async function fetchAndSettleAbandonedOnlineMatch(
+  matchId: string,
+  myRole: 'host' | 'guest',
+): Promise<'win' | 'loss'> {
+  const oppRole: 'host' | 'guest' = myRole === 'host' ? 'guest' : 'host';
+  const matchRef = doc(db, 'onlineMatches', matchId);
+  try {
+    const snap = await getDoc(matchRef);
+    if (snap.exists()) {
+      const data = snap.data() as Record<string, unknown>;
+      if (data.status === 'finished') {
+        if (data.winnerSide === myRole) {
+          return 'win';
+        }
+        return 'loss';
+      }
+      // Match was still active when we left -> commit our forfeit so the rival gets their win immediately
+      await updateDoc(matchRef, {
+        status: 'finished',
+        winnerSide: oppRole,
+        finalHostGoals: 0,
+        finalGuestGoals: 0,
+        forfeitBy: myRole,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  } catch {
+    // Even if offline or doc unreachable, leaving mid-match counts as a defeat
+  }
+  return 'loss';
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Trophy, RotateCcw, Home, Award, AlertCircle, CheckCircle2, Globe } from 'lucide-react';
+import { Trophy, RotateCcw, Home, Award, AlertCircle, CheckCircle2, Globe, Swords } from 'lucide-react';
 import { RARITY_META } from '../data/animals';
 import type { MatchGradeResult, MatchSummaryData } from '../types/game';
 import { PixelAnimalCanvas } from './PixelAnimalCanvas';
@@ -25,9 +25,14 @@ export function PostMatchScreen({
   onPlayAgain,
   onReturnMenu,
 }: PostMatchScreenProps) {
-  const won = summary.playerGoals > summary.aiGoals;
-  const draw = summary.playerGoals === summary.aiGoals;
+  const won = summary.forcedOutcome
+    ? summary.forcedOutcome === 'win'
+    : summary.playerGoals > summary.aiGoals;
+  const draw = summary.forcedOutcome
+    ? summary.forcedOutcome === 'draw'
+    : summary.playerGoals === summary.aiGoals;
   const isOnline = Boolean(summary.isOnline);
+  const isFriendly = Boolean(summary.isFriendly);
 
   const [grade, setGrade] = useState<MatchGradeResult | null>(null);
   const [gradeLoading, setGradeLoading] = useState(true);
@@ -81,28 +86,44 @@ export function PostMatchScreen({
   }, [summary]);
 
   const title = won
-    ? isOnline
-      ? '¡VICTORIA ONLINE!'
-      : '¡VICTORIA GLACIAL!'
-    : draw
-      ? '¡EMPATE EN EL HIELO!'
+    ? isFriendly
+      ? '¡VICTORIA AMISTOSA!'
       : isOnline
-        ? 'DERROTA ONLINE'
-        : 'DERROTA EN LA PISTA';
+        ? '¡VICTORIA ONLINE!'
+        : '¡VICTORIA GLACIAL!'
+    : draw
+      ? isFriendly
+        ? '¡EMPATE AMISTOSO!'
+        : '¡EMPATE EN EL HIELO!'
+      : isFriendly
+        ? 'FIN DEL AMISTOSO'
+        : isOnline
+          ? 'DERROTA ONLINE'
+          : 'DERROTA EN LA PISTA';
 
   const rivalDisplay = summary.opponentName ? `@${summary.opponentName}` : 'RIVAL';
 
-  const subtitle = isOnline
+  const subtitle = isFriendly
     ? won
-      ? `Venciste en directo a ${rivalDisplay} ${summary.opponentTag ?? ''}.`
+      ? `Venciste en este amistoso contra ${rivalDisplay} ${summary.opponentTag ?? ''}.`
       : draw
-        ? `Empate en tiempo real contra ${rivalDisplay} ${summary.opponentTag ?? ''}.`
-        : `${rivalDisplay} ${summary.opponentTag ?? ''} se llevó este duelo online.`
-    : won
-      ? `Dominaste el hielo frente al equipo ${RARITY_META[summary.difficulty].label}.`
-      : draw
-        ? 'Partido igualado hasta el último segundo.'
-        : 'Ajusta tu alineación o desbloquea nuevas cartas para la revancha.';
+        ? `Empate amistoso contra ${rivalDisplay} ${summary.opponentTag ?? ''}.`
+        : `${rivalDisplay} ${summary.opponentTag ?? ''} se llevó este duelo amistoso.`
+    : isOnline
+      ? won
+        ? summary.forfeitReason
+          ? `Victoria automática ante ${rivalDisplay} ${summary.opponentTag ?? ''} con todas las recompensas.`
+          : `Venciste en directo a ${rivalDisplay} ${summary.opponentTag ?? ''}.`
+        : draw
+          ? `Empate en tiempo real contra ${rivalDisplay} ${summary.opponentTag ?? ''}.`
+          : summary.forfeitReason
+            ? `Derrota automática frente a ${rivalDisplay} ${summary.opponentTag ?? ''}.`
+            : `${rivalDisplay} ${summary.opponentTag ?? ''} se llevó este duelo online.`
+      : won
+        ? `Dominaste el hielo frente al equipo ${RARITY_META[summary.difficulty].label}.`
+        : draw
+          ? 'Partido igualado hasta el último segundo.'
+          : 'Ajusta tu alineación o desbloquea nuevas cartas para la revancha.';
 
   const accentBorder = won
     ? 'border-emerald-400'
@@ -132,15 +153,19 @@ export function PostMatchScreen({
             )}
             <div>
               <div className="flex items-center gap-2 text-xs font-mono text-sky-300 mb-1">
-                {isOnline ? (
+                {isFriendly ? (
+                  <Swords className="w-4 h-4 text-sky-400" />
+                ) : isOnline ? (
                   <Globe className="w-4 h-4 text-emerald-400" />
                 ) : (
                   <Trophy className="w-4 h-4 text-amber-400" />
                 )}
                 <span>
-                  {isOnline
-                    ? 'FINAL DEL PARTIDO · ONLINE 1V1 REAL'
-                    : `FINAL DEL PARTIDO · IA ${RARITY_META[summary.difficulty].shortLabel}`}
+                  {isFriendly
+                    ? 'FINAL DEL PARTIDO · AMISTOSO 1V1 (SIN COPAS)'
+                    : isOnline
+                      ? 'FINAL DEL PARTIDO · ONLINE 1V1 REAL'
+                      : `FINAL DEL PARTIDO · IA ${RARITY_META[summary.difficulty].shortLabel}`}
                 </span>
               </div>
               <h1
@@ -201,8 +226,18 @@ export function PostMatchScreen({
             </div>
 
             {summary.forfeitReason && (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-rose-950/90 border border-rose-400/60 text-rose-200 font-mono text-[11px] rounded-xs">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <div
+                className={`flex items-center gap-1.5 px-2.5 py-1 border font-mono text-[11px] rounded-xs ${
+                  won
+                    ? 'bg-emerald-950/90 border-emerald-400/60 text-emerald-200'
+                    : 'bg-rose-950/90 border-rose-400/60 text-rose-200'
+                }`}
+              >
+                {won ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span>{summary.forfeitReason}</span>
               </div>
             )}
@@ -212,24 +247,28 @@ export function PostMatchScreen({
         {/* Stats Row */}
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-center font-mono tabular-nums">
           {[
-            [
-              'COPAS GLOBAL',
-              summary.trophyOutcome
-                ? `${summary.trophyOutcome.globalDelta >= 0 ? '+' : ''}${summary.trophyOutcome.globalDelta}`
-                : won
-                  ? '+8'
-                  : draw
-                    ? '0'
-                    : isOnline
-                      ? '-1'
-                      : '-4',
-              (summary.trophyOutcome?.globalDelta ?? 0) > 0
-                ? 'text-yellow-300'
-                : (summary.trophyOutcome?.globalDelta ?? 0) < 0
-                  ? 'text-rose-400'
-                  : 'text-slate-300',
-            ],
-            ['MONEDAS', `+${summary.coinsEarned}`, 'text-amber-300'],
+            isFriendly
+              ? ['COPAS', 'SIN COPAS', 'text-slate-300']
+              : [
+                  'COPAS GLOBAL',
+                  summary.trophyOutcome
+                    ? `${summary.trophyOutcome.globalDelta >= 0 ? '+' : ''}${summary.trophyOutcome.globalDelta}`
+                    : won
+                      ? '+8'
+                      : draw
+                        ? '0'
+                        : isOnline
+                          ? '-1'
+                          : '-4',
+                  (summary.trophyOutcome?.globalDelta ?? 0) > 0
+                    ? 'text-yellow-300'
+                    : (summary.trophyOutcome?.globalDelta ?? 0) < 0
+                      ? 'text-rose-400'
+                      : 'text-slate-300',
+                ],
+            isFriendly
+              ? ['RECOMPENSA', 'AMISTOSO', 'text-sky-300']
+              : ['MONEDAS', `+${summary.coinsEarned}`, 'text-amber-300'],
             ['TIROS', String(summary.shotsTaken), 'text-sky-200'],
             ['ENTRADAS', String(summary.cleanTackles), 'text-emerald-300'],
             ['FALTAS', String(summary.foulsCommitted), 'text-rose-300'],
@@ -245,8 +284,23 @@ export function PostMatchScreen({
           ))}
         </div>
 
+        {/* Friendly Notice (Zero Trophies / Zero Coins) */}
+        {isFriendly && (
+          <div className="bg-[#0B1C34] border border-sky-400/45 p-3 sm:p-4 rounded-sm flex items-center gap-3">
+            <Swords className="w-5 h-5 text-sky-300 shrink-0" />
+            <div>
+              <div className="font-pixel text-[10px] sm:text-xs text-sky-300">
+                PARTIDO AMISTOSO · SIN COPAS NI MONEDAS
+              </div>
+              <p className="text-xs text-slate-300 mt-0.5">
+                Los partidos amistosos contra amigos son solo para jugar y divertirse: no otorgan ni quitan trofeos ni recompensas.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Trophy Payout Breakdown (Global + Per-Avenger Online Distribution) */}
-        {summary.trophyOutcome && (
+        {!isFriendly && summary.trophyOutcome && (
           <div className="bg-gradient-to-br from-[#131937] via-[#0B152A] to-[#0A1324] border border-amber-400/45 p-3 sm:p-4 rounded-sm space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -406,8 +460,20 @@ export function PostMatchScreen({
             }}
             className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 font-pixel text-xs bg-sky-500 hover:bg-sky-400 text-slate-950 border-2 border-sky-200 cursor-pointer whitespace-nowrap"
           >
-            {isOnline ? <Globe className="w-4 h-4" /> : <RotateCcw className="w-4 h-4" />}
-            <span>{isOnline ? 'BUSCAR OTRO RIVAL' : 'JUGAR OTRA VEZ'}</span>
+            {isFriendly ? (
+              <Swords className="w-4 h-4" />
+            ) : isOnline ? (
+              <Globe className="w-4 h-4" />
+            ) : (
+              <RotateCcw className="w-4 h-4" />
+            )}
+            <span>
+              {isFriendly
+                ? 'VOLVER A LA SALA'
+                : isOnline
+                  ? 'BUSCAR OTRO RIVAL'
+                  : 'JUGAR OTRA VEZ'}
+            </span>
           </button>
         </div>
       </div>

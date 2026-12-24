@@ -235,6 +235,7 @@ export type AppScreen =
   | 'PRE_MATCH'
   | 'MATCH'
   | 'ONLINE_SEARCH'
+  | 'FRIENDLY_LOBBY'
   | 'ONLINE_MATCH'
   | 'TRAINING'
   | 'TUTORIAL'
@@ -356,12 +357,16 @@ export interface MatchSummaryData {
   trophyOutcome?: MatchTrophyOutcome;
   coinsEarned: number;
   isOnline?: boolean;
+  isFriendly?: boolean;
+  friendlyRoomId?: string;
   opponentName?: string;
   opponentTag?: string;
   opponentAvatarType?: 'sprite' | 'custom';
   opponentAvatarValue?: string;
   opponentIsGuest?: boolean;
   forfeitReason?: string;
+  forcedOutcome?: 'win' | 'loss' | 'draw';
+  matchId?: string;
 }
 
 export type AuthMode = 'checking' | 'login' | 'guest' | 'google';
@@ -400,6 +405,24 @@ export interface OnlineMatchSession {
   role: 'host' | 'guest';
   localPlayer: OnlinePlayerPublicProfile;
   opponent: OnlinePlayerPublicProfile;
+  isFriendly?: boolean;
+  friendlyRoomId?: string;
+}
+
+export interface FriendlyRoomDoc {
+  roomId: string;
+  status: 'waiting' | 'starting' | 'closed';
+  hostUid: string;
+  hostProfile: OnlinePlayerPublicProfile;
+  hostReady: boolean;
+  invitedUid: string;
+  invitedUsername: string;
+  guestId: string;
+  guestProfile: OnlinePlayerPublicProfile | null;
+  guestReady: boolean;
+  matchId: string;
+  createdAtMs: number | null;
+  updatedAtMs: number | null;
 }
 
 export interface PersistedGameState {
@@ -434,6 +457,8 @@ export interface PublicPlayerProfile {
   heroTrophies: Record<string, number>;
   unlockedIds: string[];
   lineup: LineupSlot[];
+  isOnline?: boolean;
+  lastSeenAtMs?: number | null;
 }
 
 export interface FriendRequestRecord {

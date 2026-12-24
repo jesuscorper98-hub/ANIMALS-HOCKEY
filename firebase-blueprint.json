@@ -460,6 +460,15 @@
         "lineup": {
           "type": "array"
         },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Live online/offline presence indicator visible to friends."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest online presence heartbeat."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -608,6 +617,80 @@
         "acceptedBy",
         "createdAt"
       ]
+    },
+    "FriendlyRoom": {
+      "title": "FriendlyRoom",
+      "description": "PII-free live 1v1 friendly match waiting room where two friends can share a room link, edit lineups, ready up, and launch a no-trophy friendly match.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "starting", "closed"]
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostProfile": {
+          "type": "object"
+        },
+        "hostReady": {
+          "type": "boolean"
+        },
+        "invitedUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "invitedUsername": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "guestProfile": {
+          "type": "object"
+        },
+        "guestReady": {
+          "type": "boolean"
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomId",
+        "status",
+        "hostUid",
+        "hostProfile",
+        "hostReady",
+        "invitedUid",
+        "invitedUsername",
+        "guestId",
+        "guestProfile",
+        "guestReady",
+        "matchId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -646,6 +729,10 @@
     "/friendships/{pairId}": {
       "schema": { "$ref": "#/entities/Friendship" },
       "description": "Mutual friendships between verified Google accounts (keyed as sorted userA__userB)."
+    },
+    "/friendlyRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/FriendlyRoom" },
+      "description": "PII-free live 1v1 friendly match waiting rooms with shareable links, live lineup edits, and dual-ready launch."
     }
   }
 }

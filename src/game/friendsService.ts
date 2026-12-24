@@ -9,6 +9,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   where,
 } from 'firebase/firestore';
 import { ANIMAL_BY_ID, DEFAULT_LINEUP, STARTER_PACK_IDS } from '../data/animals';
@@ -64,6 +65,8 @@ function parsePublicProfile(uid: string, data: Record<string, unknown>): PublicP
       ? data.avatarValue
       : 'spider-man';
 
+  const lastSeenAtMs = readFirestoreTimestampMs(data.lastSeenAt ?? data.updatedAt);
+
   return {
     uid: typeof data.uid === 'string' ? data.uid : uid,
     playerTag: typeof data.playerTag === 'string' ? data.playerTag : '#000000',
@@ -80,7 +83,62 @@ function parsePublicProfile(uid: string, data: Record<string, unknown>): PublicP
     heroTrophies,
     unlockedIds,
     lineup: sanitizeLineupSlots(data.lineup, unlockedIds),
+    isOnline: data.isOnline === true,
+    lastSeenAtMs,
   };
+}
+
+export const FRIEND_ONLINE_THRESHOLD_MS = 95_000;
+
+function readFirestoreTimestampMs(value: unknown): number | null {
+  if (value instanceof Timestamp) return value.toMillis();
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toMillis' in value &&
+    typeof (value as { toMillis: unknown }).toMillis === 'function'
+  ) {
+    try {
+      const ms = (value as { toMillis: () => number }).toMillis();
+      return Number.isFinite(ms) ? ms : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** True only when the friend's profile reports isOnline === true AND their server heartbeat is fresh (<95s) */
+export function isFriendCurrentlyOnline(
+  profile: PublicPlayerProfile,
+  nowMs: number = Date.now(),
+  serverOffsetMs: number = 0,
+): boolean {
+  if (!profile.isOnline || !profile.lastSeenAtMs) return false;
+  const estServerNow = nowMs + serverOffsetMs;
+  return estServerNow - profile.lastSeenAtMs <= FRIEND_ONLINE_THRESHOLD_MS;
+}
+
+export function formatFriendPresenceLabel(
+  profile: PublicPlayerProfile,
+  nowMs: number = Date.now(),
+  serverOffsetMs: number = 0,
+): { online: boolean; label: string } {
+  if (isFriendCurrentlyOnline(profile, nowMs, serverOffsetMs)) {
+    return { online: true, label: 'En línea' };
+  }
+  if (!profile.lastSeenAtMs) {
+    return { online: false, label: 'Desconectado' };
+  }
+  const diffSec = Math.max(0, Math.floor((nowMs + serverOffsetMs - profile.lastSeenAtMs) / 1000));
+  if (diffSec < 120) return { online: false, label: 'Desconectado' };
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return { online: false, label: `Desconectado · hace ${diffMin}m` };
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return { online: false, label: `Desconectado · hace ${diffHours}h` };
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays <= 30) return { online: false, label: `Desconectado · hace ${diffDays}d` };
+  return { online: false, label: 'Desconectado' };
 }
 
 function parseFriendRequest(id: string, data: Record<string, unknown>): FriendRequestRecord {
@@ -158,6 +216,48 @@ export async function fetchPublicProfilesMap(
     }),
   );
   return out;
+}
+
+/**
+ * Live-subscribes to publicProfiles/{uid} for open Friends modal so online/offline badges
+ * and trophy changes update in real time, then immediately unsubscribes on close.
+ * Caps live listeners to 35 docs and uses one-time fetch for any overflow to protect Firestore quota.
+ */
+export function subscribePublicProfilesMap(
+  uids: string[],
+  onProfile: (uid: string, profile: PublicPlayerProfile) => void,
+): () => void {
+  const uniqueUids = Array.from(new Set(uids.filter(Boolean)));
+  const liveUids = uniqueUids.slice(0, 35);
+  const restUids = uniqueUids.slice(35);
+
+  const unsubs = liveUids.map((uid) =>
+    onSnapshot(
+      doc(db, 'publicProfiles', uid),
+      (snap) => {
+        if (snap.exists()) {
+          onProfile(uid, parsePublicProfile(uid, snap.data() as Record<string, unknown>));
+        }
+      },
+      (err) => {
+        console.error(`Failed to listen publicProfiles/${uid}:`, err);
+      },
+    ),
+  );
+
+  if (restUids.length > 0) {
+    void fetchPublicProfilesMap(restUids).then((map) => {
+      for (const [uid, prof] of Object.entries(map)) {
+        onProfile(uid, prof);
+      }
+    });
+  }
+
+  return () => {
+    for (const unsub of unsubs) {
+      unsub();
+    }
+  };
 }
 
 /**

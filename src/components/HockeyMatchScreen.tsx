@@ -87,6 +87,7 @@ interface HockeyMatchScreenProps {
   onFinishMatch: (summary: MatchSummaryData) => void;
   onExitToMenu: () => void;
   onCompleteTutorial?: () => void;
+  onAbruptOnlineLeave?: () => void;
 }
 
 // Large ice rink world dimensions (intentionally larger than camera view)
@@ -301,6 +302,7 @@ export function HockeyMatchScreen({
   onFinishMatch,
   onExitToMenu,
   onCompleteTutorial,
+  onAbruptOnlineLeave,
 }: HockeyMatchScreenProps) {
   const isTraining = mode === 'training';
   const isTutorial = mode === 'tutorial';
@@ -667,13 +669,13 @@ export function HockeyMatchScreen({
     my: number;
     sprint: boolean;
     pendingActions: OnlineActionEvent[];
-    lastActionId: number;
+    processedActionIds: Set<number>;
   }>({
     mx: 0,
     my: 0,
     sprint: false,
     pendingActions: [],
-    lastActionId: 0,
+    processedActionIds: new Set<number>(),
   });
   const guestActionSeqRef = useRef(0);
   const guestInputSeqRef = useRef(0);
@@ -681,6 +683,8 @@ export function HockeyMatchScreen({
   const guestLatestSnapRef = useRef<OnlineWorldSnapshot | null>(null);
   const guestSnapRxAtRef = useRef<number>(0);
   const guestSnapIntervalMsRef = useRef<number>(45);
+  const guestSwitchLockRef = useRef<{ id: string; until: number }>({ id: '', until: 0 });
+  const guestShotLockRef = useRef<{ oldOwnerId: string; until: number }>({ oldOwnerId: '', until: 0 });
   const guestLastSentInputRef = useRef<{ mx: number; my: number; sprint: boolean }>({
     mx: 0,
     my: 0,
@@ -2246,14 +2250,35 @@ export function HockeyMatchScreen({
       guestRecentActionsRef.current = activeRecent.slice(-5);
 
       const sim = simRef.current;
+      const rttMs = onlineChannelRef.current?.getEstimatedRttMs() ?? 65;
       if (sim) {
-        // Instant 0ms optimistic visual animation on Guest's own skater
+        // Instant 0ms optimistic visual animation & local physics release on Guest's own skater!
         const mySkater = sim.skaters.find((sk) => sk.id === sim.remoteControlledId);
         if (mySkater) {
           if (action.type === 'shoot') {
             mySkater.shootAnimUntil = now + 220;
-            soundEngine.playShot(Math.max(0.35, action.power ?? 0.55));
+            const pwr = Math.max(0.25, Math.min(1, action.power ?? 0.55));
+            soundEngine.playShot(Math.max(0.35, pwr));
             guestOptimisticSfxRef.current = { sfx: 'shoot', at: now };
+            // 0ms optimistic puck release so passing & shooting feel identical to offline bot matches!
+            if (sim.puck.ownerId === mySkater.id) {
+              const dirX = action.dx ?? mySkater.facing;
+              const dirY = action.dy ?? 0;
+              const len = Math.hypot(dirX, dirY) || 1;
+              const nx = dirX / len;
+              const ny = dirY / len;
+              const shotSpeed = 460 + pwr * 470 + mySkater.data.stats.shooting * 2.1;
+              sim.puck.ownerId = null;
+              sim.puck.x = mySkater.x + nx * 26;
+              sim.puck.y = mySkater.y + ny * 18;
+              sim.puck.vx = nx * shotSpeed;
+              sim.puck.vy = ny * shotSpeed;
+              sim.puck.vz = action.lob ? 240 + pwr * 140 : pwr > 0.65 ? 95 : 22;
+              guestShotLockRef.current = {
+                oldOwnerId: mySkater.id,
+                until: now + Math.min(340, rttMs + 110),
+              };
+            }
           } else if (action.type === 'tackle') {
             mySkater.tackleUntil = now + 260;
             soundEngine.playTackle();
@@ -2262,6 +2287,30 @@ export function HockeyMatchScreen({
             mySkater.abilityUntil = now + 450;
             soundEngine.playAbility();
             guestOptimisticSfxRef.current = { sfx: 'ability', at: now };
+          } else if (action.type === 'switch') {
+            // 0ms optimistic skater switch so changing defenders never waits for a cross-ocean round-trip!
+            const currentCtrl = sim.skaters.find((s) => s.id === sim.remoteControlledId);
+            if (!(currentCtrl?.data.isGoalkeeper && sim.puck.ownerId === currentCtrl.id)) {
+              const cands = sim.skaters.filter(
+                (s) =>
+                  s.team === 'ai' &&
+                  !s.data.isGoalkeeper &&
+                  s.id !== sim.remoteControlledId &&
+                  now >= s.penalizedUntil,
+              );
+              cands.sort(
+                (a, b) =>
+                  Math.hypot(a.x - sim.puck.x, a.y - sim.puck.y) -
+                  Math.hypot(b.x - sim.puck.x, b.y - sim.puck.y),
+              );
+              if (cands[0]) {
+                sim.remoteControlledId = cands[0].id;
+                guestSwitchLockRef.current = {
+                  id: cands[0].id,
+                  until: now + Math.min(420, rttMs + 140),
+                };
+              }
+            }
           }
         }
       }
@@ -2957,21 +3006,33 @@ export function HockeyMatchScreen({
         (isOnlineHost && payload.winnerSide === 'host') ||
         (isOnlineGuest && payload.winnerSide === 'guest');
       const isDraw = payload.winnerSide === 'draw';
-      const coinsEarned = iWon
-        ? 260 + myGoals * 20
-        : isDraw
-          ? 140 + myGoals * 10
-          : 80 + myGoals * 10;
+      const isFriendly = Boolean(onlineSession.isFriendly);
+      const forcedOutcome: 'win' | 'loss' | 'draw' = iWon ? 'win' : isDraw ? 'draw' : 'loss';
+      const coinsEarned = isFriendly
+        ? 0
+        : iWon
+          ? 260 + myGoals * 20
+          : isDraw
+            ? 140 + myGoals * 10
+            : 80 + myGoals * 10;
 
       let forfeitReason: string | undefined;
       if (payload.forfeitBy === 'host') {
-        forfeitReason = isOnlineHost
-          ? 'Abandonaste el partido online.'
-          : `@${onlineSession.opponent.username} abandonó o perdió la conexión.`;
+        forfeitReason = isFriendly
+          ? isOnlineHost
+            ? 'Saliste del partido amistoso (sin pérdida de copas).'
+            : `@${onlineSession.opponent.username} salió o se desconectó del partido amistoso.`
+          : isOnlineHost
+            ? 'Te rendiste o perdiste la conexión. Derrota automática.'
+            : `@${onlineSession.opponent.username} se rindió o se desconectó. ¡Victoria automática!`;
       } else if (payload.forfeitBy === 'guest') {
-        forfeitReason = isOnlineGuest
-          ? 'Abandonaste el partido online.'
-          : `@${onlineSession.opponent.username} abandonó o perdió la conexión.`;
+        forfeitReason = isFriendly
+          ? isOnlineGuest
+            ? 'Saliste del partido amistoso (sin pérdida de copas).'
+            : `@${onlineSession.opponent.username} salió o se desconectó del partido amistoso.`
+          : isOnlineGuest
+            ? 'Te rendiste o perdiste la conexión. Derrota automática.'
+            : `@${onlineSession.opponent.username} se rindió o se desconectó. ¡Victoria automática!`;
       }
 
       const mySquad = isOnlineHost ? playerTeam : aiTeam;
@@ -3009,18 +3070,22 @@ export function HockeyMatchScreen({
         heroContributions,
         coinsEarned,
         isOnline: true,
+        isFriendly,
+        friendlyRoomId: onlineSession.friendlyRoomId,
         opponentName: onlineSession.opponent.username,
         opponentTag: onlineSession.opponent.playerTag,
         opponentAvatarType: onlineSession.opponent.avatarType,
         opponentAvatarValue: onlineSession.opponent.avatarValue,
         opponentIsGuest: onlineSession.opponent.isGuest,
         forfeitReason,
+        forcedOutcome,
+        matchId: onlineSession.matchId,
       });
     },
     [onlineSession, isOnlineHost, isOnlineGuest, playerTeam, aiTeam, difficulty, onFinishMatch],
   );
 
-  // Forfeit / Abandon Online Match (never pauses — commits real forfeit to rival immediately!)
+  // Forfeit / Abandon Online Match (never pauses — notifies rival instantly & commits normal defeat!)
   const handleForfeitOnline = useCallback(() => {
     if (!onlineSession || onlineFinishHandledRef.current) return;
     soundEngine.playWhistle();
@@ -3033,6 +3098,7 @@ export function HockeyMatchScreen({
       finalGuestGoals: sim?.aiGoals ?? 0,
       forfeitBy: mySide,
     };
+    onlineChannelRef.current?.sendForfeitImmediate(payload);
     void onlineChannelRef.current?.commitMatchFinished(payload);
     completeOnlineMatch(payload);
   }, [onlineSession, isOnlineHost, completeOnlineMatch]);
@@ -3055,9 +3121,14 @@ export function HockeyMatchScreen({
         r.my = input.my;
         r.sprint = input.sprint;
         if (Array.isArray(input.actions)) {
+          // Out-of-order UDP-safe deduplication using bounded Set (never drops reordered buttons!)
           for (const a of input.actions) {
-            if (a.id > r.lastActionId) {
-              r.lastActionId = a.id;
+            if (!r.processedActionIds.has(a.id)) {
+              r.processedActionIds.add(a.id);
+              if (r.processedActionIds.size > 80) {
+                const oldest = r.processedActionIds.values().next().value;
+                if (oldest !== undefined) r.processedActionIds.delete(oldest);
+              }
               r.pendingActions.push(a);
             }
           }
@@ -3067,7 +3138,7 @@ export function HockeyMatchScreen({
         if (!isOnlineGuest) return;
         const now = performance.now();
         if (guestSnapRxAtRef.current > 0) {
-          const gapMs = Math.max(16, Math.min(350, now - guestSnapRxAtRef.current));
+          const gapMs = Math.max(16, Math.min(450, now - guestSnapRxAtRef.current));
           guestSnapIntervalMsRef.current = guestSnapIntervalMsRef.current * 0.78 + gapMs * 0.22;
         }
         guestSnapRxAtRef.current = now;
@@ -3075,13 +3146,26 @@ export function HockeyMatchScreen({
         const sim = simRef.current;
         if (!sim) return;
         const prevGuestGoals = sim.aiGoals;
-        sim.clockSec = snap.clk;
+        // Keep local 60fps clock smooth; only snap if drift > 0.35s or during freeze/halftime
+        if (snap.gf > 0 || snap.ht > 0 || Math.abs(sim.clockSec - snap.clk) > 0.35) {
+          sim.clockSec = snap.clk;
+        }
         sim.half = snap.h;
         sim.playerSide = snap.ps;
         sim.playerGoals = snap.sh;
         sim.aiGoals = snap.sg;
         sim.controlledId = snap.ch;
-        sim.remoteControlledId = snap.cg;
+        // Respect Guest's optimistic skater switch briefly so in-flight packets don't yank control back!
+        const swLock = guestSwitchLockRef.current;
+        const puckOwnedByGuest = Boolean(
+          snap.pk.ow && sim.skaters.some((sk) => sk.id === snap.pk.ow && sk.team === 'ai'),
+        );
+        if (puckOwnedByGuest || now >= swLock.until || snap.cg === swLock.id) {
+          sim.remoteControlledId = snap.cg;
+          if (snap.cg === swLock.id) {
+            guestSwitchLockRef.current.until = 0;
+          }
+        }
         if (snap.pk.ow) {
           const ownerSkater = sim.skaters.find((sk) => sk.id === snap.pk.ow);
           if (ownerSkater && ownerSkater.team === 'ai') {
@@ -3155,14 +3239,62 @@ export function HockeyMatchScreen({
       onMatchFinished: (payload) => {
         completeOnlineMatch(payload);
       },
+      onPeerDisconnected: () => {
+        if (onlineFinishHandledRef.current) return;
+        const sim = simRef.current;
+        const mySide: 'host' | 'guest' = isOnlineHost ? 'host' : 'guest';
+        const oppSide: 'host' | 'guest' = isOnlineHost ? 'guest' : 'host';
+        const payload: OnlineMatchFinishPayload = {
+          winnerSide: mySide,
+          finalHostGoals: sim?.playerGoals ?? 0,
+          finalGuestGoals: sim?.aiGoals ?? 0,
+          forfeitBy: oppSide,
+        };
+        void onlineChannelRef.current?.commitMatchFinished(payload);
+        completeOnlineMatch(payload);
+      },
+      onLocalDisconnected: () => {
+        if (onlineFinishHandledRef.current) return;
+        const sim = simRef.current;
+        const mySide: 'host' | 'guest' = isOnlineHost ? 'host' : 'guest';
+        const oppSide: 'host' | 'guest' = isOnlineHost ? 'guest' : 'host';
+        const payload: OnlineMatchFinishPayload = {
+          winnerSide: oppSide,
+          finalHostGoals: sim?.playerGoals ?? 0,
+          finalGuestGoals: sim?.aiGoals ?? 0,
+          forfeitBy: mySide,
+        };
+        void onlineChannelRef.current?.commitMatchFinished(payload);
+        completeOnlineMatch(payload);
+      },
     });
 
     onlineChannelRef.current = channel;
+
+    // Immediately notify rival & apply abrupt-leave penalty if user closes tab or refreshes mid-match
+    const handleAbruptPageLeave = () => {
+      if (onlineFinishHandledRef.current) return;
+      const sim = simRef.current;
+      const mySide: 'host' | 'guest' = isOnlineHost ? 'host' : 'guest';
+      const oppSide: 'host' | 'guest' = isOnlineHost ? 'guest' : 'host';
+      channel.notifyTabLeave({
+        winnerSide: oppSide,
+        finalHostGoals: sim?.playerGoals ?? 0,
+        finalGuestGoals: sim?.aiGoals ?? 0,
+        forfeitBy: mySide,
+      });
+      onAbruptOnlineLeave?.();
+    };
+    window.addEventListener('pagehide', handleAbruptPageLeave);
+    window.addEventListener('beforeunload', handleAbruptPageLeave);
+
     return () => {
+      window.removeEventListener('pagehide', handleAbruptPageLeave);
+      window.removeEventListener('beforeunload', handleAbruptPageLeave);
       channel.close();
       onlineChannelRef.current = null;
     };
-  }, [onlineSession, isOnlineHost, isOnlineGuest, completeOnlineMatch, spawnParticles]);
+  }, [onlineSession, isOnlineHost, isOnlineGuest, completeOnlineMatch, spawnParticles, onAbruptOnlineLeave]);
 
   // Keyboard Listeners (PC: WASD + Arrows + Shift + Space + Q/E + R + Tab/C + J/K/X + Esc)
   useEffect(() => {
@@ -3379,7 +3511,8 @@ export function HockeyMatchScreen({
 
     const step = (now: number) => {
       const rawFrameMs = now - lastTime;
-      const dt = Math.min(0.04, Math.max(0.001, rawFrameMs / 1000));
+      // Allow up to 65ms per tick (~15fps floor) so slower devices NEVER run the match in slow motion!
+      const dt = Math.min(0.065, Math.max(0.001, rawFrameMs / 1000));
       lastTime = now;
 
       // Update adaptive performance governor (ignore background tab pauses > 110ms)
@@ -3518,21 +3651,29 @@ export function HockeyMatchScreen({
 
         const snap = guestLatestSnapRef.current;
         if (snap && snap.sk.length === sim.skaters.length) {
-          // Adaptive extrapolation window: smoothly fills packet gaps across continents OR Firestore fallback!
+          // Tick local broadcast clock smoothly at 60fps between Host snapshots
+          if (!inGoalFreeze && !inOnlineHalftime && sim.clockSec > 0) {
+            sim.clockSec = Math.max(0, sim.clockSec - dt);
+          }
+
+          // Live cross-region one-way latency compensation (measured via real ping/pong!)
+          const rttMs = onlineChannelRef.current?.getEstimatedRttMs() ?? 65;
+          const halfRttSec = Math.min(0.22, (rttMs / 1000) * 0.5);
           const rawAgeSec =
             guestSnapRxAtRef.current > 0 ? Math.max(0, (now - guestSnapRxAtRef.current) / 1000) : 0;
+          // Smoothly damped extrapolation horizon (up to 0.34s) so distant links NEVER freeze between packets!
           const extrapSec =
             inGoalFreeze || inOnlineHalftime
               ? 0
-              : rawAgeSec <= 0.1
-                ? rawAgeSec
-                : Math.min(0.21, 0.1 + (rawAgeSec - 0.1) * 0.65);
+              : rawAgeSec <= 0.14
+                ? rawAgeSec + halfRttSec * 0.35
+                : Math.min(0.34, 0.14 + halfRttSec * 0.35 + (rawAgeSec - 0.14) * 0.52);
 
-          // Adaptive frame-rate-independent exponential smoothing rate
+          // Adaptive frame-rate-independent convergence rate
           const estGapMs = guestSnapIntervalMsRef.current;
-          const remoteSmoothK = estGapMs > 105 ? 10.5 : estGapMs > 65 ? 13.5 : 17.5;
+          const remoteSmoothK = estGapMs > 120 ? 11.5 : estGapMs > 65 ? 14.5 : 18.5;
           const remoteAlpha = 1 - Math.exp(-remoteSmoothK * dt);
-          const puckAlpha = 1 - Math.exp(-(remoteSmoothK + 4.5) * dt);
+          const puckAlpha = 1 - Math.exp(-(remoteSmoothK + 5.0) * dt);
 
           for (let i = 0; i < sim.skaters.length; i++) {
             const s = sim.skaters[i];
@@ -3575,7 +3716,7 @@ export function HockeyMatchScreen({
               !isPenalized;
 
             if (isMyPredictedSkater) {
-              // 1) CLIENT-SIDE PREDICTION: 0ms instant movement feel even at 250ms+ international ping!
+              // 1) CLIENT-SIDE PREDICTION: 0ms instant movement feel even at 300ms+ international ping!
               let maxSpeed = (195 + s.data.stats.speed * 1.45) * (isWebbed ? 0.55 : 1);
               if (now < s.abilityUntil) maxSpeed *= 1.18;
               if (localSprint && s.stamina > 8 && Math.hypot(localMx, localMy) > 0.1) {
@@ -3635,43 +3776,57 @@ export function HockeyMatchScreen({
                 if (s.x > rightBarrierX) s.x = rightBarrierX;
               }
 
-              // Soft elastic reconciliation against Host's extrapolated authoritative position
+              // RTT-aware elastic reconciliation: deadband scales with ping so high-ping prediction NEVER fights your joystick!
               const errX = authX - s.x;
               const errY = authY - s.y;
               const errDist = Math.hypot(errX, errY);
-              if (errDist > 175) {
+              const rttDeadband = 16 + halfRttSec * 85;
+              if (errDist > 215) {
                 // Major teleport (faceoff / portal / goal reset) -> crisp instant snap
                 s.x = authX;
                 s.y = authY;
                 s.vx = ns.vx;
                 s.vy = ns.vy;
-              } else if (errDist > 12) {
-                const blendRate = errDist > 75 ? 11 : 5.5;
+              } else if (errDist > rttDeadband) {
+                const blendRate = errDist > 95 ? 9.5 : 4.2;
                 const corr = 1 - Math.exp(-blendRate * dt);
                 s.x += errX * corr;
                 s.y += errY * corr;
               }
             } else {
-              // 2) VELOCITY DEAD-RECKONING + EXPONENTIAL INTERPOLATION for all other 9 skaters!
+              // 2) CONTINUOUS 60FPS PHYSICS CO-SIMULATION + SMOOTH CONVERGENCE for all other 9 skaters!
+              // Integrates velocity every frame so distant players NEVER freeze or stutter between packets!
+              if (!inGoalFreeze && !inOnlineHalftime) {
+                s.vx += (ns.vx - s.vx) * Math.min(1, dt * 15);
+                s.vy += (ns.vy - s.vy) * Math.min(1, dt * 15);
+                s.x = Math.max(ICE_LEFT + 22, Math.min(ICE_RIGHT - 22, s.x + s.vx * dt));
+                s.y = Math.max(ICE_TOP + 22, Math.min(ICE_BOTTOM - 22, s.y + s.vy * dt));
+              }
               const dist = Math.hypot(authX - s.x, authY - s.y);
-              if (dist > 195 || inGoalFreeze) {
+              if (dist > 205 || inGoalFreeze) {
                 s.x = authX;
                 s.y = authY;
               } else {
                 s.x += (authX - s.x) * remoteAlpha;
                 s.y += (authY - s.y) * remoteAlpha;
               }
-              s.vx += (ns.vx - s.vx) * Math.min(1, dt * 14);
-              s.vy += (ns.vy - s.vy) * Math.min(1, dt * 14);
               s.facing = ns.f;
               s.stamina = ns.st;
             }
           }
 
-          // Smooth 3D Puck Dead-Reckoning & Trail on Guest
-          sim.puck.ownerId = snap.pk.ow;
-          if (snap.pk.ow) {
-            const ow = sim.skaters.find((sk) => sk.id === snap.pk.ow);
+          // Smooth 3D Puck 60FPS Physics Co-Simulation & Optimistic Shot Release on Guest!
+          const shotLock = guestShotLockRef.current;
+          const ignoreStaleOldOwner =
+            now < shotLock.until && snap.pk.ow === shotLock.oldOwnerId;
+          const effectiveOwnerId = ignoreStaleOldOwner ? null : snap.pk.ow;
+          if (!snap.pk.ow || snap.pk.ow !== shotLock.oldOwnerId) {
+            guestShotLockRef.current.until = 0;
+          }
+
+          sim.puck.ownerId = effectiveOwnerId;
+          if (effectiveOwnerId) {
+            const ow = sim.skaters.find((sk) => sk.id === effectiveOwnerId);
             if (ow) {
               sim.puck.x = ow.x + ow.facing * 24;
               sim.puck.y = ow.y + 12;
@@ -3682,31 +3837,68 @@ export function HockeyMatchScreen({
             }
             if (sim.puck.trail.length > 0) sim.puck.trail.length = 0;
           } else {
-            const pkExtrap = Math.min(0.18, extrapSec);
-            const targetPkX = Math.max(
-              ICE_LEFT + 8,
-              Math.min(ICE_RIGHT - 8, snap.pk.x + snap.pk.vx * pkExtrap),
-            );
-            const targetPkY = Math.max(
-              ICE_TOP + 8,
-              Math.min(ICE_BOTTOM - 8, snap.pk.y + snap.pk.vy * pkExtrap),
-            );
-            const targetPkZ = Math.max(
-              0,
-              snap.pk.z + snap.pk.vz * pkExtrap - 0.5 * 520 * pkExtrap * pkExtrap,
-            );
-            if (Math.hypot(targetPkX - sim.puck.x, targetPkY - sim.puck.y) > 260) {
-              sim.puck.x = targetPkX;
-              sim.puck.y = targetPkY;
-              sim.puck.z = targetPkZ;
-            } else {
-              sim.puck.x += (targetPkX - sim.puck.x) * puckAlpha;
-              sim.puck.y += (targetPkY - sim.puck.y) * puckAlpha;
-              sim.puck.z += (targetPkZ - sim.puck.z) * puckAlpha;
+            // Run continuous 60fps puck flight + bounce locally between packets!
+            if (!inGoalFreeze && !inOnlineHalftime) {
+              sim.puck.x += sim.puck.vx * dt;
+              sim.puck.y += sim.puck.vy * dt;
+              const iceDrag = sim.puck.z > 2 ? Math.pow(0.84, dt) : Math.pow(0.46, dt);
+              sim.puck.vx *= iceDrag;
+              sim.puck.vy *= iceDrag;
+              if (sim.puck.z > 0 || sim.puck.vz > 0) {
+                sim.puck.vz -= 520 * dt;
+                sim.puck.z += sim.puck.vz * dt;
+                if (sim.puck.z <= 0) {
+                  sim.puck.z = 0;
+                  sim.puck.vz = Math.abs(sim.puck.vz) > 45 ? -sim.puck.vz * 0.45 : 0;
+                }
+              }
+              if (sim.puck.x < ICE_LEFT + 8) {
+                sim.puck.x = ICE_LEFT + 8;
+                sim.puck.vx = Math.abs(sim.puck.vx) * 0.72;
+              } else if (sim.puck.x > ICE_RIGHT - 8) {
+                sim.puck.x = ICE_RIGHT - 8;
+                sim.puck.vx = -Math.abs(sim.puck.vx) * 0.72;
+              }
+              if (sim.puck.y < ICE_TOP + 8) {
+                sim.puck.y = ICE_TOP + 8;
+                sim.puck.vy = Math.abs(sim.puck.vy) * 0.72;
+              } else if (sim.puck.y > ICE_BOTTOM - 8) {
+                sim.puck.y = ICE_BOTTOM - 8;
+                sim.puck.vy = -Math.abs(sim.puck.vy) * 0.72;
+              }
             }
-            sim.puck.vx = snap.pk.vx;
-            sim.puck.vy = snap.pk.vy;
-            sim.puck.vz = snap.pk.vz;
+
+            // Reconcile smoothly against Host's extrapolated puck (skip while optimistic shot is awaiting confirmation)
+            if (!ignoreStaleOldOwner) {
+              const pkExtrap = Math.min(0.28, extrapSec);
+              const targetPkX = Math.max(
+                ICE_LEFT + 8,
+                Math.min(ICE_RIGHT - 8, snap.pk.x + snap.pk.vx * pkExtrap),
+              );
+              const targetPkY = Math.max(
+                ICE_TOP + 8,
+                Math.min(ICE_BOTTOM - 8, snap.pk.y + snap.pk.vy * pkExtrap),
+              );
+              const targetPkZ = Math.max(
+                0,
+                snap.pk.z + snap.pk.vz * pkExtrap - 0.5 * 520 * pkExtrap * pkExtrap,
+              );
+              if (Math.hypot(targetPkX - sim.puck.x, targetPkY - sim.puck.y) > 260) {
+                sim.puck.x = targetPkX;
+                sim.puck.y = targetPkY;
+                sim.puck.z = targetPkZ;
+                sim.puck.vx = snap.pk.vx;
+                sim.puck.vy = snap.pk.vy;
+                sim.puck.vz = snap.pk.vz;
+              } else {
+                sim.puck.x += (targetPkX - sim.puck.x) * puckAlpha;
+                sim.puck.y += (targetPkY - sim.puck.y) * puckAlpha;
+                sim.puck.z += (targetPkZ - sim.puck.z) * puckAlpha;
+                sim.puck.vx += (snap.pk.vx - sim.puck.vx) * puckAlpha;
+                sim.puck.vy += (snap.pk.vy - sim.puck.vy) * puckAlpha;
+                sim.puck.vz += (snap.pk.vz - sim.puck.vz) * puckAlpha;
+              }
+            }
 
             // Crisp puck trail on fast shots (auto-shortened on weak devices)
             const pkSpd = Math.hypot(sim.puck.vx, sim.puck.vy);
@@ -3769,11 +3961,12 @@ export function HockeyMatchScreen({
           );
         }
 
-        // Detect Host disconnect timeout (>18s silence after initial grace window)
+        // Detect Host disconnect timeout (>8.5s silence while OUR OWN connection is healthy)
         if (
           onlineChannelRef.current &&
-          Date.now() - onlineMatchBootMsRef.current > 12000 &&
-          Date.now() - onlineChannelRef.current.getLastPeerActivityMs() > 18000
+          onlineChannelRef.current.isLocalConnected() &&
+          Date.now() - onlineMatchBootMsRef.current > 8000 &&
+          Date.now() - onlineChannelRef.current.getLastPeerActivityMs() > 8500
         ) {
           const payload: OnlineMatchFinishPayload = {
             winnerSide: 'guest',
@@ -3819,14 +4012,27 @@ export function HockeyMatchScreen({
               triggerSlideTackle(remoteCtrl, act.dx, act.dy);
             } else if (act.type === 'ability' && remoteCtrl) {
               triggerUniqueAbility(remoteCtrl);
-            } else if (act.type === 'shoot' && remoteCtrl && sim.puck.ownerId === remoteCtrl.id) {
-              firePuck(
-                remoteCtrl,
-                act.dx ?? remoteCtrl.facing,
-                act.dy ?? 0,
-                act.power ?? 0.6,
-                Boolean(act.lob),
-              );
+            } else if (act.type === 'shoot') {
+              // Latency-forgiving shot check: allow whichever Guest skater owns the puck OR a close one-timer!
+              const guestOwner = sim.puck.ownerId
+                ? sim.skaters.find((sk) => sk.id === sim.puck.ownerId && sk.team === 'ai')
+                : null;
+              const shooter =
+                guestOwner ??
+                (!sim.puck.ownerId &&
+                remoteCtrl &&
+                Math.hypot(sim.puck.x - remoteCtrl.x, sim.puck.y - remoteCtrl.y) < 48
+                  ? remoteCtrl
+                  : null);
+              if (shooter) {
+                firePuck(
+                  shooter,
+                  act.dx ?? shooter.facing,
+                  act.dy ?? 0,
+                  act.power ?? 0.6,
+                  Boolean(act.lob),
+                );
+              }
             }
           }
         }
@@ -5652,15 +5858,16 @@ export function HockeyMatchScreen({
           }
         }
 
-        // ONLINE HOST: Adaptive 30Hz broadcast (instant flush on goals/shots/tackles, auto-backs off on congestion!)
+        // ONLINE HOST: Adaptive 30Hz broadcast over WebRTC or WebSocket Relay (instant flush on goals/shots/tackles!)
         if (isOnlineHost && onlineChannelRef.current) {
           netSyncAcc += dt;
-          const isWebRtc = onlineChannelRef.current.getTransportMode() === 'webrtc';
+          const tMode = onlineChannelRef.current.getTransportMode();
+          const isFastLink = tMode === 'webrtc' || tMode === 'ws';
           const isCongested = onlineChannelRef.current.isCongested();
-          const hostTickInterval = !isWebRtc
+          const hostTickInterval = !isFastLink
             ? 0.085
             : isCongested || perfTierRef.current >= 2
-              ? 0.05
+              ? 0.048
               : 0.033;
           const hasPriorityEvent = hostForceSyncRef.current;
 
@@ -5732,8 +5939,9 @@ export function HockeyMatchScreen({
           }
 
           if (
-            Date.now() - onlineMatchBootMsRef.current > 12000 &&
-            Date.now() - onlineChannelRef.current.getLastPeerActivityMs() > 18000
+            onlineChannelRef.current.isLocalConnected() &&
+            Date.now() - onlineMatchBootMsRef.current > 8000 &&
+            Date.now() - onlineChannelRef.current.getLastPeerActivityMs() > 8500
           ) {
             const payload: OnlineMatchFinishPayload = {
               winnerSide: 'host',
@@ -7114,13 +7322,13 @@ export function HockeyMatchScreen({
               <div className="flex items-center gap-1.5 relative">
                 <div
                   className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs border font-broadcast font-bold tracking-wider text-xs ${
-                    onlineTransport === 'webrtc'
+                    onlineTransport === 'webrtc' || onlineTransport === 'ws'
                       ? 'bg-[#081915]/90 border-emerald-400/50 text-emerald-300'
                       : 'bg-[#081529]/90 border-sky-400/50 text-sky-200'
                   }`}
                 >
                   <Wifi className="w-3.5 h-3.5 shrink-0" />
-                  <span>EN DIRECTO</span>
+                  <span>{onlineSession?.isFriendly ? 'AMISTOSO' : 'EN DIRECTO'}</span>
                 </div>
                 <button
                   type="button"
@@ -7128,7 +7336,11 @@ export function HockeyMatchScreen({
                     soundEngine.playClick();
                     setForfeitConfirmOpen((v) => !v);
                   }}
-                  title="Abandonar partido online (derrota automática)"
+                  title={
+                    onlineSession?.isFriendly
+                      ? 'Salir del partido amistoso (sin pérdida de copas)'
+                      : 'Abandonar partido online (derrota automática)'
+                  }
                   className={`flex items-center gap-1 bg-rose-900/90 hover:bg-rose-700 border border-rose-300/50 text-rose-100 rounded-xs cursor-pointer ${
                     compact ? 'px-2 py-1' : 'px-2.5 py-1.5'
                   }`}
@@ -7141,10 +7353,14 @@ export function HockeyMatchScreen({
                 {forfeitConfirmOpen && (
                   <div className="absolute right-0 top-full mt-1.5 w-60 bg-[#080F1D]/98 border border-rose-400/70 rounded-xs p-3 shadow-2xl z-40">
                     <div className="font-broadcast font-extrabold text-sm tracking-wide text-rose-300">
-                      ¿ABANDONAR PARTIDO ONLINE?
+                      {onlineSession?.isFriendly
+                        ? '¿SALIR DEL PARTIDO AMISTOSO?'
+                        : '¿ABANDONAR PARTIDO ONLINE?'}
                     </div>
                     <p className="text-[11px] text-slate-300 mt-1 leading-snug">
-                      El partido no se pausa. Si sales ahora, el rival gana automáticamente.
+                      {onlineSession?.isFriendly
+                        ? 'Este es un partido amistoso sin copas ni monedas. Si sales ahora, el partido terminará automáticamente.'
+                        : 'El partido no se pausa. Si te rindes o te desconectas, el rival gana automáticamente y perderás copas como en una derrota normal.'}
                     </p>
                     <div className="flex items-center gap-1.5 mt-2.5">
                       <button
@@ -7159,7 +7375,7 @@ export function HockeyMatchScreen({
                         onClick={handleForfeitOnline}
                         className="flex-1 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-broadcast font-bold text-xs tracking-wider rounded-xs cursor-pointer"
                       >
-                        RENDIRSE
+                        {onlineSession?.isFriendly ? 'SALIR' : 'RENDIRSE'}
                       </button>
                     </div>
                   </div>

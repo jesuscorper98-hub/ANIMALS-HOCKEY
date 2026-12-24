@@ -316,6 +316,7 @@ export function computeMatchTrophyOutcome(params: {
   isOnline: boolean;
   playerGoals: number;
   aiGoals: number;
+  forcedOutcome?: 'win' | 'loss' | 'draw';
   playerTeamIds: string[];
   contributions: HeroMatchContribution[];
   currentGlobalTrophies: number;
@@ -325,14 +326,15 @@ export function computeMatchTrophyOutcome(params: {
     isOnline,
     playerGoals,
     aiGoals,
+    forcedOutcome,
     playerTeamIds,
     contributions,
     currentGlobalTrophies,
     currentHeroTrophies,
   } = params;
 
-  const won = playerGoals > aiGoals;
-  const lost = playerGoals < aiGoals;
+  const won = forcedOutcome ? forcedOutcome === 'win' : playerGoals > aiGoals;
+  const lost = forcedOutcome ? forcedOutcome === 'loss' : playerGoals < aiGoals;
   const safeGlobalBefore = Math.max(0, Math.floor(currentGlobalTrophies || 0));
 
   // AI MATCH -> Global Trophy Road ONLY (+8 win / -4 loss / 0 draw)

@@ -68,6 +68,7 @@ import type {
   AuthMode,
   ControlsLayout,
   DailyShopOffer,
+  FriendlyRoomDoc,
   FriendRequestRecord,
   FriendshipRecord,
   LineupSlot,
@@ -77,6 +78,7 @@ import type {
   PackOpenResult,
   PersistedGameState,
   PlayerProfile,
+  PublicPlayerProfile,
   Rarity,
 } from './types/game';
 import {
@@ -97,8 +99,17 @@ import {
   syncCloudProgress,
   syncPublicProfileDoc,
   updateCloudProfile,
+  updateUserPresence,
 } from './game/userAccountService';
 import { subscribeFriendSystem } from './game/friendsService';
+import {
+  clearFriendlyRoomIdFromUrl,
+  createFriendlyRoom,
+  joinFriendlyRoom,
+  leaveOrCloseFriendlyRoom,
+  parseFriendlyRoomIdFromUrl,
+  subscribeIncomingFriendlyInvites,
+} from './game/friendlyRoomService';
 import { RetroArenaBackdrop } from './components/RetroArenaBackdrop';
 import { MainMenuLobby } from './components/MainMenuLobby';
 import { PlayersScreen } from './components/PlayersScreen';
@@ -109,6 +120,10 @@ import { PreMatchScreen } from './components/PreMatchScreen';
 import { HockeyMatchScreen } from './components/HockeyMatchScreen';
 import { PostMatchScreen } from './components/PostMatchScreen';
 import { OnlineMatchmakingScreen } from './components/OnlineMatchmakingScreen';
+import {
+  FriendlyRoomLobbyScreen,
+  copyTextReliably,
+} from './components/FriendlyRoomLobbyScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { ProfileModal } from './components/ProfileModal';
 import { FriendsModal } from './components/FriendsModal';
@@ -120,7 +135,16 @@ import {
   tryLockLandscape,
   useIsPortrait,
 } from './components/LandscapeLockOverlay';
-import { buildPublicMatchProfile, getOrCreateGuestIdentity } from './game/onlineMatchService';
+import {
+  buildPublicMatchProfile,
+  clearPendingOnlineMatch,
+  fetchAndSettleAbandonedOnlineMatch,
+  getOrCreateGuestIdentity,
+  hasSettledOnlineMatch,
+  loadPendingOnlineMatch,
+  markOnlineMatchSettled,
+  savePendingOnlineMatch,
+} from './game/onlineMatchService';
 import { soundEngine } from './game/soundEngine';
 import { useIsCompactMobile } from './hooks/useIsCompactMobile';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -443,6 +467,13 @@ export default function App() {
   const [receivedFriendRequests, setReceivedFriendRequests] = useState<FriendRequestRecord[]>([]);
   const [sentFriendRequests, setSentFriendRequests] = useState<FriendRequestRecord[]>([]);
   const [friendships, setFriendships] = useState<FriendshipRecord[]>([]);
+  const [incomingFriendlyInvites, setIncomingFriendlyInvites] = useState<FriendlyRoomDoc[]>([]);
+  const [dismissedInviteIds, setDismissedInviteIds] = useState<string[]>([]);
+  const [activeFriendlyRoomId, setActiveFriendlyRoomId] = useState<string | null>(null);
+  const [lastFinishedFriendlyMatchId, setLastFinishedFriendlyMatchId] = useState<string | null>(null);
+  const [pendingJoinRoomId, setPendingJoinRoomId] = useState<string | null>(() =>
+    parseFriendlyRoomIdFromUrl(),
+  );
   // Controls layout is strictly per-device (stored only in this device's localStorage, NEVER synced via Google/Firestore)
   const [controlsLayout, setControlsLayout] = useState<ControlsLayout>(() =>
     loadControlsLayout(initialCompact),
@@ -657,13 +688,56 @@ export default function App() {
       setReceivedFriendRequests([]);
       setSentFriendRequests([]);
       setFriendships([]);
+      setIncomingFriendlyInvites([]);
       return;
     }
-    return subscribeFriendSystem(firebaseUser.uid, {
+    const unsubFriends = subscribeFriendSystem(firebaseUser.uid, {
       onReceived: setReceivedFriendRequests,
       onSent: setSentFriendRequests,
       onFriendships: setFriendships,
     });
+    const unsubInvites = subscribeIncomingFriendlyInvites(
+      firebaseUser.uid,
+      setIncomingFriendlyInvites,
+    );
+    return () => {
+      unsubFriends();
+      unsubInvites();
+    };
+  }, [authMode, firebaseUser?.uid, profile]);
+
+  // Real-time Online/Offline Presence Heartbeat for Google-signed-in accounts (visible to Friends)
+  useEffect(() => {
+    if (authMode !== 'google' || !firebaseUser?.uid || !profile) return;
+    const uid = firebaseUser.uid;
+
+    const reportOnline = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void updateUserPresence(uid, true);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        void updateUserPresence(uid, false);
+      } else {
+        void updateUserPresence(uid, true);
+      }
+    };
+
+    const handlePageHide = () => {
+      void updateUserPresence(uid, false);
+    };
+
+    reportOnline();
+    const heartbeatId = window.setInterval(reportOnline, 45_000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      window.clearInterval(heartbeatId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
   }, [authMode, firebaseUser?.uid, profile]);
 
   // Persist Guest progress locally in localStorage whenever playing as Guest
@@ -801,6 +875,9 @@ export default function App() {
   const handleSignOut = async () => {
     soundEngine.playClick();
     try {
+      if (firebaseUser?.uid) {
+        await updateUserPresence(firebaseUser.uid, false).catch(() => {});
+      }
       await signOutFromGoogle();
     } finally {
       setProfile(null);
@@ -954,6 +1031,26 @@ export default function App() {
     setMuted(next);
     if (!next) soundEngine.playClick();
   };
+
+  // Seamless audio routing:
+  // - Menu, Shop, Heroes, Lineup, Trophy Road, Pre-Match, Post-Match & Online Matchmaking: loop main theme indefinitely without restarting.
+  // - Active Match (AI, Online, Training, Tutorial): stop menu theme and play realistic stadium crowd & arena ambiance.
+  const isInActiveMatch =
+    (authMode === 'google' || authMode === 'guest') &&
+    (screen === 'MATCH' ||
+      screen === 'ONLINE_MATCH' ||
+      screen === 'TRAINING' ||
+      screen === 'TUTORIAL');
+
+  useEffect(() => {
+    soundEngine.setAudioMode(isInActiveMatch ? 'match' : 'menu');
+  }, [isInActiveMatch]);
+
+  useEffect(() => {
+    return () => {
+      soundEngine.setAudioMode('none');
+    };
+  }, []);
 
   /** Upgrade any unlocked outfield Avenger from Level 1 up to Level 10 MAX (Goalkeepers have fixed rarity stats) */
   const handleUpgradeCharacter = (playerId: string) => {
@@ -1231,8 +1328,107 @@ export default function App() {
     setLineupAlert(null);
     setMatchSummary(null);
     setOnlineSession(null);
+    setActiveFriendlyRoomId(null);
     setScreen('ONLINE_SEARCH');
   };
+
+  const handleJoinFriendlyRoomById = useCallback(
+    async (roomId: string) => {
+      tryLockLandscape();
+      try {
+        const res = await joinFriendlyRoom({
+          roomId,
+          localProfile: localOnlineProfile,
+        });
+        if (!res.ok) {
+          showRewardToast(res.error);
+          return;
+        }
+        setFriendsModalOpen(false);
+        setSettingsOpen(false);
+        setMatchSummary(null);
+        setOnlineSession(null);
+        setLastFinishedFriendlyMatchId(null);
+        setActiveFriendlyRoomId(roomId);
+        setScreen('FRIENDLY_LOBBY');
+      } catch (err) {
+        console.error('Error joining friendly room:', err);
+        showRewardToast('No se pudo entrar en la sala amistosa. Inténtalo de nuevo.');
+      }
+    },
+    [localOnlineProfile, showRewardToast],
+  );
+
+  const handleChallengeFriendInvite = useCallback(
+    async (friend: PublicPlayerProfile) => {
+      if (authMode !== 'google' || !profile) return;
+      tryLockLandscape();
+      try {
+        const { roomId } = await createFriendlyRoom({
+          hostProfile: localOnlineProfile,
+          invitedFriend: { uid: friend.uid, username: friend.username },
+        });
+        setFriendsModalOpen(false);
+        setMatchSummary(null);
+        setOnlineSession(null);
+        setLastFinishedFriendlyMatchId(null);
+        setActiveFriendlyRoomId(roomId);
+        setScreen('FRIENDLY_LOBBY');
+        showRewardToast(`Invitación enviada a @${friend.username}. ¡Esperando en la sala!`);
+      } catch (err) {
+        console.error('Error creating friendly room invite:', err);
+        showRewardToast('No se pudo crear la sala amistosa. Inténtalo de nuevo.');
+      }
+    },
+    [authMode, profile, localOnlineProfile, showRewardToast],
+  );
+
+  const handleChallengeFriendCopyLink = useCallback(
+    async (friend: PublicPlayerProfile) => {
+      if (authMode !== 'google' || !profile) return;
+      tryLockLandscape();
+      try {
+        const { roomId, shareUrl } = await createFriendlyRoom({
+          hostProfile: localOnlineProfile,
+          invitedFriend: { uid: friend.uid, username: friend.username },
+        });
+        await copyTextReliably(shareUrl);
+        setFriendsModalOpen(false);
+        setMatchSummary(null);
+        setOnlineSession(null);
+        setLastFinishedFriendlyMatchId(null);
+        setActiveFriendlyRoomId(roomId);
+        setScreen('FRIENDLY_LOBBY');
+        showRewardToast(
+          `¡Enlace copiado! Compártelo con @${friend.username} por donde quieras.`,
+        );
+      } catch (err) {
+        console.error('Error creating friendly room link:', err);
+        showRewardToast('No se pudo crear el enlace de la sala. Inténtalo de nuevo.');
+      }
+    },
+    [authMode, profile, localOnlineProfile, showRewardToast],
+  );
+
+  // Auto-join shared friendly room URL (?sala=fr_...) once authenticated (Google or Guest)
+  useEffect(() => {
+    if (!pendingJoinRoomId) return;
+    const readyToJoin =
+      (authMode === 'google' && Boolean(profile)) || authMode === 'guest';
+    if (!readyToJoin || showOnboardingModal || showStarterPackModal) return;
+
+    const targetRoomId = pendingJoinRoomId;
+    setPendingJoinRoomId(null);
+    clearFriendlyRoomIdFromUrl();
+    void handleJoinFriendlyRoomById(targetRoomId);
+  }, [
+    pendingJoinRoomId,
+    authMode,
+    profile,
+    showOnboardingModal,
+    showStarterPackModal,
+    handleJoinFriendlyRoomById,
+  ]);
 
   const flushImmediateState = useCallback(
     (immediateNextState: PersistedGameState) => {
@@ -1442,45 +1638,94 @@ export default function App() {
 
   const handleFinishMatch = useCallback(
     (summary: MatchSummaryData) => {
+      // Friendly 1v1 matches NEVER grant or deduct trophies or coins!
+      if (summary.isFriendly || onlineSession?.isFriendly) {
+        const finishedMatchId = summary.matchId ?? onlineSession?.matchId ?? null;
+        setLastFinishedFriendlyMatchId(finishedMatchId);
+        setMatchSummary({
+          ...summary,
+          isFriendly: true,
+          friendlyRoomId: summary.friendlyRoomId ?? onlineSession?.friendlyRoomId ?? activeFriendlyRoomId ?? undefined,
+          coinsEarned: 0,
+          trophyOutcome: undefined,
+        });
+        setScreen('POST_MATCH');
+        return;
+      }
+
+      const accountKey =
+        authMode === 'google' && firebaseUser?.uid ? firebaseUser.uid : 'guest';
       const squadIds =
         summary.isOnline && onlineSession
           ? onlineSession.localPlayer.lineup.map((s) => s.playerId)
           : playerTeam.map((p) => p.id);
 
+      // Guard against duplicate online match settlement
+      const matchId = summary.matchId ?? onlineSession?.matchId;
+      const alreadySettled = Boolean(summary.isOnline && matchId && hasSettledOnlineMatch(accountKey, matchId));
+      const isGoogleOnlineSync = Boolean(summary.isOnline && authMode === 'google' && firebaseUser && profile);
+      if (summary.isOnline && !isGoogleOnlineSync) {
+        clearPendingOnlineMatch(accountKey);
+        if (matchId) markOnlineMatchSettled(accountKey, matchId);
+      }
+
       const outcome = computeMatchTrophyOutcome({
         isOnline: Boolean(summary.isOnline),
         playerGoals: summary.playerGoals,
         aiGoals: summary.aiGoals,
+        forcedOutcome: summary.forcedOutcome,
         playerTeamIds: squadIds,
         contributions: summary.heroContributions ?? [],
         currentGlobalTrophies: globalTrophies,
         currentHeroTrophies: heroTrophies,
       });
 
-      const nextCoins = coins + summary.coinsEarned;
-      const nextGlobal = outcome.globalAfter;
-      const nextPeak = Math.max(highestGlobalTrophies, nextGlobal);
-      const nextHeroTrophies = { ...heroTrophies };
-      if (summary.isOnline) {
-        for (const hd of outcome.heroDeltas) {
-          nextHeroTrophies[hd.playerId] = hd.after;
+      if (!alreadySettled) {
+        const nextCoins = coins + summary.coinsEarned;
+        const nextGlobal = outcome.globalAfter;
+        const nextPeak = Math.max(highestGlobalTrophies, nextGlobal);
+        const nextHeroTrophies = { ...heroTrophies };
+        if (summary.isOnline) {
+          for (const hd of outcome.heroDeltas) {
+            nextHeroTrophies[hd.playerId] = hd.after;
+          }
+        }
+
+        setCoins(nextCoins);
+        setGlobalTrophies(nextGlobal);
+        setHighestGlobalTrophies(nextPeak);
+        if (summary.isOnline) {
+          setHeroTrophies(nextHeroTrophies);
+        }
+
+        const immediateNextState: PersistedGameState = {
+          ...currentPersistedState,
+          coins: nextCoins,
+          globalTrophies: nextGlobal,
+          highestGlobalTrophies: nextPeak,
+          heroTrophies: nextHeroTrophies,
+        };
+
+        if (isGoogleOnlineSync && firebaseUser && profile) {
+          const fp = buildStateFingerprint(immediateNextState);
+          const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+          if (isOnlineNow) {
+            if (matchId) markOnlineMatchSettled(accountKey, matchId);
+            clearPendingOnlineMatch(accountKey);
+          }
+          syncCloudProgress(firebaseUser.uid, immediateNextState, compact, profile)
+            .then(() => {
+              lastSyncedFingerprintRef.current = fp;
+              if (matchId) markOnlineMatchSettled(accountKey, matchId);
+              clearPendingOnlineMatch(accountKey);
+            })
+            .catch((err) => {
+              console.error('Firestore match finish sync error:', err);
+            });
+        } else {
+          flushImmediateState(immediateNextState);
         }
       }
-
-      setCoins(nextCoins);
-      setGlobalTrophies(nextGlobal);
-      setHighestGlobalTrophies(nextPeak);
-      if (summary.isOnline) {
-        setHeroTrophies(nextHeroTrophies);
-      }
-
-      flushImmediateState({
-        ...currentPersistedState,
-        coins: nextCoins,
-        globalTrophies: nextGlobal,
-        highestGlobalTrophies: nextPeak,
-        heroTrophies: nextHeroTrophies,
-      });
 
       setMatchSummary({
         ...summary,
@@ -1489,7 +1734,12 @@ export default function App() {
       setScreen('POST_MATCH');
     },
     [
+      authMode,
+      firebaseUser,
+      profile,
+      compact,
       onlineSession,
+      activeFriendlyRoomId,
       playerTeam,
       globalTrophies,
       highestGlobalTrophies,
@@ -1499,6 +1749,141 @@ export default function App() {
       flushImmediateState,
     ],
   );
+
+  // Synchronous trophy deduction for Guest accounts if they close/reload the tab mid-online-match
+  // (Google accounts settle reliably on reload via pendingOnlineMatch so Firestore never misses or double-deducts!)
+  const handleAbruptOnlineLeave = useCallback(() => {
+    if (!onlineSession || onlineSession.isFriendly || authMode !== 'guest') return;
+    const matchId = onlineSession.matchId;
+    if (hasSettledOnlineMatch('guest', matchId)) return;
+
+    const squadIds = onlineSession.localPlayer.lineup.map((s) => s.playerId);
+    const outcome = computeMatchTrophyOutcome({
+      isOnline: true,
+      playerGoals: 0,
+      aiGoals: 0,
+      forcedOutcome: 'loss',
+      playerTeamIds: squadIds,
+      contributions: [],
+      currentGlobalTrophies: globalTrophies,
+      currentHeroTrophies: heroTrophies,
+    });
+
+    const nextHeroTrophies = { ...heroTrophies };
+    for (const hd of outcome.heroDeltas) {
+      nextHeroTrophies[hd.playerId] = hd.after;
+    }
+
+    markOnlineMatchSettled('guest', matchId);
+    clearPendingOnlineMatch('guest');
+    try {
+      localStorage.setItem(
+        GUEST_STORAGE_KEY,
+        JSON.stringify({
+          ...currentPersistedState,
+          globalTrophies: outcome.globalAfter,
+          heroTrophies: nextHeroTrophies,
+        }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [onlineSession, authMode, globalTrophies, heroTrophies, currentPersistedState]);
+
+  // Settle any abandoned online match (e.g., player closed tab, refreshed, or lost connection mid-match)
+  const settlingAbandonedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (screen === 'ONLINE_MATCH') return;
+    if (authMode !== 'guest' && !(authMode === 'google' && firebaseUser?.uid && profile)) return;
+
+    const accountKey = authMode === 'google' && firebaseUser?.uid ? firebaseUser.uid : 'guest';
+    const pending = loadPendingOnlineMatch(accountKey);
+    if (!pending) return;
+    if (onlineSession?.matchId === pending.matchId) return;
+    if (hasSettledOnlineMatch(accountKey, pending.matchId)) {
+      clearPendingOnlineMatch(accountKey);
+      return;
+    }
+    if (settlingAbandonedRef.current === pending.matchId) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled || isHydratingRef.current) return;
+      if (settlingAbandonedRef.current === pending.matchId) return;
+      settlingAbandonedRef.current = pending.matchId;
+
+      void fetchAndSettleAbandonedOnlineMatch(pending.matchId, pending.role)
+        .then((result) => {
+          if (cancelled) return;
+          markOnlineMatchSettled(accountKey, pending.matchId);
+          clearPendingOnlineMatch(accountKey);
+
+          const outcome = computeMatchTrophyOutcome({
+            isOnline: true,
+            playerGoals: 0,
+            aiGoals: 0,
+            forcedOutcome: result,
+            playerTeamIds: pending.squadIds,
+            contributions: [],
+            currentGlobalTrophies: globalTrophies,
+            currentHeroTrophies: heroTrophies,
+          });
+
+          const nextCoins = result === 'win' ? coins + 260 : coins;
+          const nextGlobal = outcome.globalAfter;
+          const nextPeak = Math.max(highestGlobalTrophies, nextGlobal);
+          const nextHeroTrophies = { ...heroTrophies };
+          for (const hd of outcome.heroDeltas) {
+            nextHeroTrophies[hd.playerId] = hd.after;
+          }
+
+          setCoins(nextCoins);
+          setGlobalTrophies(nextGlobal);
+          setHighestGlobalTrophies(nextPeak);
+          setHeroTrophies(nextHeroTrophies);
+          flushImmediateState({
+            ...currentPersistedState,
+            coins: nextCoins,
+            globalTrophies: nextGlobal,
+            highestGlobalTrophies: nextPeak,
+            heroTrophies: nextHeroTrophies,
+          });
+
+          if (result === 'win') {
+            showRewardToast(
+              `¡Victoria automática contra @${pending.opponentName}! +${outcome.globalDelta} copas y +260 monedas.`,
+            );
+          } else {
+            showRewardToast(
+              `Te desconectaste del partido online contra @${pending.opponentName}: derrota automática (${outcome.globalDelta} copas).`,
+            );
+          }
+        })
+        .finally(() => {
+          if (settlingAbandonedRef.current === pending.matchId) {
+            settlingAbandonedRef.current = null;
+          }
+        });
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    screen,
+    authMode,
+    firebaseUser?.uid,
+    profile,
+    onlineSession?.matchId,
+    globalTrophies,
+    highestGlobalTrophies,
+    heroTrophies,
+    coins,
+    currentPersistedState,
+    flushImmediateState,
+    showRewardToast,
+  ]);
 
   const handleSaveControlsLayout = useCallback((nextLayout: ControlsLayout) => {
     setControlsLayout(nextLayout);
@@ -1804,7 +2189,9 @@ export default function App() {
               hasNewAvengers={hasNewAvengers}
               unclaimedAnyHeroCount={unclaimedAnyHeroCount}
               hasUpgradeableAvenger={hasUpgradeableAvenger}
-              pendingFriendRequestsCount={receivedFriendRequests.length}
+              pendingFriendRequestsCount={
+                receivedFriendRequests.length + incomingFriendlyInvites.length
+              }
               onSelectDifficulty={setDifficulty}
               onLaunchMatch={handleLaunchMatch}
               onLaunchOnline={handleLaunchOnline}
@@ -1912,9 +2299,45 @@ export default function App() {
               setScreen('MENU');
             }}
             onMatchFound={(session) => {
+              const accountKey =
+                authMode === 'google' && firebaseUser?.uid ? firebaseUser.uid : 'guest';
+              savePendingOnlineMatch(accountKey, {
+                matchId: session.matchId,
+                role: session.role,
+                squadIds: session.localPlayer.lineup.map((s) => s.playerId),
+                opponentName: session.opponent.username,
+                opponentTag: session.opponent.playerTag,
+                startedAt: Date.now(),
+              });
               setOnlineSession(session);
               setMatchKey((k) => k + 1);
               setScreen('ONLINE_MATCH');
+            }}
+          />
+        )}
+
+        {screen === 'FRIENDLY_LOBBY' && activeFriendlyRoomId && (
+          <FriendlyRoomLobbyScreen
+            roomId={activeFriendlyRoomId}
+            previousMatchId={lastFinishedFriendlyMatchId}
+            localProfile={localOnlineProfile}
+            lineup={lineup}
+            unlockedIds={unlockedIds}
+            difficulty={difficulty}
+            leveledById={leveledById}
+            onChangeLineup={setLineup}
+            onMatchStarted={(session) => {
+              tryLockLandscape();
+              setOnlineSession(session);
+              setMatchKey((k) => k + 1);
+              setScreen('ONLINE_MATCH');
+            }}
+            onExitRoom={(reason) => {
+              setActiveFriendlyRoomId(null);
+              setLastFinishedFriendlyMatchId(null);
+              setOnlineSession(null);
+              setScreen('MENU');
+              if (reason) showRewardToast(reason);
             }}
           />
         )}
@@ -1933,6 +2356,7 @@ export default function App() {
             controlsLayout={controlsLayout}
             onSaveControlsLayout={handleSaveControlsLayout}
             onFinishMatch={handleFinishMatch}
+            onAbruptOnlineLeave={handleAbruptOnlineLeave}
             onExitToMenu={() => {
               setOnlineSession(null);
               setScreen('MENU');
@@ -1976,8 +2400,31 @@ export default function App() {
         {screen === 'POST_MATCH' && matchSummary && (
           <PostMatchScreen
             summary={matchSummary}
-            onPlayAgain={matchSummary.isOnline ? handleLaunchOnline : handleLaunchMatch}
+            onPlayAgain={() => {
+              if (matchSummary.isFriendly) {
+                const targetRoomId = matchSummary.friendlyRoomId ?? activeFriendlyRoomId;
+                if (targetRoomId) {
+                  setActiveFriendlyRoomId(targetRoomId);
+                  setOnlineSession(null);
+                  setScreen('FRIENDLY_LOBBY');
+                  return;
+                }
+              }
+              if (matchSummary.isOnline) {
+                handleLaunchOnline();
+              } else {
+                handleLaunchMatch();
+              }
+            }}
             onReturnMenu={() => {
+              if (matchSummary.isFriendly && activeFriendlyRoomId && onlineSession?.role) {
+                void leaveOrCloseFriendlyRoom({
+                  roomId: activeFriendlyRoomId,
+                  role: onlineSession.role,
+                });
+              }
+              setActiveFriendlyRoomId(null);
+              setLastFinishedFriendlyMatchId(null);
               setOnlineSession(null);
               setScreen('MENU');
             }}
@@ -2184,7 +2631,7 @@ export default function App() {
               <div>
                 <div className="font-pixel text-[10px] text-amber-300">SONIDO Y EFECTOS</div>
                 <div className="text-[11px] text-slate-300/80 mt-0.5">
-                  {muted ? 'Audio silenciado' : 'Efectos retro y bocina activos'}
+                  {muted ? 'Audio silenciado' : 'Música principal, afición del estadio y efectos activos'}
                 </div>
               </div>
               <button
@@ -2345,6 +2792,58 @@ export default function App() {
         </div>
       )}
 
+      {/* ==================== LIVE INCOMING 1V1 FRIENDLY INVITE TOAST ==================== */}
+      {isAuthenticatedOrGuest &&
+        !isInActiveMatch &&
+        screen !== 'FRIENDLY_LOBBY' &&
+        screen !== 'ONLINE_SEARCH' &&
+        !friendsModalOpen &&
+        (() => {
+          const activeInvite = incomingFriendlyInvites.find(
+            (inv) => !dismissedInviteIds.includes(inv.roomId),
+          );
+          if (!activeInvite) return null;
+          return (
+            <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[55] flex items-center gap-2.5 px-3 py-2 bg-[#0B1E38]/98 border-2 border-[#38BDF8] shadow-[0_6px_0_#040914,0_16px_32px_rgba(0,0,0,0.8)] max-w-[94vw]">
+              <PlayerAvatarBadge
+                avatarType={activeInvite.hostProfile.avatarType}
+                avatarValue={activeInvite.hostProfile.avatarValue}
+                size={32}
+              />
+              <div className="min-w-0">
+                <div className="font-pixel text-[8px] sm:text-[9px] text-amber-300 truncate">
+                  RETO AMISTOSO 1V1
+                </div>
+                <div className="text-xs text-white truncate">
+                  <strong>@{activeInvite.hostProfile.username}</strong> te invita a su sala
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  void handleJoinFriendlyRoomById(activeInvite.roomId);
+                }}
+                className="flex items-center gap-1 px-3 py-1.5 bg-[#10B981] hover:bg-[#34D399] text-[#051018] border-2 border-[#040914] font-pixel text-[8px] sm:text-[9px] cursor-pointer shrink-0"
+              >
+                <Swords className="w-3.5 h-3.5" />
+                <span>UNIRSE</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Ignorar invitación"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setDismissedInviteIds((prev) => [...prev, activeInvite.roomId]);
+                }}
+                className="p-1 bg-[#1B2D50] hover:bg-rose-600 text-slate-200 border border-[#040914] cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          );
+        })()}
+
       {/* ==================== FRIENDS HUB MODAL (GOOGLE ACCOUNTS ONLY) ==================== */}
       {friendsModalOpen && (
         <FriendsModal
@@ -2354,6 +2853,10 @@ export default function App() {
           receivedRequests={receivedFriendRequests}
           sentRequests={sentFriendRequests}
           friendships={friendships}
+          incomingFriendlyInvites={incomingFriendlyInvites}
+          onChallengeFriendInvite={handleChallengeFriendInvite}
+          onChallengeFriendCopyLink={handleChallengeFriendCopyLink}
+          onJoinFriendlyRoom={handleJoinFriendlyRoomById}
           onSignInGoogle={() => handleLoginWithGoogle(authMode === 'guest')}
           onClose={() => setFriendsModalOpen(false)}
         />

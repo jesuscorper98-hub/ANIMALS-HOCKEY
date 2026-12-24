@@ -1,9 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { WebSocketServer, WebSocket } from 'ws';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -365,6 +367,27 @@ async function startServer() {
     }
   });
 
+  // Instant sendBeacon endpoint registered BEFORE Vite/static middleware so abrupt tab closes reach the match relay
+  let onOnlineLeaveBeacon: ((matchId: string, role: 'host' | 'guest') => void) | null = null;
+  app.post('/api/online/leave', express.text({ type: '*/*', limit: '2kb' }), (req, res) => {
+    try {
+      let bodyObj: Record<string, unknown> | null = null;
+      if (typeof req.body === 'string' && req.body.trim().length > 0) {
+        bodyObj = JSON.parse(req.body) as Record<string, unknown>;
+      } else if (req.body && typeof req.body === 'object') {
+        bodyObj = req.body as Record<string, unknown>;
+      }
+      const matchId = String(bodyObj?.matchId ?? '');
+      const role = String(bodyObj?.role ?? '');
+      if (onOnlineLeaveBeacon && (role === 'host' || role === 'guest')) {
+        onOnlineLeaveBeacon(matchId, role);
+      }
+    } catch {
+      // Ignore malformed beacon
+    }
+    return res.status(204).end();
+  });
+
   if (!IS_PROD) {
     // Serve a WebSocket-free /@vite/client shim (HMR is disabled in AI Studio)
     // so CSS injection and module hot contexts work without opening failing WebSockets.
@@ -438,7 +461,252 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+
+  // ==================== ULTRA-LOW-LATENCY WEBSOCKET MATCH RELAY (/ws/match) ====================
+  // Eliminates cross-region NAT/firewall failures & Firestore write-contention lag during 1v1 online matches!
+  type LiveWs = WebSocket & { isAlive?: boolean };
+
+  interface MatchWsRoom {
+    host?: LiveWs;
+    guest?: LiveWs;
+    hostGraceTimer?: ReturnType<typeof setTimeout>;
+    guestGraceTimer?: ReturnType<typeof setTimeout>;
+    lastActivity: number;
+  }
+
+  const wsRooms = new Map<string, MatchWsRoom>();
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false, // Zero compression latency for tiny 60Hz game packets
+    maxPayload: 20_480,
+  });
+
+  const MATCH_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
+
+  const sendSafe = (ws: WebSocket | undefined, data: string, critical = false) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    // Server-side backpressure drop for non-critical frames; NEVER drop forfeit/disconnect control events!
+    if (!critical && ws.bufferedAmount > 16_384) return;
+    try {
+      ws.send(data);
+    } catch {
+      // Ignore transient socket errors
+    }
+  };
+
+  const notifyPeerLeft = (matchId: string, leavingRole: 'host' | 'guest', reason: 'leave' | 'disconnect') => {
+    const activeRoom = wsRooms.get(matchId);
+    if (!activeRoom) return;
+    if (leavingRole === 'host' && activeRoom.hostGraceTimer) {
+      clearTimeout(activeRoom.hostGraceTimer);
+      activeRoom.hostGraceTimer = undefined;
+    }
+    if (leavingRole === 'guest' && activeRoom.guestGraceTimer) {
+      clearTimeout(activeRoom.guestGraceTimer);
+      activeRoom.guestGraceTimer = undefined;
+    }
+    const peer = leavingRole === 'host' ? activeRoom.guest : activeRoom.host;
+    sendSafe(peer, JSON.stringify({ t: 'peer_left', role: leavingRole, reason }), true);
+    if (!activeRoom.host && !activeRoom.guest) {
+      wsRooms.delete(matchId);
+    }
+  };
+
+  onOnlineLeaveBeacon = (matchId, role) => {
+    if (!MATCH_ID_RE.test(matchId)) return;
+    const room = wsRooms.get(matchId);
+    if (!room) return;
+    const leavingWs = role === 'host' ? room.host : room.guest;
+    if (role === 'host') room.host = undefined;
+    else room.guest = undefined;
+    if (leavingWs) {
+      try {
+        leavingWs.close(4001, 'player_left');
+      } catch {
+        // Ignore
+      }
+    }
+    notifyPeerLeft(matchId, role, 'leave');
+  };
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    try {
+      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+      if (url.pathname !== '/ws/match') {
+        socket.destroy();
+        return;
+      }
+      const matchId = url.searchParams.get('matchId') ?? '';
+      const role = url.searchParams.get('role') ?? '';
+      if (!MATCH_ID_RE.test(matchId) || (role !== 'host' && role !== 'guest')) {
+        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      wss.handleUpgrade(req, socket, head, (rawWs) => {
+        const ws = rawWs as LiveWs;
+        ws.isAlive = true;
+
+        let room = wsRooms.get(matchId);
+        if (!room) {
+          room = { lastActivity: Date.now() };
+          wsRooms.set(matchId, room);
+        }
+        room.lastActivity = Date.now();
+
+        // Cancel any pending disconnect grace timer if this player reconnected quickly
+        if (role === 'host' && room.hostGraceTimer) {
+          clearTimeout(room.hostGraceTimer);
+          room.hostGraceTimer = undefined;
+        }
+        if (role === 'guest' && room.guestGraceTimer) {
+          clearTimeout(room.guestGraceTimer);
+          room.guestGraceTimer = undefined;
+        }
+
+        const prev = role === 'host' ? room.host : room.guest;
+        if (prev && prev !== ws) {
+          try {
+            prev.close(1000, 'replaced');
+          } catch {
+            // Ignore
+          }
+        }
+        if (role === 'host') room.host = ws;
+        else room.guest = ws;
+
+        const bothReady =
+          room.host?.readyState === WebSocket.OPEN &&
+          room.guest?.readyState === WebSocket.OPEN;
+        sendSafe(ws, JSON.stringify({ t: 'ready', peer: bothReady }), true);
+        const other = role === 'host' ? room.guest : room.host;
+        if (other && other.readyState === WebSocket.OPEN) {
+          sendSafe(other, JSON.stringify({ t: 'peer', ready: true }), true);
+        }
+
+        ws.on('pong', () => {
+          ws.isAlive = true;
+        });
+
+        ws.on('message', (rawData) => {
+          ws.isAlive = true;
+          const text = typeof rawData === 'string' ? rawData : rawData.toString('utf8');
+          if (!text || text.length > 16_384) return;
+          const activeRoom = wsRooms.get(matchId);
+          if (!activeRoom) return;
+          activeRoom.lastActivity = Date.now();
+
+          // Fast-path RTT ping/pong right at relay edge OR forward peer packets directly
+          if (text.length < 64 && text.startsWith('{"t":"ping"')) {
+            sendSafe(ws, text.replace('"ping"', '"pong"'));
+            return;
+          }
+
+          const isCritical = text.startsWith('{"f":1');
+          const peer = role === 'host' ? activeRoom.guest : activeRoom.host;
+          sendSafe(peer, text, isCritical);
+        });
+
+        let cleaned = false;
+        const cleanup = (code?: number, reasonBuf?: Buffer) => {
+          if (cleaned) return;
+          cleaned = true;
+          const reason = reasonBuf ? reasonBuf.toString('utf8') : '';
+          const activeRoom = wsRooms.get(matchId);
+          if (!activeRoom) return;
+
+          const wasActiveSlot =
+            (role === 'host' && activeRoom.host === ws) ||
+            (role === 'guest' && activeRoom.guest === ws);
+          if (!wasActiveSlot) return;
+
+          if (role === 'host') activeRoom.host = undefined;
+          else activeRoom.guest = undefined;
+
+          // Normal match end or replaced connection -> no forfeit alert
+          if (code === 1000 && (reason === 'match_end' || reason === 'replaced')) {
+            if (!activeRoom.host && !activeRoom.guest) {
+              wsRooms.delete(matchId);
+            }
+            return;
+          }
+
+          // Explicit surrender or tab close -> notify rival IMMEDIATELY!
+          if (code === 4001 || reason === 'player_left') {
+            notifyPeerLeft(matchId, role, 'leave');
+            return;
+          }
+
+          // Abrupt connection drop -> allow brief 4.5s reconnect grace, then declare disconnect!
+          const peer = role === 'host' ? activeRoom.guest : activeRoom.host;
+          sendSafe(peer, JSON.stringify({ t: 'peer', ready: false }), true);
+
+          const timer = setTimeout(() => {
+            const r = wsRooms.get(matchId);
+            if (!r) return;
+            const stillGone = role === 'host' ? !r.host : !r.guest;
+            if (stillGone) {
+              notifyPeerLeft(matchId, role, 'disconnect');
+            }
+          }, 4500);
+          timer.unref();
+
+          if (role === 'host') activeRoom.hostGraceTimer = timer;
+          else activeRoom.guestGraceTimer = timer;
+        };
+
+        ws.on('close', (code, reason) => cleanup(code, reason));
+        ws.on('error', () => cleanup(1006));
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  // Fast 4s TCP liveness ping/pong so hard network drops (airplane mode / Wi-Fi cut) are detected within seconds!
+  setInterval(() => {
+    for (const room of wsRooms.values()) {
+      for (const sock of [room.host, room.guest]) {
+        if (!sock || sock.readyState !== WebSocket.OPEN) continue;
+        if (sock.isAlive === false) {
+          try {
+            sock.terminate();
+          } catch {
+            // Ignore
+          }
+          continue;
+        }
+        sock.isAlive = false;
+        try {
+          sock.ping();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }, 4_000).unref();
+
+  // Periodic cleanup of idle match rooms (>15 minutes)
+  setInterval(() => {
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    for (const [id, room] of wsRooms.entries()) {
+      if (room.lastActivity < cutoff) {
+        if (room.hostGraceTimer) clearTimeout(room.hostGraceTimer);
+        if (room.guestGraceTimer) clearTimeout(room.guestGraceTimer);
+        try {
+          room.host?.close(1000, 'match_end');
+          room.guest?.close(1000, 'match_end');
+        } catch {
+          // Ignore
+        }
+        wsRooms.delete(id);
+      }
+    }
+  }, 60_000).unref();
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`AVENGERS HOCKEY server running on http://0.0.0.0:${PORT}`);
   });
 }
